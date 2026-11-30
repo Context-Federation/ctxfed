@@ -35,7 +35,7 @@ cd app && npm ci && npm run dev        # against a local hosted server, see app/
 npm run build:app                      # from the root: builds into assets/app, which is committed
 ```
 
-`assets/app` is committed so the CLI (`npx github:Context-Federation/ctxfed`) and the Docker image work without a
+`assets/app` is committed so `npm install ctxfed` from GitHub and the Docker image work without a
 frontend build. CI fails if it doesn't match the source, so commit it with your app changes.
 
 ## Browser tests

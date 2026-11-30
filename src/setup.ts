@@ -1,6 +1,6 @@
 // `ctxfed connect claude-code` and `ctxfed doctor`.
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { sessionStart } from "./hooks.js";
@@ -15,7 +15,9 @@ const q = (s: string) => (/^[\w./:@=-]+$/.test(s) ? s : `"${s.replace(/(["\\$`])
 
 /** The compiled CLI path. Hooks run before every prompt, so they must not go through tsx. */
 export function cliPath(): string {
-  const self = resolve(process.argv[1] ?? "");
+  // A global install runs through a symlink (…/bin/ctxfed → …/ctxfed/dist/cli.js): hooks need the real file.
+  let self = resolve(process.argv[1] ?? "");
+  try { self = realpathSync(self); } catch { /* keep the path as given */ }
   if (self.endsWith(".js")) return self;
   const built = resolve(dirname(self), "../dist/cli.js");
   if (existsSync(built)) return built;

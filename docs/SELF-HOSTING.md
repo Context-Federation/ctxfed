@@ -50,7 +50,7 @@ without invites: `CF_SIGNUP=open` (anyone who can reach the server) or `CF_SIGNU
 ### Connecting AI tools
 
 The app's **Connections** page shows the steps for each tool. The MCP endpoint is `https://<domain>/mcp`
-(OAuth 2.1, discovered automatically). Claude Code: `npx -y github:Context-Federation/ctxfed connect claude-code
+(OAuth 2.1, discovered automatically). Claude Code: `npx -y ctxfed connect claude-code
 --hosted https://<domain> --key …` (the app shows the exact command and creates the key).
 
 ## Settings

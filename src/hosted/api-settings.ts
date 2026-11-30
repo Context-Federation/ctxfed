@@ -156,7 +156,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const picked = (Array.isArray(req.body?.spaces) ? req.body.spaces : []).map(String).filter((p: string) => mine.has(p));
     const { id, key } = createHookKey(cf, user, String(req.body?.label ?? "").trim() || "Claude Code", picked.length ? picked : ["~"]);
     const origin = opts.baseUrl.origin;
-    res.status(201).json({ id, key, command: `git clone https://github.com/Context-Federation/ctxfed && cd ctxfed && npm ci && npm run build\nnode dist/cli.js connect claude-code --hosted ${origin} --key ${key}` });
+    res.status(201).json({ id, key, command: `npm install -g ctxfed\nctxfed connect claude-code --hosted ${origin} --key ${key}` });
   });
   router.delete("/claude-code/keys/:id", (req, res) => {
     if (!revokeHookKey(cf, me(res), String(req.params.id))) return fail(res, 404, "That key was already gone.");

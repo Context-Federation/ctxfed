@@ -1,11 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { sessionStart, userPrompt } from "../src/hooks.js";
 import { openLocal } from "../src/local.js";
-import { installHooks, removeHooks } from "../src/setup.js";
+import { cliPath, installHooks, removeHooks } from "../src/setup.js";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "cf-hooks-"));
 
@@ -87,5 +87,16 @@ describe("hooks", () => {
     expect(r.stdout).toContain("Context Federation brief");
     const bad = run(["hook", "prompt"], "not json");
     expect(bad.status).toBe(0);
+  });
+});
+
+describe("cliPath", () => {
+  it("follows the symlink a global install puts on PATH, so hooks point at the real file", () => {
+    const bin = join(mkdtempSync(join(tmpdir(), "cf-bin-")), "ctxfed");
+    const real = join(import.meta.dirname, "..", "dist", "cli.js");
+    symlinkSync(real, bin);
+    const argv1 = process.argv[1];
+    process.argv[1] = bin;
+    try { expect(cliPath()).toBe(real); } finally { process.argv[1] = argv1; }
   });
 });

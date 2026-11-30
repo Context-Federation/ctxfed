@@ -95,7 +95,7 @@ function AddComputer({ me, onDone, first = false }: { me: Me; onDone: () => void
         <p>Run this in a terminal on that computer (it needs Node.js 22 or later):</p>
         <CopyField id="dev-cmd" value={made.command} label="Command" multiline />
         <p className="mt-3">Then turn on the tools you use, and keep it sending:</p>
-        <CopyField id="dev-next" value={"npx -y github:Context-Federation/ctxfed sessions enable claude-code --archives\nnpx -y github:Context-Federation/ctxfed sessions watch"} label="Next" multiline />
+        <CopyField id="dev-next" value={"npx -y ctxfed sessions enable claude-code --archives\nnpx -y ctxfed sessions watch"} label="Next" multiline />
         <p className="mt-2 text-[13px] text-graphite">--archives also keeps the original files, so you can resume a session on another computer. The key is shown once.</p>
         <Button className="mt-3" onClick={() => setMade(null)}>Done</Button>
       </div> : <form noValidate onSubmit={(e) => { e.preventDefault(); void create(); }} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -148,7 +148,7 @@ function SessionSheet({ id, onClose, onDeleted }: { id: string; onClose: () => v
         {s.resume?.native ? <div><p className="font-medium">Resume in {toolName(s.source.tool)}</p>
           <p className="mt-1 text-graphite">{s.resume.native.cwd ? <>In <code className="break-all">{s.resume.native.cwd}</code>:</> : "In the project's folder:"}</p>
           <CopyField id="resume-cmd" value={s.resume.native.command} label="Command" />
-          {s.resume.native.restorable ? <p className="mt-1 text-[13px] text-graphite">On another computer: <code>npx -y github:Context-Federation/ctxfed sessions resume {s.id}</code> restores it first.</p> : null}
+          {s.resume.native.restorable ? <p className="mt-1 text-[13px] text-graphite">On another computer: <code>npx -y ctxfed sessions resume {s.id}</code> restores it first.</p> : null}
         </div> : null}
         {s.resume?.handoff ? <div><p className="font-medium">Continue in another tool</p>
           {handoff === null ? <Button className="mt-2" onClick={() => api.get<{ markdown: string }>(`/sessions/${id}/handoff`).then((r) => setHandoff(r.markdown), (e: Error) => setError(e.message))}>Write a handoff</Button>

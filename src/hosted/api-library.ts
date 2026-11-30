@@ -51,7 +51,7 @@ export function mountLibraryApi(router: Router, cf: CF, lib: Library, me: (res: 
     const spaces = Array.isArray(b.spaces) ? b.spaces.filter((x): x is string => typeof x === "string").slice(0, 20) : ["~"];
     try {
       const { id, key } = lib.createDevice(me(res), String(b.label ?? ""), spaces.length ? spaces : ["~"]);
-      res.json({ id, key, command: `npx -y github:Context-Federation/ctxfed sessions login --url ${baseUrl.origin} --key ${key}` });
+      res.json({ id, key, command: `npx -y ctxfed sessions login --url ${baseUrl.origin} --key ${key}` });
     } catch (e) { fail(res, e); }
   });
   router.delete("/devices/:id", (req, res) => {

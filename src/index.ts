@@ -1,0 +1,19 @@
+// Library entry point, for products that embed the Context Federation core.
+export { CF, type CFHooks, type Ctx, extensionBlock, SERVER_NAME, SERVER_VERSION } from "./cf.js";
+export { Store } from "./store.js";
+export { health } from "./metrics.js";
+export { clientLabel } from "./hosted/review.js";
+export { addColumn, CORE_MIGRATIONS, type Migration, migrate, schemaVersions } from "./migrations.js";
+export { buildServer } from "./mcp.js";
+export * from "./types.js";
+export { createHostedApp, type HostedOptions } from "./hosted/server.js";
+export { CFOAuthProvider, clientLookupFailures, type PendingAuthorization, type StoredConnection } from "./hosted/oauth.js";
+export { addMember, addUser, deleteSharedSpace, answerSpaceInvite, invitesForUser, cancelSpaceInvite, checkPassword, createSharedSpace, deleteUser, inviteEmail, soleOwnerships, inviteToSpace, pendingSpaceInvites,
+         setPassword, setSpaceRole, sharedSpaceByPath, spaceMembers, spacesForUser } from "./hosted/accounts.js";
+export { identitiesForUser, linkIdentity, type Identity, type OidcProviderConfig, PRESETS, providersFromEnv, type SignupPolicy,
+         signupPolicyFromEnv, userByVerifiedEmail, userForIdentity, displayName, primaryEmail, newUserId } from "./hosted/signin.js";
+export { escapeHtml, renderMessage, renderPage } from "./hosted/pages.js";
+export { safeReturn, Sessions, type WebSession } from "./hosted/sessions.js";
+export { pendingFor } from "./hosted/review.js";
+export { type Bundle, exportBundle, type ImportReport, importBundle } from "./bundle.js";
+export { diskUse, Library, type LibraryLimits } from "./library/store.js";

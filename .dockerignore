@@ -1,0 +1,14 @@
+node_modules
+app/node_modules
+dist
+e2e
+test
+test-results
+playwright-report
+conformance
+docs
+*.db
+.git
+.github
+.env
+deploy/.env

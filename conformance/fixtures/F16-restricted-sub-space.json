@@ -1,0 +1,85 @@
+{
+  "id": "F16",
+  "title": "Restricted sub-space",
+  "required": true,
+  "spec": [
+    "4.7.2",
+    "4.7.3",
+    "5.5"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "carl": {
+      "user": "carl",
+      "granted": [
+        "~",
+        "novapay/leadership"
+      ],
+      "default_write_space": "novapay/leadership",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "carl",
+      "args": {
+        "memories": [
+          {
+            "kind": "decision",
+            "text": "Hold the reorg announcement until Q1.",
+            "space": "novapay/leadership"
+          }
+        ]
+      },
+      "capture": {
+        "lead_mem": "structuredContent.created[0].id"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created",
+          "length": 1
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "reorg announcement"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "not_contains": "$lead_mem"
+        },
+        {
+          "path": "",
+          "text_not_contains": "reorg announcement"
+        }
+      ]
+    },
+    {
+      "resource": "cf://spaces",
+      "as": "sarah",
+      "expect": [
+        {
+          "path": "text",
+          "text_not_contains": "leadership"
+        }
+      ]
+    }
+  ],
+  "notes": "Carl is a member of novapay/leadership only; he can write there because a restricted space's own members are its only members."
+}

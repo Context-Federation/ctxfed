@@ -1,0 +1,7 @@
+*.db
+app/node_modules
+dist
+node_modules
+playwright-report/
+test-results/
+.env

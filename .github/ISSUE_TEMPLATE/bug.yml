@@ -1,0 +1,35 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ctxfed connect claude-code …\n2. …"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "e.g. 0.1.0, or the output of `git rev-parse --short HEAD`"
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options: [Local (Claude Code hooks / stdio), Hosted (self-hosted), Docker image, Managed service]
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Node version, AI tool and its version. Please remove anything private from logs.
+  - type: markdown
+    attributes:
+      value: "Security problem? Please don't open an issue: see [SECURITY.md](../blob/main/SECURITY.md)."

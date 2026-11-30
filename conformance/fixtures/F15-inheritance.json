@@ -1,0 +1,90 @@
+{
+  "id": "F15",
+  "title": "Inheritance",
+  "required": true,
+  "spec": [
+    "4.7.2"
+  ],
+  "seed": "world",
+  "connections": {
+    "rob": {
+      "user": "rob",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "maya": {
+      "user": "maya",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_entity",
+      "as": "rob",
+      "args": {
+        "ref": "novapay/marketing:alex-rivera"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.entity.id",
+          "equals": "$alex_rivera"
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "maya",
+      "args": {
+        "ref": "alex-rivera"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.entity.id",
+          "equals": "$alex_rivera"
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "maya",
+      "args": {
+        "ref": "alex-kim"
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "not_found"
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "maya",
+      "args": {
+        "query": "Postgres ledger"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "not_contains": "$decision_pg"
+        }
+      ]
+    }
+  ],
+  "notes": "Maya's grant names novapay, but she is a member of novapay/marketing only, so novapay and novapay/engineering stay unreadable."
+}

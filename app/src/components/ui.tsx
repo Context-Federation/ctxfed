@@ -1,0 +1,152 @@
+import * as AlertDialog from "@radix-ui/react-alert-dialog";
+import * as Dialog from "@radix-ui/react-dialog";
+import * as Tooltip from "@radix-ui/react-tooltip";
+import { Check, Copy, X } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+
+type Variant = "primary" | "quiet" | "danger" | "plain";
+const variants: Record<Variant, string> = {
+  primary: "bg-iris text-white hover:bg-iris/90 dark:text-paper",
+  quiet: "border border-rule bg-sheet text-ink hover:border-graphite",
+  danger: "bg-danger text-white hover:bg-danger/90 dark:text-paper",
+  plain: "hover:underline px-0",
+};
+export function Button({ variant = "quiet", className = "", ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+  return <button {...p} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium sm:min-h-9 disabled:opacity-50 ${variants[variant]} ${className}`} />;
+}
+
+/** A panel from the right (bottom on phones) for editing one thing without leaving the list. */
+export function Sheet({ open, onOpenChange, title, description, children }: { open: boolean; onOpenChange: (v: boolean) => void; title: string; description?: string; children: ReactNode }) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/25" />
+        <Dialog.Content onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus(); }} tabIndex={-1}
+            className="fixed z-50 bg-sheet shadow-xl outline-none flex flex-col
+            inset-x-0 bottom-0 max-h-[88dvh] rounded-t-2xl pb-[env(safe-area-inset-bottom)]
+            sm:inset-y-0 sm:right-0 sm:left-auto sm:bottom-auto sm:h-full sm:max-h-none sm:w-[440px] sm:rounded-none sm:border-l sm:border-rule">
+          <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-3">
+            <div>
+              <Dialog.Title className="text-lg font-semibold">{title}</Dialog.Title>
+              {description ? <Dialog.Description className="text-sm text-graphite mt-0.5">{description}</Dialog.Description> : <Dialog.Description className="sr-only">{title}</Dialog.Description>}
+            </div>
+            <Dialog.Close title="Close (Esc)" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-graphite hover:text-ink" aria-label="Close"><X size={18} /></Dialog.Close>
+          </div>
+          <div className="overflow-y-auto px-6 pb-6">{children}</div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** Asks before something that can't be undone. The confirm button names the action. */
+export function Confirm({ trigger, title, body, action, onConfirm }: { trigger: ReactNode; title: string; body: ReactNode; action: string; onConfirm: () => void }) {
+  return (
+    <AlertDialog.Root>
+      <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-ink/30" />
+        <AlertDialog.Content className="fixed z-[70] left-1/2 top-1/2 w-[min(92vw,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-sheet p-6 shadow-xl">
+          <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
+          <AlertDialog.Description asChild><div className="mt-2 text-sm text-graphite">{body}</div></AlertDialog.Description>
+          <div className="mt-5 flex justify-end gap-2">
+            <AlertDialog.Cancel asChild><Button>Cancel</Button></AlertDialog.Cancel>
+            <AlertDialog.Action asChild><Button variant="danger" onClick={onConfirm}>{action}</Button></AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}
+
+export function KindMark({ kind, label }: { kind: string; label: string }) {
+  return <span className="inline-flex items-center gap-2 text-[13px] font-medium" style={{ color: `var(--color-k-${kind}, var(--color-graphite))` }}>
+    <span aria-hidden className="h-2 w-2 rounded-[2px]" style={{ background: "currentColor" }} />{label}</span>;
+}
+
+export function Notice({ children, tone = "info" }: { children: ReactNode; tone?: "info" | "error" }) {
+  return <div role={tone === "error" ? "alert" : "status"} className={`rounded-md px-4 py-3 text-sm ${tone === "error" ? "bg-danger/10 text-danger" : "bg-iris-soft text-ink"}`}>{children}</div>;
+}
+
+/** Space paths in plain words: "~" is yours alone. */
+export const spaceName = (p: string) => (p === "~" ? "Only you" : p.startsWith("~/") ? `Only you, ${p.slice(2)}` : p);
+
+/** Tooltip for icon-only controls, on hover and keyboard focus. The control keeps its own aria-label. */
+export function IconTip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Tooltip.Provider delayDuration={300}>
+      <Tooltip.Root>
+        <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+        <Tooltip.Portal><Tooltip.Content sideOffset={4} className="z-[80] rounded bg-ink px-2 py-1 text-[12px] text-paper">{label}</Tooltip.Content></Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
+  );
+}
+
+/** A read-only value with a Copy button: URLs, commands, prompts. */
+export function CopyField({ id, value, label, multiline = false }: { id: string; value: string; label: string; multiline?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => navigator.clipboard.writeText(value).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); },
+    () => (document.getElementById(id) as HTMLInputElement | null)?.select());
+  // Monospace on wide screens; on phones the normal font, which wraps to far fewer lines.
+  const cls = "w-full min-w-0 rounded-md border border-rule bg-paper px-3 py-2 font-sans leading-relaxed text-ink lg:font-mono lg:text-[13px]";
+  // Multi-line values (prompts, the settings line) grow to fit their whole text, up to a cap, then scroll.
+  const area = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const t = area.current; if (!t) return;
+    const fit = () => { t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight + 2, 420)}px`; };
+    fit();
+    const ro = new ResizeObserver(fit); ro.observe(t);
+    return () => ro.disconnect();
+  }, [value]);
+  return (
+    <div className={`mt-2 flex gap-2 ${multiline ? "flex-col" : ""}`}>
+      <label htmlFor={id} className="sr-only">{label}</label>
+      {multiline ? <textarea ref={area} id={id} readOnly value={value} rows={2} className={`${cls} resize-none overflow-y-auto`} />
+        : <input id={id} readOnly value={value} className={cls} onFocus={(e) => e.currentTarget.select()} />}
+      <Button type="button" onClick={copy} className={multiline ? "self-start" : "shrink-0"} aria-live="polite">
+        {copied ? <><Check size={15} aria-hidden />Copied</> : <><Copy size={15} aria-hidden />Copy</>}</Button>
+    </div>
+  );
+}
+
+/** A page section with a heading and optional description. */
+export function Section({ id, title, description, children }: { id?: string; title: string; description?: ReactNode; children: ReactNode }) {
+  return (
+    <section id={id} aria-labelledby={id ? `${id}-h` : undefined} className="mt-10 scroll-mt-6 first:mt-6">
+      <h2 id={id ? `${id}-h` : undefined} className="text-[17px] font-semibold">{title}</h2>
+      {description ? <div className="mt-1 max-w-[65ch] text-sm text-graphite">{description}</div> : null}
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+export const inputCls = "w-full rounded-md border border-rule bg-sheet px-3 py-2 min-h-11 sm:min-h-0";
+
+/** For the most destructive actions: the confirm button only works after typing the exact name. */
+export function TypedConfirm({ trigger, title, body, word, action, onConfirm }: { trigger: ReactNode; title: string; body: ReactNode; word: string; action: string; onConfirm: () => void }) {
+  const [typed, setTyped] = useState("");
+  const [tried, setTried] = useState(false);
+  const ok = typed.trim() === word;
+  return (
+    <AlertDialog.Root onOpenChange={(o) => { if (!o) { setTyped(""); setTried(false); } }}>
+      <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-ink/30" />
+        <AlertDialog.Content className="fixed z-[70] left-1/2 top-1/2 w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-sheet p-6 shadow-xl">
+          <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
+          <AlertDialog.Description asChild><div className="mt-2 text-sm text-graphite">{body}</div></AlertDialog.Description>
+          <label htmlFor="typed-confirm" className="mt-4 block text-sm font-medium">Type <span className="font-mono">{word}</span> to confirm</label>
+          <input id="typed-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" aria-invalid={tried && !ok}
+            className={`mt-2 w-full min-h-11 rounded-md border bg-sheet px-3 py-2 sm:min-h-10 ${tried && !ok ? "border-danger" : "border-rule"}`} />
+          {tried && !ok ? <p className="mt-1 text-[13px] text-danger">Type {word} exactly.</p> : null}
+          <div className="mt-5 flex justify-end gap-2">
+            <AlertDialog.Cancel asChild><Button>Cancel</Button></AlertDialog.Cancel>
+            <Button variant="danger" onClick={(e) => { if (!ok) { e.preventDefault(); setTried(true); return; } onConfirm(); }} >{action}</Button>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
+}

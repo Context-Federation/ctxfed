@@ -1,0 +1,82 @@
+{
+  "id": "F21",
+  "title": "Widening move",
+  "required": true,
+  "spec": [
+    "4.7.4",
+    "8.1"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "rob": {
+      "user": "rob",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "moves": [
+          {
+            "ref": "$pref_prs",
+            "space": "novapay"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.moved[0].state",
+          "equals": "proposed"
+        },
+        {
+          "path": "structuredContent.moved[0].id",
+          "equals": "$pref_prs"
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "rob",
+      "args": {
+        "query": "small PRs test plan"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "not_contains": "$pref_prs"
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "small PRs test plan"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[record.id=$pref_prs].space",
+          "equals": "~"
+        }
+      ]
+    }
+  ]
+}

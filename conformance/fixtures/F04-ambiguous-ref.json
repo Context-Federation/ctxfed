@@ -1,0 +1,66 @@
+{
+  "id": "F4",
+  "title": "Ambiguous ref",
+  "required": true,
+  "spec": [
+    "7.2",
+    "3.4"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "fact",
+            "text": "Is on parental leave until February.",
+            "about": [
+              "Alex"
+            ],
+            "space": "~"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.ok",
+          "equals": false
+        },
+        {
+          "path": "structuredContent.created",
+          "length": 0
+        },
+        {
+          "path": "structuredContent.skipped[0].path",
+          "equals": "/memories/0"
+        },
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "ambiguous"
+        },
+        {
+          "path": "structuredContent.skipped[0].candidates[*].id",
+          "contains": "$alex_kim"
+        },
+        {
+          "path": "structuredContent.skipped[0].candidates[*].id",
+          "contains": "$alex_rivera"
+        }
+      ]
+    }
+  ]
+}

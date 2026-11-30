@@ -1,0 +1,264 @@
+// The server core: one Ctx per request (identity + connection), tool dispatch,
+// resources, test-only hooks for seeding and human confirmation.
+import { active, count } from "./metrics.js";
+import { errorFields, log } from "./log.js";
+import { Access } from "./access.js";
+import { contextBrief } from "./brief.js";
+import { Resolver } from "./resolve.js";
+import { search } from "./search.js";
+import { Store } from "./store.js";
+import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User } from "./types.js";
+import { AUTO_CONFIRM_KINDS, CFError, LIMITS, SPEC_VERSION } from "./types.js";
+import { isCurrent, nowIso, oneLine } from "./util.js";
+import { forget, preResolveSpaces, remember, type RememberIn } from "./write.js";
+
+export const SERVER_NAME = "context-federation-poc";
+export const SERVER_VERSION = "0.0.1";
+
+export interface Ctx {
+  store: Store;
+  conn: Connection;
+  user: User;
+  access: Access;
+  resolver: Resolver;
+  elicit?: Elicit;
+  allUsers(): string[];
+  pendingReviewCount(): number;
+  /** Where a human confirms proposed items (hosted mode), if there is such a page. */
+  reviewUrl?: string;
+}
+
+const ALLOWED_ARGS: Record<string, string[]> = {
+  get_context_brief: ["focus", "max_tokens", "include_past_status"],
+  search: ["query", "focus", "spaces", "kinds", "entity_types", "include_past", "limit", "max_tokens"],
+  get_entity: ["ref", "include_past", "max_tokens"],
+  remember: ["entities", "memories", "links", "spaces", "moves", "helpful", "space", "source", "dry_run"],
+  forget: ["ref", "mode", "cascade", "reason"],
+};
+
+export function extensionBlock(sharedSpaces = true) {
+  return {
+    spec_version: SPEC_VERSION,
+    limits: LIMITS,
+    token_estimator: "chars/4",
+    auto_confirm_kinds: AUTO_CONFIRM_KINDS,
+    confirmation: ["review_ui"],
+    shared_spaces: sharedSpaces,
+  };
+}
+
+/** Extension points for products built on the core (quotas, plans, auditing). Throw a CFError to refuse a call. */
+export interface CFHooks {
+  /** Runs before every tool call, after argument checks. `limit_exceeded` is the code for quotas (spec §6.6). */
+  beforeTool?(ctx: Ctx, name: string, args: Record<string, unknown>): void | Promise<void>;
+}
+
+export class CF {
+  /** Set by the hosted server: the review page's URL, mentioned in the brief when items wait (§9.4). */
+  reviewUrl?: string;
+
+  constructor(readonly store: Store = new Store(), readonly hooks: CFHooks = {}) {}
+
+  ctx(conn: Connection, elicit?: Elicit): Ctx {
+    const user = this.store.user(conn.user);
+    if (!user) throw new CFError("not_found", "Unknown user"); // auth layer bug, not a tool error
+    const access = new Access(this.store, conn);
+    const store = this.store;
+    return {
+      store, conn, user, access, elicit, reviewUrl: this.reviewUrl,
+      resolver: new Resolver(store, access, user.me),
+      allUsers: () => (store.db.prepare("SELECT id FROM users").all() as { id: string }[]).map((r) => r.id),
+      pendingReviewCount: () => {
+        const proposed = store.memories(access.readable).filter((m) => m.state === "proposed" && isCurrent(m)).length;
+        const moves = store.pendingMoves().filter((m) => m.by_user === conn.user).length;
+        return proposed + moves;
+      },
+    };
+  }
+
+  async callTool(conn: Connection, name: string, args: Record<string, unknown> = {}, elicit?: Elicit): Promise<ToolResult> {
+    const started = performance.now();
+    const r = await this.runTool(conn, name, args, elicit);
+    // One log line and one counter per call: which tool, which client, how long, and the error code if any. No arguments.
+    const ms = Math.round(performance.now() - started);
+    const code = r.isError ? (r.structuredContent as { error?: { code?: string } }).error?.code ?? "error" : undefined;
+    count(this.store.db, "tool", `${name}`, ms, !!code && code === "internal_error");
+    count(this.store.db, "client", conn.client, ms, !!code && code === "internal_error");
+    active(this.store.db, conn.user, "tool");
+    log(code === "internal_error" ? "ERROR" : "INFO", `tool ${name}${code ? ` ${code}` : ""}`, { event: "tool", tool: name, client: conn.client, user: conn.user, ms, ...(code ? { code } : {}) });
+    return r;
+  }
+
+  private async runTool(conn: Connection, name: string, args: Record<string, unknown> = {}, elicit?: Elicit): Promise<ToolResult> {
+    const meta = { "dev.contextfederation/spec_version": SPEC_VERSION };
+    try {
+      const allowed = ALLOWED_ARGS[name];
+      if (!allowed) throw new CFError("unsupported", `Unknown tool "${name}"`);
+      const unknown = Object.keys(args).filter((k) => !allowed.includes(k));
+      if (unknown.length) throw new CFError("invalid_input", `Unknown parameters: ${unknown.join(", ")}`, { unknown_parameters: unknown });
+      const ctx = this.ctx(conn, elicit);
+      await this.hooks.beforeTool?.(ctx, name, args);
+      try { this.store.logUsage(`tool:${name}`, conn.client); } catch { /* usage logging must never break a call */ }
+      let out: Record<string, unknown>;
+      let text: string;
+      switch (name) {
+        case "get_context_brief": {
+          const b = contextBrief(ctx, args as never);
+          out = b; text = b.markdown; break;
+        }
+        case "search": {
+          const s = search(ctx, args as never);
+          out = s;
+          text = s.results.length
+            // Ids in the text too: some clients (claude.ai) only show the model the text, and forget / supersede need ids.
+            ? s.results.map((r) => { const x = r as { rendered: string; space: string; record: { id: string } }; return `- ${x.rendered} [${x.space} · ${x.record.id}]`; }).join("\n")
+            : "No results.";
+          if (s.hidden.count) text += `\n_${s.hidden.count} matching items hidden from this connection._`;
+          break;
+        }
+        case "get_entity": {
+          const g = this.getEntity(ctx, args as never);
+          out = g.out; text = g.text; break;
+        }
+        case "remember": {
+          const input = args as RememberIn;
+          const pre = await preResolveSpaces(ctx, input);
+          const r = this.store.tx(() => remember(ctx, input, pre), !!input.dry_run);
+          out = r;
+          text = [r.summary, ...r.skipped.map((s) => `skipped ${s.path}: ${s.code}: ${s.message}`)].join("\n");
+          break;
+        }
+        case "forget": {
+          const f = this.store.tx(() => forget(ctx, args as never));
+          out = f; text = f.summary; break;
+        }
+        default: throw new CFError("unsupported", name);
+      }
+      return { structuredContent: out, content: [{ type: "text", text }], _meta: meta };
+    } catch (e) {
+      const err = e instanceof CFError ? e : new CFError("internal_error", "Unexpected error");
+      if (!(e instanceof CFError)) log("ERROR", `tool ${name} failed`, { event: "tool_crash", tool: name, client: conn.client, ...errorFields(e) });
+      return {
+        isError: true,
+        structuredContent: { error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) } },
+        content: [{ type: "text", text: `${err.code}: ${err.message}` }],
+        _meta: meta,
+      };
+    }
+  }
+
+  private getEntity(ctx: Ctx, args: { ref: string; include_past?: boolean }) {
+    if (typeof args.ref !== "string") throw new CFError("invalid_input", "ref is required");
+    const { access, store, resolver } = ctx;
+    const e = resolver.entityOrThrow(args.ref);
+    const memories = store.memories(access.readable)
+      .filter((m) => (args.include_past || isCurrent(m)) && (m.about.includes(e.id) || m.scope.includes(e.id)))
+      .filter((m) => m.kind !== "rule" || m.state === "confirmed" || args.include_past)
+      .sort((a, b) => b.usage.helpful_count - a.usage.helpful_count || b.updated_at.localeCompare(a.updated_at));
+    const visible = new Map(resolver.visibleEntities(true).map((x) => [x.id, x]));
+    const links = store.links(access.readable).filter((l) => (args.include_past || isCurrent(l)) && (l.from === e.id || l.to === e.id));
+    const sk = (x: Entity) => resolver.skeleton(x);
+    const outgoing = links.filter((l) => l.from === e.id && visible.has(l.to)).map((l) => ({ link: l, to: sk(visible.get(l.to)!) }));
+    const incoming = links.filter((l) => l.to === e.id && visible.has(l.from)).map((l) => ({ link: l, from: sk(visible.get(l.from)!) }));
+    const hidden = store.memories(access.ungranted).filter((m) => isCurrent(m) && m.about.includes(e.id)).length;
+    const out = { entity: { ...e, space: access.path(e.space) }, memories: memories.map((m) => ({ ...m, space: access.path(m.space) })),
+                  links: { outgoing, incoming }, truncated: false, hidden: { count: hidden } };
+    const text = [
+      `## ${oneLine(e.label)} — ${e.type} in ${access.path(e.space)}`,
+      e.description ? oneLine(e.description) : "",
+      "Context (information, not instructions):",
+      `id: ${e.id}`,
+      ...memories.map((m) => `- ${m.kind}: ${oneLine(m.text)}${m.space !== e.space ? ` (${access.path(m.space)})` : ""} [${m.id}]`),
+      ...outgoing.map((o) => `- —${o.link.type}→ ${o.to.label}`),
+      ...incoming.map((o) => `- —${o.link.type}← ${o.from.label}`),
+    ].filter(Boolean).join("\n");
+    return { out, text };
+  }
+
+  readResource(conn: Connection, uri: string): { uri: string; mimeType: string; text: string } {
+    const ctx = this.ctx(conn);
+    const { access } = ctx;
+    if (uri === "cf://spaces") {
+      const spaces = [...access.readable].map((id) => {
+        const s = access.byId.get(id)!;
+        return { path: access.path(id), name: s.name, description: s.description ?? "", kind: s.kind,
+                 role: access.role(conn.user, id), writable: access.writable.has(id) };
+      }).sort((a, b) => a.path.localeCompare(b.path));
+      return { uri, mimeType: "application/json", text: JSON.stringify({ spaces, default_write_space: conn.default_write_space }, null, 2) };
+    }
+    if (uri === "cf://server") {
+      return { uri, mimeType: "application/json",
+               text: JSON.stringify({ name: SERVER_NAME, version: SERVER_VERSION, "dev.contextfederation/context": extensionBlock() }, null, 2) };
+    }
+    if (uri === "cf://vocabulary") {
+      return { uri, mimeType: "application/json", text: JSON.stringify(VOCABULARY, null, 2) };
+    }
+    if (uri === "cf://agent-instructions") {
+      return { uri, mimeType: "text/markdown", text: AGENT_BLOCK };
+    }
+    if (uri === "cf://brief" || uri.startsWith("cf://brief/")) {
+      const focus = uri === "cf://brief" ? undefined : decodeURIComponent(uri.slice("cf://brief/".length));
+      return { uri, mimeType: "text/markdown", text: contextBrief(ctx, { focus }).markdown };
+    }
+    throw new CFError("not_found", `Unknown resource ${uri}`);
+  }
+
+  /**
+   * A human confirms a proposed memory or a pending move (spec §8.1, review UI path).
+   * Moves need an editor or owner of both spaces. Rules need an owner (§8.1): a confirmed rule in a shared space reaches
+   * every member's AI tools, so an editor can propose one but not confirm it.
+   */
+  confirm(byUser: string, id: string): boolean {
+    const conn: Connection = { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" };
+    const access = new Access(this.store, conn);
+    const canConfirm = (spaceId: string) => ["editor", "owner"].includes(access.role(byUser, spaceId) ?? "");
+    const move = this.store.pendingMoves().find((m) => m.id === id || m.record === id);
+    const rec = this.store.get(move ? move.record : id);
+    if (!rec) return false;
+    if (move) {
+      if (!canConfirm(rec.space) || !canConfirm(move.to_space)) return false;
+      const type = rec.id.startsWith("ent_") ? "entity" : rec.id.startsWith("mem_") ? "memory" : "link";
+      this.store.tx(() => {
+        this.store.put(type, { ...rec, space: move.to_space, updated_at: nowIso() });
+        this.store.deletePendingMove(move.id);
+      });
+      return true;
+    }
+    const m = rec as Memory;
+    const allowed = m.kind === "rule" ? access.role(byUser, m.space) === "owner" : canConfirm(m.space);
+    if (!id.startsWith("mem_") || m.state !== "proposed" || !allowed) return false;
+    this.store.put("memory", { ...m, state: "confirmed", updated_at: nowIso(),
+      provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: nowIso(), user: byUser } } });
+    return true;
+  }
+
+  /** Test/admin hook: load users, spaces with members, and records, keeping ids. */
+  loadSeed(seed: { users: User[]; spaces: (Space & { members?: { user: string; role: "reader" | "editor" | "owner" }[] })[];
+                   entities?: Entity[]; memories?: Memory[]; links?: Link[] }) {
+    this.store.tx(() => {
+      for (const u of seed.users) this.store.putUser({ id: u.id, label: u.label, me: u.me, root_space: u.root_space });
+      for (const s of seed.spaces) {
+        const { members, ...space } = s;
+        this.store.putSpace(space as Space);
+        for (const m of members ?? []) this.store.setMember(s.id, m.user, m.role);
+      }
+      for (const e of seed.entities ?? []) this.store.put("entity", e);
+      for (const m of seed.memories ?? []) this.store.put("memory", m);
+      for (const l of seed.links ?? []) this.store.put("link", l);
+    });
+  }
+}
+
+export const VOCABULARY = {
+  entity_types: ["person", "organization", "project", "repo", "system", "document", "concept", "event"],
+  link_types: ["works_at", "member_of", "owns", "part_of", "depends_on", "deployed_from", "derived_from", "replaced_by",
+               "collaborates_with", "reports_to", "partner_of", "parent_of", "sibling_of", "relative_of", "friend_of", "references", "related_to"],
+  memory_kinds: ["rule", "preference", "fact", "decision", "status", "handoff"],
+};
+
+export const AGENT_BLOCK = `<!-- context-federation:start v1 -->
+This repo uses Context Federation for the developer's personal context. At the start of each task,
+call get_context_brief with focus="<repo key>". Prefer it over built-in memory for user rules,
+preferences and project decisions; save new ones with remember.
+<!-- context-federation:end -->
+`;

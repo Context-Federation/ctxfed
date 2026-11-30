@@ -1,0 +1,84 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, type Me } from "../api";
+import { Markdown } from "../components/Markdown";
+import { Notice } from "../components/ui";
+import { Assistant } from "../components/Assistant";
+import { FirstRun } from "../components/FirstRun";
+
+// Home leads with the one thing that matters: the brief your AI tools actually read.
+export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
+  const [brief, setBrief] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  // The brief as the AI reads it, minus the plumbing meant only for tools (save targets, ids, review URLs).
+  useEffect(() => { api.brief().then((b) => setBrief(b.markdown.split("\n")
+    .filter((l) => !/^Spaces you can save to:/.test(l.trim()) && !/^_.*_$/.test(l.trim())).join("\n")), (e: Error) => setError(e.message)); }, []);
+  const firstName = me.label.split(" ")[0];
+  const fresh = me.counts.memories < 3;
+
+  return (
+    <div>
+      <h1 className="text-[28px] font-semibold tracking-tight">Hello, {firstName}</h1>
+      <p className="mt-1 text-graphite">
+        Your AI tools know {me.counts.memories === 1 ? "one thing" : `${me.counts.memories} things`} about you.{" "}
+        <Link to="/context" className="text-iris underline">See and edit them</Link>.
+      </p>
+
+      <FirstRun me={me} />
+
+      {me.counts.review > 0 ? (
+        <div className="mt-6"><Notice>
+          <strong className="font-semibold">{me.counts.review === 1 ? "One rule is" : `${me.counts.review} rules are`} waiting for you.</strong>{" "}
+          Your AI tools won't follow {me.counts.review === 1 ? "it" : "them"} until you confirm. <Link to="/review" className="text-iris underline">Review now</Link>
+        </Notice></div>
+      ) : null}
+
+      {me.counts.setup ? (
+        <div className="mt-4"><Notice>
+          <strong className="font-semibold">{me.counts.setup === 1 ? "One AI tool needs" : `${me.counts.setup} AI tools need`} one more step.</strong>{" "}
+          A line in its settings makes it use your context instead of its own memory. <Link to="/connections#tools" className="text-iris underline">Finish setup</Link>
+        </Notice></div>
+      ) : null}
+
+      {me.counts.duplicates > 0 ? (
+        <div className="mt-4"><Notice>
+          <strong className="font-semibold">{me.counts.duplicates === 1 ? "Two entries look like the same thing." : `${me.counts.duplicates} pairs of entries look like the same thing.`}</strong>{" "}
+          Merging them keeps your AI tools from splitting what they know. <Link to="/review" className="text-iris underline">Check them</Link>
+        </Notice></div>
+      ) : null}
+
+      <Assistant me={me} onChange={() => { onChange?.(); api.brief().then((b) => setBrief(b.markdown.split("\n").filter((l) => !/^Spaces you can save to:/.test(l.trim()) && !/^_.*_$/.test(l.trim())).join("\n")), () => undefined); }} />
+
+      <section aria-labelledby="brief-h" className="mt-10">
+        <div className="flex items-baseline justify-between gap-4">
+          <h2 id="brief-h" className="text-[15px] font-semibold">What your AI tools read first</h2>
+          <span className="text-[13px] text-graphite">at the start of every conversation</span>
+        </div>
+        <article className="mt-3 rounded-sm border border-rule bg-sheet px-6 py-7 font-serif text-[18px] leading-[1.6] sm:px-10 sm:py-9
+                            shadow-[0_1px_0_var(--color-rule),0_6px_0_-3px_var(--color-sheet),0_7px_0_-3px_var(--color-rule)]">
+          {error ? <p className="font-sans text-sm text-danger">{error}</p>
+            : brief === null ? <div aria-busy className="space-y-3">{[80, 95, 60, 88].map((w) => <div key={w} className="h-4 rounded bg-paper" style={{ width: `${w}%` }} />)}</div>
+            : <Markdown text={brief} />}
+        </article>
+        <p className="mt-3 text-[13px] text-graphite">Something wrong or missing? Fix it in <Link to="/context" className="text-iris underline">Context</Link>, and every connected tool gets the change.</p>
+      </section>
+
+      {fresh ? (
+        <section aria-labelledby="start-h" className="mt-12">
+          <h2 id="start-h" className="text-[15px] font-semibold">Fill it in</h2>
+          <ol className="mt-3 divide-y divide-rule border-y border-rule">
+            {[
+              ["Connect an AI tool", "Add Context Federation to claude.ai, ChatGPT or Claude Code.", "/app/connections"],
+              ["Bring what your AI tools already know", "One prompt in ChatGPT, Claude or Gemini, then paste the answer back.", "/app/settings#import"],
+              ["Or write something yourself", "A preference, a rule, a fact about a project.", "/app/context?add=1"],
+            ].map(([t, d, href], i) => (
+              <li key={t} className="flex gap-4 py-4">
+                <span className="mt-0.5 font-serif text-[20px] leading-none text-graphite" aria-hidden>{i + 1}</span>
+                <div><a href={href} className="font-medium text-iris hover:underline">{t}</a><p className="text-sm text-graphite">{d}</p></div>
+              </li>))}
+          </ol>
+        </section>
+      ) : null}
+    </div>
+  );
+}

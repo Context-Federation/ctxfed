@@ -1,0 +1,8 @@
+{"sessionId": "gem-1", "projectHash": "web", "startTime": "2026-11-22T08:00:00.000Z", "lastUpdated": "2026-11-22T08:05:00.000Z", "directories": ["/work/web"], "kind": "main"}
+{"id": "m1", "timestamp": "2026-11-22T08:00:01.000Z", "type": "user", "content": [{"text": "Make the header sticky"}]}
+{"id": "m2", "timestamp": "2026-11-22T08:00:05.000Z", "type": "gemini", "content": "First try", "model": "gemini-3-pro", "tokens": {"input": 40, "output": 10}}
+{"id": "m3", "timestamp": "2026-11-22T08:00:06.000Z", "type": "user", "content": "no, only on desktop"}
+{"$rewindTo": "m1"}
+{"id": "m4", "timestamp": "2026-11-22T08:01:00.000Z", "type": "gemini", "content": "Sticky on desktop only.", "model": "gemini-3-pro", "toolCalls": [{"id": "t1", "name": "replace", "args": {"file_path": "/work/web/header.css"}, "result": "ok", "status": "success"}]}
+{"$patch": {"id": "m4", "content": "Made the header sticky on desktop only."}}
+{"$set": {"summary": "Sticky header on desktop"}}

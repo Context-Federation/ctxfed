@@ -1,0 +1,50 @@
+{
+  "id": "F8",
+  "title": "Currency",
+  "required": true,
+  "spec": [
+    "4.9"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "tabs spaces indentation"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "not_contains": "$pref_tabs_ended"
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "tabs spaces indentation",
+        "include_past": true
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "contains": "$pref_tabs_ended"
+        }
+      ]
+    }
+  ]
+}

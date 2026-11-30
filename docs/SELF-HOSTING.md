@@ -1,0 +1,95 @@
+# Self-hosting
+
+Run your own Context Federation server for yourself, your family or your team: the same app, MCP endpoint, chat
+library and shared spaces as the managed service, on your machine, under Apache-2.0. Plans, billing and
+organisation-admin features (SSO/SCIM, audit, policy) are not part of it; see [OPEN-CORE.md](../OPEN-CORE.md).
+
+## What you need
+
+- A small Linux machine with Docker (1 GB RAM is enough for a few people; the store is one SQLite file).
+- A domain name pointing at it (an A/AAAA record), with ports 80 and 443 open. AI tools such as claude.ai and
+  ChatGPT only connect over HTTPS on a public address.
+- Optionally a Google or Microsoft OAuth client, or any OpenID Connect provider, for "Continue with …" sign-in.
+  Without one, people sign in with a username and password you create.
+
+## Start it (10 minutes)
+
+```bash
+mkdir ctxfed && cd ctxfed
+curl -fsSLO https://raw.githubusercontent.com/Context-Federation/ctxfed/main/deploy/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/Context-Federation/ctxfed/main/deploy/Caddyfile
+curl -fsSL -o .env https://raw.githubusercontent.com/Context-Federation/ctxfed/main/deploy/.env.example
+```
+
+Edit `.env`: set `CF_DOMAIN`, `CF_ADMIN_EMAILS` (your email) and, if you use one, the sign-in provider. Then:
+
+```bash
+docker compose up -d
+docker compose logs -f cf
+```
+
+Caddy gets a Let's Encrypt certificate on the first request. Open `https://<your domain>/app`.
+
+### Signing in
+
+- **With a provider (recommended):** register the redirect URI the log prints
+  (`https://<domain>/signin/google/callback`, …) with your provider, sign in with an email listed in
+  `CF_ADMIN_EMAILS`, and your account is created. You see **Admin** in the menu.
+- **With a password:**
+
+  ```bash
+  docker compose exec cf ctxfed user add sarah --name "Sarah Chen" --email sarah@example.com
+  docker compose exec -it cf ctxfed user password sarah
+  ```
+
+### Inviting people
+
+Admin → Invites: add the email they'll sign in with, then send them your server's address. Or let people in
+without invites: `CF_SIGNUP=open` (anyone who can reach the server) or `CF_SIGNUP=domains:example.com`.
+
+### Connecting AI tools
+
+The app's **Connections** page shows the steps for each tool. The MCP endpoint is `https://<domain>/mcp`
+(OAuth 2.1, discovered automatically). Claude Code: `npx -y github:Context-Federation/ctxfed connect claude-code
+--hosted https://<domain> --key …` (the app shows the exact command and creates the key).
+
+## Settings
+
+| Variable | Default | What |
+|---|---|---|
+| `CF_DOMAIN` | | The public domain (compose sets `CF_BASE_URL=https://$CF_DOMAIN`) |
+| `CF_ADMIN_EMAILS` | | Comma-separated emails that may sign up and see Admin |
+| `CF_SIGNUP` | `off` | `off` (invites only), `open`, or `domains:a.com,b.com` |
+| `CF_PASSWORD_LOGIN` | `1` | `0` turns off username + password sign-in |
+| `CF_OIDC_GOOGLE_CLIENT_ID` / `_SECRET` | | "Continue with Google" |
+| `CF_OIDC_MICROSOFT_CLIENT_ID` / `_SECRET` | | "Continue with Microsoft" |
+| `CF_OIDC_<ID>_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | | Any OpenID Connect provider |
+| `CF_TRUST_PROXY` | | Number of proxies in front (compose sets 1 for Caddy) |
+| `CF_DB` | `/data/cf.db` | The SQLite store |
+| `CF_ARCHIVE_DIR` | `/data/archives` | Original chat files (chat library) |
+
+## Backups and updates
+
+Everything is in the `cf-data` volume: `cf.db` and `archives/`. Back it up with the server running:
+
+```bash
+docker compose exec cf node -e "new (require('node:sqlite').DatabaseSync)('/data/cf.db').exec(\"VACUUM INTO '/data/backup.db'\")"
+docker compose cp cf:/data/backup.db ./cf-$(date +%F).db
+```
+
+Each person can also export their own data from the app (Settings → Export), and import it on any server.
+
+Update: `docker compose pull && docker compose up -d`. Database migrations run on start; take a backup first.
+Pin a version instead of `latest` with `image: ghcr.io/context-federation/ctxfed:<version>`.
+
+## Without Docker
+
+Node 22.13 or later:
+
+```bash
+git clone https://github.com/Context-Federation/ctxfed && cd ctxfed
+npm ci && npm run build
+CF_ADMIN_EMAILS=you@example.com node dist/cli.js hosted serve --base-url https://cf.example.com --port 8787 --db ./cf.db
+```
+
+Put it behind any HTTPS reverse proxy (Caddy, nginx, Traefik) and set `CF_TRUST_PROXY=1`.

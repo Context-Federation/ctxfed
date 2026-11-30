@@ -1,0 +1,64 @@
+{
+  "id": "F5",
+  "title": "Proposed rule",
+  "required": true,
+  "spec": [
+    "8.1"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "rule",
+            "text": "Always run the linter before committing.",
+            "space": "~"
+          }
+        ]
+      },
+      "capture": {
+        "new_rule": "structuredContent.created[0].id"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created[0].state",
+          "equals": "proposed"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {},
+      "expect": [
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$new_rule"
+        },
+        {
+          "path": "structuredContent.markdown",
+          "text_not_contains": "Always run the linter"
+        },
+        {
+          "path": "structuredContent.pending_review.count",
+          "equals": 1
+        }
+      ]
+    }
+  ]
+}

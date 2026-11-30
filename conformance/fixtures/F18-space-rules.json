@@ -1,0 +1,65 @@
+{
+  "id": "F18",
+  "title": "Space rules",
+  "required": true,
+  "spec": [
+    "4.7.6"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "mobile-app"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$mobile_app"
+        },
+        {
+          "path": "structuredContent.sections[name=rules].items[*].id",
+          "contains": "$rule_eng"
+        },
+        {
+          "path": "structuredContent.sections[name=rules].items[*].id",
+          "contains": "$rule_global"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "lisbon-trip"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$lisbon"
+        },
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$rule_eng"
+        },
+        {
+          "path": "structuredContent.sections[name=rules].items[*].id",
+          "contains": "$rule_global"
+        }
+      ]
+    }
+  ]
+}

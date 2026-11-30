@@ -1,0 +1,21 @@
+name: Feature request
+description: An idea for Context Federation
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation and what gets in the way, more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+  - type: checkboxes
+    id: spec
+    attributes:
+      label: Spec
+      options:
+        - label: This changes behaviour the spec defines (it may need a change in Context-Federation/specs first)

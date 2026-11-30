@@ -1,0 +1,116 @@
+{
+  "id": "F20",
+  "title": "Needs space",
+  "required": true,
+  "spec": [
+    "4.7.4"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "ask_noelicit": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "ask",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "ask_elicit": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "ask",
+      "elicitation": true,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "ask_noelicit",
+      "args": {
+        "memories": [
+          {
+            "kind": "preference",
+            "text": "Prefers aisle seats on short flights."
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "needs_space"
+        },
+        {
+          "path": "structuredContent.skipped[0].suggestions",
+          "length_gte": 1
+        },
+        {
+          "path": "structuredContent.created",
+          "length": 0
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "ask_elicit",
+      "args": {
+        "memories": [
+          {
+            "kind": "preference",
+            "text": "Prefers aisle seats on short flights."
+          }
+        ]
+      },
+      "elicit_response": {
+        "action": "accept",
+        "content": {
+          "space": "~/travel"
+        }
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created",
+          "length": 1
+        },
+        {
+          "path": "structuredContent.created[0].path",
+          "equals": "/memories/0"
+        }
+      ],
+      "capture": {
+        "aisle": "structuredContent.created[0].id"
+      }
+    },
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "aisle seats",
+        "spaces": [
+          "~/travel"
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "contains": "$aisle"
+        }
+      ]
+    }
+  ]
+}

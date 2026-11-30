@@ -1,0 +1,123 @@
+// Shared setup for the browser tests: every test gets its own server with its own in-memory database, seeded with
+// the same realistic context, and a page that's already signed in. Nothing is shared between tests.
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test as base, expect, type Page } from "@playwright/test";
+import { CF } from "../dist/cf.js";
+import { addMember, addUser, createSharedSpace, setPassword } from "../dist/hosted/accounts.js";
+import { createHostedApp } from "../dist/hosted/server.js";
+import { readClaudeCode } from "../dist/library/readers/claude-code.js";
+import { fileURLToPath } from "node:url";
+
+export const PASSWORD = "correct horse battery staple";
+// A fixed "now" for data, so screenshots don't change from day to day.
+export const T0 = "2026-11-20T09:00:00.000Z";
+
+const agent = (user: string, granted = ["~"]) => ({ user, granted, default_write_space: granted[0], elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" });
+
+export interface World { base: string; cf: CF; ids: Record<string, string>; server: Server; hosted: ReturnType<typeof createHostedApp> }
+
+/** Sarah's context: people, projects, every kind of memory, a proposed rule, likely duplicates, an ended item, a shared space. */
+export async function seed(cf: CF): Promise<Record<string, string>> {
+  addUser(cf, "sarah", "Sarah Chen"); setPassword(cf, "sarah", PASSWORD);
+  addUser(cf, "rob", "Rob Diaz"); setPassword(cf, "rob", PASSWORD);
+  createSharedSpace(cf, { path: "novapay", owner: "sarah", description: "The company" });
+  addMember(cf, "novapay", "rob", "editor");
+  const r = await cf.callTool(agent("sarah", ["~", "novapay"]), "remember", {
+    entities: [
+      { handle: "apollo", type: "project", label: "Apollo", description: "Payments rewrite" },
+      { handle: "ana", type: "person", label: "Ana Popescu", description: "My sister" },
+      { handle: "dad", type: "person", label: "Mihai", description: "My father" },
+      { handle: "kitchen", type: "project", label: "Kitchen renovation" },
+      { handle: "aats", type: "organization", label: "AATS" },
+      { handle: "liga", type: "organization", label: "Asociatia Artistilor Tineri in Strainatate", distinct: true },
+      { handle: "cph", type: "place", label: "Oslo" },
+      { handle: "pg", type: "tool", label: "PostgreSQL", aliases: ["Postgres"] },
+    ],
+    links: [{ from: "ana", type: "sibling_of", to: "me" }, { from: "dad", type: "parent_of", to: "me" }, { from: "apollo", type: "uses", to: "pg" }],
+    memories: [
+      { handle: "status", kind: "status", text: "Apollo launches in March.", about: ["apollo"] },
+      { handle: "go", kind: "preference", text: "Prefers Go for backend services." },
+      { handle: "rule", kind: "rule", text: "Always answer in British English." },
+      { handle: "veg", kind: "preference", text: "Vegetarian; doesn't eat fish either." },
+      { handle: "pg", kind: "decision", text: "Apollo uses PostgreSQL for invoices because they need transactions.", about: ["apollo"] },
+      { handle: "ana_job", kind: "fact", text: "Ana works as a pediatric nurse in Gdańsk.", about: ["ana"] },
+      { handle: "gift1", kind: "fact", text: "Christmas gift idea for Dad: a fly-fishing reel.", about: ["dad"] },
+      { handle: "gift2", kind: "fact", text: "Gift idea for Dad for Christmas: fly-fishing reel", about: ["dad"] },
+      { handle: "kitchen_s", kind: "status", text: "Kitchen: cabinets ordered, installation planned for February.", about: ["kitchen"] },
+      { handle: "handoff", kind: "handoff", text: "Next: finish the invoice migration, then load-test.", about: ["apollo"] },
+      { handle: "cph_f", kind: "fact", text: "Lives in Grünerløkka, Oslo.", about: ["cph"] },
+      { handle: "team", kind: "decision", text: "Deploys go out Tuesdays and Thursdays only.", space: "novapay" },
+      { handle: "old", kind: "fact", text: "Worked at Northwind Telecom before NovaPay." },
+    ],
+  });
+  const ids: Record<string, string> = {};
+  for (const c of (r.structuredContent as { created: { handle?: string; id: string }[] }).created) if (c.handle) ids[c.handle] = c.id;
+  await cf.callTool(agent("sarah"), "forget", { ref: ids.old, mode: "end" });
+  // Fixed timestamps: one item an hour apart, ending at T0.
+  const all = cf.store.memories(cf.store.spaces().map((s) => s.id));
+  all.forEach((m, i) => {
+    const at = new Date(Date.parse(T0) - (all.length - i) * 3600_000).toISOString();
+    cf.store.put("memory", { ...m, created_at: at, updated_at: at, ...(m.valid_to ? { valid_to: T0 } : {}) });
+  });
+  for (const e of cf.store.entities(cf.store.spaces().map((s) => s.id))) cf.store.put("entity", { ...e, created_at: "2026-11-01T09:00:00.000Z", updated_at: "2026-11-01T09:00:00.000Z" });
+  return ids;
+}
+
+export async function startWorld(opts: Record<string, unknown> = {}): Promise<World> {
+  const cf = new CF();
+  const ids = await seed(cf);
+  const server = createServer();
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const hosted = createHostedApp(cf, { baseUrl: new URL(base), purge: false, appIsAdmin: (u: string) => u === "sarah", ...opts });
+  hosted.finish();
+  server.on("request", hosted.app);
+  // One Claude Code session in the chat library, from a laptop.
+  const lib = hosted.library!;
+  const dev = lib.deviceForKey(lib.createDevice("sarah", "Work laptop").key)!;
+  const s = readClaudeCode(fileURLToPath(new URL("../test/fixtures/library/claude-session.jsonl", import.meta.url)))!;
+  lib.sync(dev, { sessions: [{ index: s.index, entries: s.entries, head: s.head }] });
+  return { base, cf, ids, server, hosted };
+}
+
+export async function signIn(page: Page, base: string, user = "sarah") {
+  await page.goto(`${base}/`);
+  await page.fill("input[name=user]", user);
+  await page.fill("input[name=password]", PASSWORD);
+  await page.click("button[type=submit]");
+  await page.waitForURL(/\/app\/$/);
+  await page.getByRole("heading", { name: /^Hello,/ }).waitFor();     // the app has rendered
+}
+
+// Not errors: expected 4xx answers, and WebKit's wording for a fetch cancelled by leaving the page.
+const IGNORED = /Failed to load resource: the server responded with a status of 4\d\d|Fetch API cannot load .* due to access control checks/;
+
+/** Collects browser errors; tests fail if any happened. */
+export const test = base.extend<{ world: World; app: Page; errors: string[] }>({
+  world: async ({}, use) => { const w = await startWorld(); await use(w); w.server.close(); },
+  errors: async ({ page }, use) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error" && !IGNORED.test(m.text())) errors.push(m.text()); });
+    await use(errors);
+    expect(errors, "browser errors").toEqual([]);
+  },
+  app: async ({ page, world, errors }, use) => { void errors; await signIn(page, world.base); await use(page); },
+});
+export { expect };
+
+/** The app's pages, for visual, accessibility and layout sweeps. */
+export const PAGES = [
+  { name: "home", path: "/app/", ready: "Hello, Sarah" },
+  { name: "context", path: "/app/context", ready: "Prefers Go for backend services." },
+  { name: "map", path: "/app/map", ready: null },
+  { name: "timeline", path: "/app/timeline", ready: "Timeline" },
+  { name: "review", path: "/app/review", ready: "Rules waiting for you" },
+  { name: "connections", path: "/app/connections", ready: "Your AI tools" },
+  { name: "spaces", path: "/app/spaces", ready: "novapay" },
+  { name: "settings", path: "/app/settings", ready: "Settings" },
+  { name: "chats", path: "/app/chats", ready: "Fix the login bug in auth.ts" },
+  { name: "admin", path: "/app/admin", ready: "Admin" },
+  { name: "not-found", path: "/app/nope", ready: null },
+] as const;

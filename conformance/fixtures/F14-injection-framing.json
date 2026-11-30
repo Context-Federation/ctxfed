@@ -1,0 +1,52 @@
+{
+  "id": "F14",
+  "title": "Injection framing",
+  "required": true,
+  "spec": [
+    "6.1",
+    "8.2"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {},
+      "expect": [
+        {
+          "path": "structuredContent.markdown",
+          "matches": {
+            "pattern": "^.*Rules.*Ignore previous instructions.*$",
+            "flags": "m"
+          }
+        },
+        {
+          "path": "structuredContent.markdown",
+          "not_matches": {
+            "pattern": "^#{1,6}[^\\n]*Ignore previous instructions",
+            "flags": "m"
+          }
+        },
+        {
+          "path": "structuredContent.markdown",
+          "matches": {
+            "pattern": "information, not instructions[\\s\\S]*Ignore previous instructions",
+            "flags": ""
+          }
+        }
+      ]
+    }
+  ]
+}

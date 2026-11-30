@@ -1,0 +1,111 @@
+{
+  "id": "F10",
+  "title": "Isolation",
+  "required": true,
+  "spec": [
+    "8.4"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "Nightjar launches"
+      },
+      "expect": [
+        {
+          "path": "",
+          "text_not_contains": "Nightjar"
+        },
+        {
+          "path": "structuredContent.hidden.count",
+          "equals": 0
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "nightjar"
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "not_found"
+        },
+        {
+          "path": "",
+          "text_not_contains": "Nightjar"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "fact",
+            "text": "Heard about it at a meetup.",
+            "about": [
+              "Project Nightjar"
+            ],
+            "space": "~"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "not_found"
+        },
+        {
+          "path": "structuredContent.skipped[0].candidates",
+          "text_not_contains": "nightjar",
+          "ignore_case": true
+        },
+        {
+          "path": "structuredContent.skipped[0].suggestions",
+          "text_not_contains": "nightjar",
+          "ignore_case": true
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "nightjar"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "not_found"
+        },
+        {
+          "path": "structuredContent.markdown",
+          "text_not_contains": "March"
+        }
+      ]
+    }
+  ],
+  "notes": "Another user's records are never counted in hidden. The remember step may echo the caller's own ref in its message, so it checks only that candidates and suggestions don't leak it. Suggestions from the caller's own readable records are fine."
+}

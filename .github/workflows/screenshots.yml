@@ -1,0 +1,36 @@
+name: Update screenshots
+# Re-takes the approved screenshots (e2e/__screenshots__) on GitHub's runners, where CI compares them, and commits
+# them to the chosen branch. Run after an intended visual change; review the images in the commit.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to update
+        default: main
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.branch }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build && npm run build:app
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test -g @visual --update-snapshots
+        env: { PW_VISUAL: "1" }
+      - name: Commit the new screenshots
+        env:
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          git add e2e/__screenshots__
+          if git diff --cached --quiet; then echo "No visual changes."; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898099+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Update approved screenshots"
+          git push origin "HEAD:$BRANCH"

@@ -1,0 +1,73 @@
+{
+  "id": "F11",
+  "title": "Slot replacement",
+  "required": true,
+  "spec": [
+    "4.3.2"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "status",
+            "text": "Beta build 1.0 submitted for review.",
+            "about": [
+              "mobile-app"
+            ],
+            "space": "novapay/engineering/mobile"
+          }
+        ]
+      },
+      "capture": {
+        "new_status": "structuredContent.created[0].id"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created",
+          "length": 1
+        },
+        {
+          "path": "structuredContent.ended[*].id",
+          "contains": "$mobile_status"
+        },
+        {
+          "path": "structuredContent.ended[0].reason",
+          "equals": "slot_replaced"
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "mobile-app"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.memories[*].id",
+          "contains": "$new_status"
+        },
+        {
+          "path": "structuredContent.memories[*].id",
+          "not_contains": "$mobile_status"
+        }
+      ]
+    }
+  ]
+}

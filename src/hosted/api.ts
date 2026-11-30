@@ -1,0 +1,281 @@
+// JSON API for the web app (/app). Same session cookie as the server-rendered pages; every change needs the
+// session's CSRF token in the X-CSRF-Token header. Everything goes through the same tools AI clients use, so the
+// same rules apply (spaces, secrets guard, review). Writes from here are the person's own: a rule they write in a
+// personal space is confirmed, like a rule from a trusted connection.
+import express, { type Express, type Request, type Response, type Router } from "express";
+import { timingSafeEqual } from "node:crypto";
+import { Access } from "../access.js";
+import type { CF } from "../cf.js";
+import type { Connection, Entity, Memory } from "../types.js";
+import { isCurrent } from "../util.js";
+import { spacesForUser } from "./accounts.js";
+import { mountSettingsApi, type SettingsApiOptions } from "./api-settings.js";
+import { graphData } from "./graph.js";
+import { active, count, health } from "../metrics.js";
+import { schemaVersions } from "../migrations.js";
+import { timeline } from "./timeline.js";
+import { mountLibraryApi } from "./api-library.js";
+import { mountCoreAdminApi } from "./admin.js";
+import { fold, oneEdit, tokens } from "../text.js";
+
+/**
+ * The web app's filter box: every word of the query must appear, ignoring accents, case and word endings; words of
+ * five letters or more also match with one letter wrong. A plain substring still matches (e.g. part of a word).
+ */
+function matchesQuery(q: string, text: string): boolean {
+  if (fold(text).includes(fold(q))) return true;
+  const words = new Set(tokens(text));
+  const want = tokens(q);
+  return want.length > 0 && want.every((w) => words.has(w) || (w.length >= 5 && [...words].some((x) => x.length >= 5 && oneEdit(w, x))));
+}
+import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, mergeEntities } from "./merge.js";
+import { clientLabel, pendingFor } from "./review.js";
+import type { Sessions, WebSession } from "./sessions.js";
+import { primaryEmail } from "./signin.js";
+
+export interface ApiOptions extends Partial<SettingsApiOptions> {
+  /** Serve the built-in /admin data (self-hosted); off when the product serves its own. */
+  coreAdmin?: boolean;
+  /** Whether this person sees the Admin page (its data comes from the product's own /api/v1/admin). */
+  isAdmin?: (user: string) => boolean;
+  /** Extra menu links for one person. */
+  linksFor?: (user: string) => { href: string; label: string }[];
+  /** Features the app shows when the product provides them, e.g. "plan" for a product that serves /api/v1/plan. */
+  features?: string[];
+  /** A product's own JSON endpoints, mounted under /api/v1 with the same session and CSRF checks. */
+  extend?: (router: Router, user: (res: Response) => string) => void;
+}
+
+function conn(cf: CF, user: string): Connection {
+  return { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false,
+           trusted_for_rules: true, client: "web" };
+}
+
+export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOptions = {}) {
+  const json = express.json({ limit: "64kb" });
+  const router = express.Router();
+
+  // Session required; JSON 401 instead of a redirect. Changes also need the CSRF header.
+  router.use((req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    const s = sessions.get(req);
+    if (!s) { res.status(401).json({ error: "signed_out", message: "Sign in again." }); return; }
+    if (!["GET", "HEAD"].includes(req.method)) {
+      const sent = Buffer.from(String(req.headers["x-csrf-token"] ?? ""));
+      const want = Buffer.from(s.csrf);
+      if (sent.length !== want.length || !timingSafeEqual(sent, want)) { res.status(403).json({ error: "csrf", message: "Reload the page and try again." }); return; }
+    }
+    res.locals.session = s;
+    active(cf.store.db, s.user, "web");
+    next();
+  });
+  const me = (res: Response) => (res.locals.session as WebSession).user;
+  const fail = (res: Response, status: number, message: string, error = "invalid_input") => res.status(status).json({ error, message });
+  const tool = async (res: Response, name: string, args: Record<string, unknown>) => {
+    const r = await cf.callTool(conn(cf, me(res)), name, args);
+    return r as { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { text?: string }[] };
+  };
+
+  router.get("/me", (_req, res) => {
+    const user = me(res);
+    const u = cf.store.user(user)!;
+    const access = new Access(cf.store, conn(cf, user));
+    const items = cf.store.memories(access.readable).filter((m) => isCurrent(m)).length;
+    const pending = pendingFor(cf, user);
+    res.json({
+      user, label: u.label, email: primaryEmail(cf, user) ?? null, csrf: (res.locals.session as WebSession).csrf,
+      counts: { memories: items, review: pending.proposed.length + pending.moves.length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
+                setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.setup_done_at).length },
+      // First-run checklist on Home: connect a tool, add the line, save something from a tool, a second tool, the library.
+      onboarding: (() => {
+        const conns = opts.provider?.listConnections(user) ?? [];
+        const fromTools = cf.store.memories(access.readable).filter((m) => m.provenance.actor.kind === "agent" && !["web", "review_ui", "assistant", "library"].includes(m.provenance.actor.client)).length;
+        return { connected: conns.length, setup_done: conns.filter((c) => !!c.setup_done_at).length, saved_from_tools: fromTools,
+                 devices: opts.library ? opts.library.devices(user).length : null };
+      })(),
+      spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
+      features: [...(opts.features ?? []), ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false,
+    });
+  });
+
+  router.get("/brief", async (req, res) => {
+    const focus = typeof req.query.focus === "string" && req.query.focus.trim() ? req.query.focus.trim().slice(0, 200) : undefined;
+    const r = await tool(res, "get_context_brief", focus ? { focus } : {});
+    res.json({ markdown: String((r.structuredContent as { markdown?: string } | undefined)?.markdown ?? r.content?.[0]?.text ?? "") });
+  });
+
+  // Everything current this person can read, optionally filtered. Small enough to filter here for a person's context.
+  router.get("/context", (req, res) => {
+    const user = me(res);
+    const access = new Access(cf.store, conn(cf, user));
+    const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+    const kind = typeof req.query.kind === "string" ? req.query.kind : "";
+    const space = typeof req.query.space === "string" ? req.query.space : "";
+    const about = typeof req.query.about === "string" ? req.query.about : "";
+    const entities = cf.store.entities(access.readable).filter((e: Entity) => isCurrent(e));
+    const byId = new Map(entities.map((e) => [e.id, e]));
+    const meId = cf.store.user(user)!.me;
+    const inSpace = (id: string) => !space || access.path(id) === space || access.path(id).startsWith(`${space}/`);
+    const label = (id: string) => (id === meId ? "You" : byId.get(id)?.label ?? "");
+    const memories = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m))
+      .filter((m) => (!kind || m.kind === kind) && inSpace(m.space) && (!about || m.about.includes(about) || m.scope.includes(about)))
+      .filter((m) => !q || matchesQuery(q, `${m.text} ${m.about.map(label).join(" ")}`))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .slice(0, 500)
+      .map((m) => ({
+        id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), state: m.state,
+        writable: access.writable.has(m.space), about: m.about.filter((a) => byId.has(a)).map((a) => ({ id: a, label: label(a), me: a === meId })),
+        from: clientLabel(cf, m.provenance.actor.client ?? m.provenance.actor.kind), created_at: m.created_at, updated_at: m.updated_at,
+      }));
+    const counts = new Map<string, number>();
+    for (const m of cf.store.memories(access.readable).filter((x: Memory) => isCurrent(x))) for (const a of m.about) counts.set(a, (counts.get(a) ?? 0) + 1);
+    res.json({
+      memories,
+      entities: entities.filter((e) => inSpace(e.space) && (!q || e.label.toLowerCase().includes(q) || e.aliases.some((a) => a.toLowerCase().includes(q))))
+        .map((e) => ({ id: e.id, label: e.id === meId ? "You" : e.label, type: e.id === meId ? "you" : e.type, space: access.path(e.space),
+                       aliases: e.aliases, description: e.description ?? null, memories: counts.get(e.id) ?? 0, writable: access.writable.has(e.space) }))
+        .sort((a, b) => b.memories - a.memories || a.label.localeCompare(b.label)),
+    });
+  });
+
+  router.get("/graph", (_req, res) => { res.json(graphData(cf, me(res))); });
+
+  router.post("/memories", json, async (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof b.text !== "string" || typeof b.kind !== "string") return fail(res, 400, "Write something first.");
+    const item: Record<string, unknown> = { kind: b.kind, text: b.text };
+    if (typeof b.space === "string" && b.space) item.space = b.space;
+    if (Array.isArray(b.about) && b.about.length) item.about = b.about.filter((x) => typeof x === "string").slice(0, 10);
+    const r = await tool(res, "remember", { memories: [item] });
+    const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; merged?: { id: string }[]; skipped?: { message: string }[] };
+    if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
+    res.status(201).json({ id: sc.created?.[0]?.id ?? sc.merged?.[0]?.id ?? null });
+  });
+
+  // Edit = a new version that supersedes the old one, so the history is kept and the AI tools see the change.
+  router.patch("/memories/:id", json, async (req, res) => {
+    const user = me(res);
+    const access = new Access(cf.store, conn(cf, user));
+    const old = cf.store.get(String(req.params.id)) as Memory | undefined;
+    if (!old || !old.id.startsWith("mem_") || !access.readable.has(old.space) || !isCurrent(old)) return fail(res, 404, "That item is gone.", "not_found");
+    if (!access.writable.has(old.space)) return fail(res, 403, `You can't change things in ${access.path(old.space)}.`, "forbidden_space");
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const text = typeof b.text === "string" ? b.text : old.text;
+    const kind = typeof b.kind === "string" ? b.kind : old.kind;
+    const about = Array.isArray(b.about) ? b.about.filter((x): x is string => typeof x === "string").slice(0, 10) : old.about;
+    if (text.trim() === old.text && kind === old.kind && JSON.stringify(about) === JSON.stringify(old.about)) { res.json({ id: old.id, unchanged: true }); return; }
+    const r = await tool(res, "remember", { memories: [{ kind, text, about: about.length ? about : ["me"], scope: old.scope, space: access.path(old.space),
+                                                          ...(old.key ? { key: old.key } : {}), supersedes: old.id }] });
+    const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; skipped?: { message: string }[] };
+    if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
+    res.json({ id: sc.created?.[0]?.id ?? null });
+  });
+
+  // Split one memory that mixes subjects into several: the first part is the new version (history kept), the rest are new.
+  router.post("/memories/:id/split", json, async (req, res) => {
+    const user = me(res);
+    const access = new Access(cf.store, conn(cf, user));
+    const old = cf.store.get(String(req.params.id)) as Memory | undefined;
+    if (!old || !old.id.startsWith("mem_") || !access.readable.has(old.space) || !isCurrent(old)) return fail(res, 404, "That item is gone.", "not_found");
+    if (!access.writable.has(old.space)) return fail(res, 403, `You can't change things in ${access.path(old.space)}.`, "forbidden_space");
+    const parts = (Array.isArray((req.body as { parts?: unknown })?.parts) ? (req.body as { parts: unknown[] }).parts : [])
+      .map((p) => (p ?? {}) as Record<string, unknown>)
+      .map((p) => ({ text: typeof p.text === "string" ? p.text.trim() : "", kind: typeof p.kind === "string" ? p.kind : old.kind,
+                     about: Array.isArray(p.about) ? p.about.filter((x): x is string => typeof x === "string").slice(0, 10) : [] }))
+      .filter((p) => p.text);
+    if (parts.length < 2) return fail(res, 400, "Write at least two parts.");
+    if (parts.length > 10) return fail(res, 400, "At most 10 parts.");
+    const space = access.path(old.space);
+    const r = await tool(res, "remember", { memories: parts.map((p, i) => ({ kind: p.kind, text: p.text, about: p.about.length ? p.about : ["me"], scope: old.scope, space,
+      ...(old.key && i === 0 ? { key: old.key } : {}), ...(i === 0 ? { supersedes: old.id } : {}) })) });
+    const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; skipped?: { message: string }[] };
+    if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
+    if (isCurrent(cf.store.get(old.id) as Memory)) await tool(res, "forget", { ref: old.id, mode: "end", reason: "split in the web app" });
+    res.json({ ids: (sc.created ?? []).map((c) => c.id) });
+  });
+
+  // Earlier versions of a memory: follow supersedes back, newest first.
+  router.get("/memories/:id/history", (req, res) => {
+    const access = new Access(cf.store, conn(cf, me(res)));
+    const versions: { id: string; kind: string; text: string; from: string; created_at: string; ended_at: string | null }[] = [];
+    let cur = cf.store.get(String(req.params.id)) as Memory | undefined;
+    const seen = new Set<string>();
+    while (cur && cur.id.startsWith("mem_") && access.readable.has(cur.space) && !seen.has(cur.id) && versions.length < 50) {
+      seen.add(cur.id);
+      versions.push({ id: cur.id, kind: cur.kind, text: cur.text, from: clientLabel(cf, cur.provenance.actor.client ?? cur.provenance.actor.kind),
+                      created_at: cur.created_at, ended_at: cur.valid_to ?? null });
+      cur = cur.supersedes ? cf.store.get(cur.supersedes) as Memory | undefined : undefined;
+    }
+    if (!versions.length) return fail(res, 404, "That item is gone.", "not_found");
+    res.json({ versions });
+  });
+
+  const forget = (mode: "end" | "delete") => async (req: Request, res: Response) => {
+    const r = await tool(res, "forget", { ref: String(req.params.id), mode, reason: mode === "end" ? "ended in the web app" : "deleted in the web app" });
+    if (r.isError) return fail(res, 400, String(r.content?.[0]?.text ?? "Couldn't do that.").replace(/^[a-z_]+: /, ""));
+    res.json({ ok: true });
+  };
+  router.post("/items/:id/end", forget("end"));
+  router.delete("/items/:id", forget("delete"));
+
+  router.get("/review", (_req, res) => {
+    const p = pendingFor(cf, me(res));
+    res.json({ proposed: p.proposed, moves: p.moves });
+  });
+  router.post("/review/:id", json, async (req, res) => {
+    const user = me(res);
+    const id = String(req.params.id);
+    const action = (req.body as Record<string, unknown> | undefined)?.action;
+    const { proposed, moves } = pendingFor(cf, user);
+    const rule = proposed.find((p) => p.id === id);
+    const move = moves.find((m) => m.id === id);
+    if (!rule && !move) return fail(res, 404, "That item is no longer waiting for review.", "not_found");
+    if (action === "confirm") { cf.confirm(user, id); res.json({ ok: true }); return; }
+    if (action === "reject" && rule) {
+      const r = await cf.callTool({ ...conn(cf, user), trusted_for_rules: false, client: "review_ui" }, "forget", { ref: id, mode: "delete", reason: "rejected in review" });
+      if (r.isError) return fail(res, 400, "Couldn't delete it.");
+      res.json({ ok: true }); return;
+    }
+    if (action === "reject" && move) { cf.store.deletePendingMove(move.id); res.json({ ok: true }); return; }
+    // An assistant saved a liking as a rule: keep it, as a preference (a new version; the rule ends, history kept).
+    if (action === "as_preference" && rule) {
+      const m = cf.store.get(id) as Memory;
+      const access = new Access(cf.store, conn(cf, user));
+      if (!access.writable.has(m.space)) return fail(res, 403, `You can't change things in ${access.path(m.space)}.`, "forbidden_space");
+      const r = await tool(res, "remember", { memories: [{ kind: "preference", text: m.text, ...(m.detail ? { detail: m.detail } : {}), about: m.about.length ? m.about : ["me"],
+        scope: m.scope, space: access.path(m.space), supersedes: m.id }] });
+      const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; skipped?: { message: string }[] };
+      if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
+      count(cf.store.db, "saving", "review_rule_to_preference");
+      res.json({ ok: true, id: sc.created?.[0]?.id ?? null }); return;
+    }
+    fail(res, 400, "action is confirm, reject or as_preference");
+  });
+
+  router.get("/timeline", (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    res.json(timeline(cf, me(res), { before: q.before, space: q.space, limit: q.limit ? Number(q.limit) : undefined }));
+  });
+
+  router.get("/duplicates", (_req, res) => { res.json({ suggestions: duplicateSuggestions(cf, me(res)), memories: memoryDuplicates(cf, me(res)) }); });
+  router.post("/duplicates", json, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const keep = String(b.keep ?? ""), drop = String(b.drop ?? "");
+    if (b.action === "dismiss") { dismissDuplicate(cf, me(res), keep, drop); res.json({ ok: true }); return; }
+    if (b.action === "keep_memory") { try { keepMemory(cf, me(res), keep, drop); res.json({ ok: true }); } catch (e) { fail(res, 400, (e as Error).message); } return; }
+    if (b.action !== "merge") return fail(res, 400, "action is merge, keep_memory or dismiss");
+    try { res.json(mergeEntities(cf, me(res), keep, drop)); } catch (e) { fail(res, 400, (e as Error).message); }
+  });
+
+  // Health for admins: requests, errors and tool calls per hour, busiest routes and tools, sign-ins. No content.
+  router.get("/admin/health", (_req, res) => {
+    if (!opts.isAdmin?.(me(res))) return fail(res, 404, "No such API.", "not_found");
+    res.json({ ...health(cf.store.db, 48), schema: schemaVersions(cf.store.db), uptime_s: Math.round(process.uptime()), node: process.version });
+  });
+  if (opts.provider && opts.baseUrl) mountSettingsApi(router, cf, sessions, opts as SettingsApiOptions);
+  if (opts.library && opts.baseUrl) mountLibraryApi(router, cf, opts.library, me, opts.baseUrl);
+  if (opts.isAdmin && opts.coreAdmin !== false) mountCoreAdminApi(router, cf, { me, isAdmin: opts.isAdmin, provider: opts.provider });
+  opts.extend?.(router, me);
+  router.use((_req, res) => { res.status(404).json({ error: "not_found", message: "No such API." }); });
+  app.use("/api/v1", router);
+}

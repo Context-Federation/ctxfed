@@ -1,0 +1,49 @@
+{
+  "id": "F19",
+  "title": "Cross-space read",
+  "required": true,
+  "spec": [
+    "4.7.5",
+    "6.1"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "Lisbon trip"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus.space",
+          "equals": "~/travel"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "contains": "$lisbon_pref"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[id=$lisbon_pref].space",
+          "equals": "~"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "contains": "$lisbon_status"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "name": "ctxfed",
+  "version": "0.1.0",
+  "description": "Context Federation: curated context in spaces, for every AI tool, over MCP. Server, CLI and web app.",
+  "license": "Apache-2.0",
+  "author": "Context Federation contributors",
+  "homepage": "https://contextfederation.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Context-Federation/ctxfed.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Context-Federation/ctxfed/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai",
+    "memory",
+    "context",
+    "claude",
+    "chatgpt",
+    "llm",
+    "self-hosted"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').chmodSync('dist/cli.js',0o755)\"",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "vitest run",
+    "conformance": "tsx test/conformance-cli.ts",
+    "dev:stdio": "tsx src/stdio.ts",
+    "dev:http": "tsx src/http.ts",
+    "setup": "npm run build && node dist/cli.js connect claude-code",
+    "pretest": "npm run build",
+    "prepare": "npm run build",
+    "build:app": "cd app && npm ci && npm run build",
+    "e2e": "playwright test",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.4",
+    "fflate": "^0.8.3",
+    "ulid": "^3.0.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.63.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  },
+  "bin": {
+    "ctxfed": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "OPEN-CORE.md",
+    "assets"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

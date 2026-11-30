@@ -1,0 +1,318 @@
+// ctxfed: the Context Federation command line (local mode). Entry point is cli.ts.
+import { dirname, join } from "node:path";
+import { readStdinJson, sessionStart, userPrompt } from "./hooks.js";
+import { defaultDbPath, openLocal } from "./local.js";
+import { connectClaudeCode, doctor, remoteHook, setName } from "./setup.js";
+import type { Memory, Role } from "./types.js";
+import { CF } from "./cf.js";
+import { Store } from "./store.js";
+
+const HELP = `ctxfed — curated context in spaces, for every AI tool
+
+Usage:
+  ctxfed connect claude-code [--name "Your name"] [--no-hooks] [--dry-run]
+                                        Add the MCP server and hooks to Claude Code (local store)
+  ctxfed connect claude-code --hosted <https://server> --key <cfk_…>
+                                        Same, for a hosted server (key from its Claude Code page)
+  ctxfed doctor                         Check the setup and show recent usage
+  ctxfed review                         List proposed rules and moves waiting for you
+  ctxfed confirm <id>...                Confirm proposed items (you, a human, at the terminal)
+  ctxfed reject <id>...                 Delete proposed items
+  ctxfed brief [--focus <ref>]          Print the context brief
+  ctxfed search <query>                 Search your context
+  ctxfed serve [--http]                 Run the MCP server (stdio, or HTTP on 127.0.0.1)
+  ctxfed rules-file [--for claude|codex | --file <path>] [--check]
+                                        Write confirmed rules into an agent instructions file (experimental, OQ-11)
+  ctxfed export [--out file]            Write everything you can read as a .cfcontext.json bundle (spec §11.1)
+  ctxfed import <file> [--dry-run]      Import a bundle (idempotent; rules arrive as proposed)
+  ctxfed hook session-start|prompt      Claude Code hook handlers (read JSON on stdin)
+
+Session library (your AI sessions from Claude Code, Codex and Gemini CLI, kept and resumable):
+  ctxfed sessions login --url <server> --key cfd_…   Connect this computer (key from the app: Settings, Chat library)
+  ctxfed sessions sources                            What's on this computer, and what's sent
+  ctxfed sessions enable <tool> [--archives]         Start sending a tool's sessions (--archives: keep the original
+                                                     files too, to resume them on another computer)
+  ctxfed sessions disable <tool>
+  ctxfed sessions exclude <folder>                   Never send sessions started under this folder
+  ctxfed sessions sync [--dry-run] [--tool <tool>]   Send new and changed sessions now (secrets are replaced first)
+  ctxfed sessions watch [--every 10]                 Keep sending, every N minutes
+  ctxfed sessions resume <ses_id> [--run]            Resume in its own tool (restores it here if needed)
+  ctxfed sessions handoff <ses_id>                   Print a handoff to paste into any other AI tool
+
+Hosted / self-hosted mode (OAuth, multiple users, shared spaces):
+  ctxfed hosted serve --base-url <https://host> [--port 8787]
+  ctxfed user add <id> --name "Full name" [--email a@b.com]
+                                         --email: they can sign in with Google/Microsoft/… using that verified email
+  ctxfed user invite <id> --email a@b.com Let an existing user sign in with a provider
+  ctxfed user delete <id>                Delete a user (refused while they solely own a space others use)
+  ctxfed user password <id>              Reads the password from the terminal or stdin
+  ctxfed space create <path> --owner <id> [--restricted] [--description "…"]
+  ctxfed space add-member <path> <id> <reader|editor|owner>
+  ctxfed connections <id>                List a user's connected clients
+  ctxfed revoke <connection-id>
+
+Options:
+  --as <user>   With export/import on a hosted store: whose data (default: the local user)
+  --db <path>   Store location (default: $CF_DB or ~/.context-federation/cf.db)
+
+Hosted sign-in (environment):
+  CF_OIDC_GOOGLE_CLIENT_ID / _CLIENT_SECRET          "Continue with Google"
+  CF_OIDC_MICROSOFT_CLIENT_ID / _CLIENT_SECRET       "Continue with Microsoft"
+  CF_OIDC_<ID>_ISSUER / _CLIENT_ID / _CLIENT_SECRET / _LABEL   any other OpenID Connect provider
+  CF_SIGNUP=off|open|domains:example.com,…           who may create an account by signing in (default off)
+  CF_PASSWORD_LOGIN=0                                hide user + password sign-in`;
+
+function parse(argv: string[]) {
+  const pos: string[] = [];
+  const flags: Record<string, string | true> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith("--")) {
+      const [k, v] = a.slice(2).split("=", 2);
+      if (v !== undefined) flags[k] = v;
+      else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
+      else flags[k] = true;
+    } else pos.push(a);
+  }
+  return { pos, flags };
+}
+
+function hostedCf(db: string) {
+  return new CF(new Store(db));
+}
+
+async function readSecret(prompt: string): Promise<string> {
+  if (!process.stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    for await (const c of process.stdin) chunks.push(c as Buffer);
+    return Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
+  }
+  const { createInterface } = await import("node:readline");
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  const out = rl as unknown as { _writeToOutput: (s: string) => void; output: NodeJS.WriteStream };
+  let muted = false;
+  out._writeToOutput = (s: string) => { if (!muted) out.output.write(s); };
+  return new Promise((resolve) => {
+    rl.question(prompt, (answer) => { rl.close(); process.stdout.write("\n"); resolve(answer); });
+    muted = true;
+  });
+}
+
+async function main() {
+  const { pos, flags } = parse(process.argv.slice(2));
+  const db = typeof flags.db === "string" ? flags.db : defaultDbPath();
+  process.env.CF_DB = db;
+  const [cmd, ...rest] = pos;
+
+  switch (cmd) {
+    case "connect": {
+      if (rest[0] !== "claude-code") throw new Error("Only `ctxfed connect claude-code` is supported so far.");
+      if (typeof flags.hosted === "string") {
+        if (typeof flags.key !== "string" || !flags.key.startsWith("cfk_")) throw new Error("--hosted needs --key cfk_… (create one on the server's Claude Code page)");
+        const probe = await remoteHook("session-start", {}, { url: flags.hosted, key: flags.key }, 10_000);
+        const check = await fetch(new URL("/hooks/session-start", flags.hosted), { method: "POST", headers: { authorization: `Bearer ${flags.key}`, "content-type": "application/json" }, body: "{}" })
+          .then((r) => r.status).catch(() => 0);
+        if (check === 401) throw new Error("The server doesn't accept that key. Create a new one on its Claude Code page.");
+        if (check === 0) throw new Error(`Can't reach ${flags.hosted}.`);
+        console.log(`✓ Key works${probe ? " (your brief came back)" : ""}`);
+        connectClaudeCode({ db, hooks: !flags["no-hooks"], dryRun: !!flags["dry-run"], hosted: { url: flags.hosted, key: flags.key } });
+        return;
+      }
+      if (typeof flags.name === "string") setName(db, flags.name);
+      connectClaudeCode({ db, hooks: !flags["no-hooks"], dryRun: !!flags["dry-run"] });
+      return;
+    }
+    case "doctor":
+      process.exitCode = (await doctor(db)) ? 0 : 1;
+      return;
+    case "hook": {
+      // Hooks must never break the session: on any error, print nothing and exit 0.
+      try {
+        const input = await readStdinJson();
+        if (flags.remote) {
+          // Hosted: send the prompt and the repo's git remote (worked out here), never the local path or files.
+          const { gitRemote } = await import("./hooks.js");
+          const out = await remoteHook(rest[0], { prompt: input.prompt, source: input.source, remote: gitRemote(input.cwd) });
+          if (out) process.stdout.write(out + "\n");
+          return;
+        }
+        const { cf, connection } = openLocal(db);
+        const conn = { ...connection, client: "claude-code-hook", elicitation: false };
+        const out = rest[0] === "session-start" ? await sessionStart(cf, conn, input) : rest[0] === "prompt" ? await userPrompt(cf, conn, input) : "";
+        if (out) process.stdout.write(out + "\n");
+      } catch (e) {
+        if (process.env.CF_DEBUG) console.error(e);
+      }
+      return;
+    }
+    case "review": {
+      const { cf, connection } = openLocal(db);
+      const ctx = cf.ctx(connection);
+      const proposed = cf.store.memories(ctx.access.readable).filter((m: Memory) => m.state === "proposed" && !m.valid_to);
+      const moves = cf.store.pendingMoves();
+      if (!proposed.length && !moves.length) { console.log("Nothing waiting for review."); return; }
+      for (const m of proposed) console.log(`${m.id}  ${m.kind.padEnd(10)} ${ctx.access.path(m.space).padEnd(14)} ${m.text}`);
+      for (const m of moves) console.log(`${m.record}  move       → ${ctx.access.path(m.to_space)}`);
+      console.log("\nConfirm with: ctxfed confirm <id>   Reject with: ctxfed reject <id>");
+      return;
+    }
+    case "confirm": {
+      const { cf } = openLocal(db);
+      for (const id of rest) console.log(`${cf.confirm("local", id) ? "✓ confirmed" : "✗ not confirmed (unknown id, not proposed, or not yours)"}  ${id}`);
+      return;
+    }
+    case "reject": {
+      const { cf, connection } = openLocal(db);
+      for (const id of rest) {
+        const r = await cf.callTool({ ...connection, client: "cli" }, "forget", { ref: id, mode: "delete" });
+        console.log(`${r.isError ? "✗" : "✓ deleted"}  ${id}`);
+      }
+      return;
+    }
+    case "brief": {
+      const { cf, connection } = openLocal(db);
+      const r = await cf.callTool({ ...connection, client: "cli" }, "get_context_brief", typeof flags.focus === "string" ? { focus: flags.focus } : {});
+      console.log(r.content[0].text);
+      return;
+    }
+    case "search": {
+      const { cf, connection } = openLocal(db);
+      const r = await cf.callTool({ ...connection, client: "cli" }, "search", { query: rest.join(" ") });
+      console.log(r.content[0].text);
+      return;
+    }
+    case "rules-file": {
+      const { TARGETS, writeRulesFile } = await import("./rulesfile.js");
+      const target = typeof flags.file === "string" ? flags.file : TARGETS[typeof flags.for === "string" ? flags.for : "claude"]?.();
+      if (!target) throw new Error(`--for must be one of ${Object.keys(TARGETS).join(", ")} (or use --file <path>)`);
+      const { cf, connection } = openLocal(db);
+      const r = writeRulesFile(cf, { ...connection, client: "cli" }, target, { check: !!flags.check });
+      console.log(`${{ unchanged: "✓ up to date", updated: "✓ updated", created: "✓ created", stale: "✗ out of date (run without --check)" }[r]}: ${target}`);
+      if (r === "stale") process.exitCode = 1;
+      return;
+    }
+    case "export": {
+      const { exportBundle } = await import("./bundle.js");
+      const user = typeof flags.as === "string" ? flags.as : (openLocal(db), "local");
+      const bundle = exportBundle(new CF(new Store(db)), user);
+      const json = JSON.stringify(bundle, null, 2);
+      if (typeof flags.out === "string") {
+        (await import("node:fs")).writeFileSync(flags.out, json + "\n");
+        console.error(`✓ Exported ${bundle.entities.length} entities, ${bundle.memories.length} memories, ${bundle.links.length} links from ${bundle.spaces.length} spaces to ${flags.out}`);
+      } else process.stdout.write(json + "\n");
+      return;
+    }
+    case "import": {
+      if (!rest[0]) throw new Error("Usage: ctxfed import <file.cfcontext.json> [--dry-run]");
+      const { importBundle } = await import("./bundle.js");
+      const user = typeof flags.as === "string" ? flags.as : (openLocal(db), "local");
+      const bundle = JSON.parse((await import("node:fs")).readFileSync(rest[0], "utf8"));
+      const r = importBundle(new CF(new Store(db)), user, bundle, { dryRun: !!flags["dry-run"], client: "cli-import" });
+      console.log(`${r.dry_run ? "Would import" : "Imported"}: ${r.created.entities} entities, ${r.created.memories} memories, ${r.created.links} links` +
+                  `; ${r.merged.entities + r.merged.memories + r.merged.links} already here` +
+                  (r.proposed_rules ? `; ${r.proposed_rules} rules waiting for review` : "") +
+                  (r.spaces_created.length ? `; new spaces ${r.spaces_created.join(", ")}` : ""));
+      for (const sk of r.skipped.slice(0, 20)) console.log(`  skipped ${sk.id}: ${sk.reason}`);
+      if (r.skipped.length > 20) console.log(`  … and ${r.skipped.length - 20} more skipped`);
+      return;
+    }
+    case "serve":
+      await import(flags.http ? "./http.js" : "./stdio.js");
+      return;
+    case "hosted": {
+      if (rest[0] !== "serve") throw new Error("Usage: ctxfed hosted serve --base-url <url> [--port 8787]");
+      const baseUrl = String(flags["base-url"] ?? process.env.CF_BASE_URL ?? "");
+      if (!baseUrl) throw new Error("--base-url (or CF_BASE_URL) is required: the public URL clients reach, e.g. https://cf.example.com");
+      const { createHostedApp } = await import("./hosted/server.js");
+      const { providersFromEnv, signupPolicyFromEnv } = await import("./hosted/signin.js");
+      const port = Number(flags.port ?? process.env.PORT ?? 8787);
+      const oidc = providersFromEnv();
+      const signup = signupPolicyFromEnv();
+      // CF_ADMIN_EMAILS: these verified emails may always sign in (even with sign-up off) and see the Admin page.
+      const adminEmails = new Set((process.env.CF_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean));
+      const hcf = hostedCf(db);
+      const { primaryEmail } = await import("./hosted/signin.js");
+      const { app, resource, finish } = createHostedApp(hcf, { baseUrl: new URL(baseUrl), allowInsecureCimd: !!process.env.CF_DEV_INSECURE_CIMD,
+                                                                allowSignup: (id) => !!id.email && adminEmails.has(id.email.toLowerCase()),
+                                                                appIsAdmin: (user) => adminEmails.has((primaryEmail(hcf, user) ?? "").toLowerCase()),
+                                                                passwordLogin: process.env.CF_PASSWORD_LOGIN !== "0", oidc, signup,
+                                                                trustProxy: trustProxyFromEnv(process.env.CF_TRUST_PROXY),
+                                                                library: { archiveDir: process.env.CF_ARCHIVE_DIR ?? join(dirname(db), "archives") } });
+      finish();
+      app.listen(port, process.env.HOST ?? "0.0.0.0", () => {
+        console.error(`Context Federation (hosted) — MCP endpoint ${resource.href}, listening on :${port}, store ${db}`);
+        console.error(`Sign-in: ${[process.env.CF_PASSWORD_LOGIN !== "0" ? "password" : "", ...oidc.map((p) => p.label)].filter(Boolean).join(", ")}; ` +
+                      `sign-up: ${typeof signup === "string" ? signup : `domains ${signup.domains.join(", ")}`}`);
+        if (oidc.length) console.error(`Register these redirect URIs with your providers: ${oidc.map((p) => new URL(`/signin/${p.id}/callback`, baseUrl).href).join("  ")}`);
+      });
+      return;
+    }
+    case "user": {
+      const acc = await import("./hosted/accounts.js");
+      const cf = hostedCf(db);
+      if (rest[0] === "add" && rest[1]) {
+        acc.addUser(cf, rest[1], typeof flags.name === "string" ? flags.name : rest[1]);
+        if (typeof flags.email === "string") acc.inviteEmail(cf, rest[1], flags.email);
+        console.log(`✓ Added user ${rest[1]}.` + (typeof flags.email === "string" ? ` They can sign in with a provider as ${flags.email}.` : "") +
+                    ` Set a password: ctxfed user password ${rest[1]}`);
+        return;
+      }
+      if (rest[0] === "delete" && rest[1]) { const r = acc.deleteUser(cf, rest[1]); console.log(`✓ Deleted ${rest[1]} (spaces: ${r.deletedSpaces.join(", ") || "none"})`); return; }
+      if (rest[0] === "invite" && rest[1] && typeof flags.email === "string") { acc.inviteEmail(cf, rest[1], flags.email); console.log(`✓ ${flags.email} can now sign in as ${rest[1]}`); return; }
+      if (rest[0] === "password" && rest[1]) { acc.setPassword(cf, rest[1], await readSecret("Password (12+ characters): ")); console.log("✓ Password set"); return; }
+      throw new Error("Usage: ctxfed user add <id> --name \"Name\" [--email a@b.com] | ctxfed user invite <id> --email a@b.com | ctxfed user password <id>");
+    }
+    case "space": {
+      const acc = await import("./hosted/accounts.js");
+      const cf = hostedCf(db);
+      if (rest[0] === "create" && rest[1] && typeof flags.owner === "string") {
+        acc.createSharedSpace(cf, { path: rest[1], owner: flags.owner, restricted: !!flags.restricted, description: typeof flags.description === "string" ? flags.description : undefined });
+        console.log(`✓ Created ${rest[1]}`); return;
+      }
+      if (rest[0] === "add-member" && rest[1] && rest[2] && rest[3]) { acc.addMember(cf, rest[1], rest[2], rest[3] as Role); console.log(`✓ ${rest[2]} is ${rest[3]} of ${rest[1]}`); return; }
+      throw new Error("Usage: ctxfed space create <path> --owner <id> [--restricted] | ctxfed space add-member <path> <id> <role>");
+    }
+    case "sessions": {
+      const lib = await import("./library/collector.js");
+      const sub = rest[0];
+      if (sub === "login") {
+        if (typeof flags.url !== "string" || typeof flags.key !== "string") throw new Error("Usage: ctxfed sessions login --url <server> --key cfd_…");
+        await lib.login(flags.url, flags.key, typeof flags.label === "string" ? flags.label : undefined); return;
+      }
+      if (sub === "sources" || !sub) { console.log(lib.sourcesReport()); return; }
+      if (sub === "enable" || sub === "disable") { if (!rest[1]) throw new Error(`Usage: ctxfed sessions ${sub} <${lib.SOURCES.join("|")}>`); lib.setSource(rest[1], sub === "enable", flags.archives ? true : undefined); return; }
+      if (sub === "exclude") { if (!rest[1]) throw new Error("Usage: ctxfed sessions exclude <folder>"); lib.exclude(rest[1]); return; }
+      if (sub === "sync") { await lib.sync({ dryRun: !!flags["dry-run"], only: typeof flags.tool === "string" ? flags.tool as never : undefined, session: typeof flags.session === "string" ? flags.session : undefined, quiet: !!flags.quiet }); return; }
+      if (sub === "watch") { await lib.watch(Math.max(1, Number(flags.every ?? 10))); return; }
+      if (sub === "resume") { if (!rest[1]) throw new Error("Usage: ctxfed sessions resume <ses_id> [--run]"); await lib.resume(rest[1], { run: !!flags.run, cwd: typeof flags.cwd === "string" ? flags.cwd : undefined }); return; }
+      if (sub === "handoff") { if (!rest[1]) throw new Error("Usage: ctxfed sessions handoff <ses_id>"); await lib.printHandoff(rest[1]); return; }
+      throw new Error("Unknown sessions command. See ctxfed help.");
+    }
+    case "connections":
+    case "revoke": {
+      const { CFOAuthProvider } = await import("./hosted/oauth.js");
+      const p = new CFOAuthProvider(hostedCf(db), new URL("http://localhost/mcp"));
+      if (cmd === "revoke") { p.revokeConnection(rest[0]); console.log(`✓ Revoked ${rest[0]}`); return; }
+      for (const c of p.listConnections(rest[0])) console.log(`${c.id}  ${c.client_name}  granted: ${c.granted.join(", ")}  saves to: ${c.default_write_space}  since ${c.created_at.slice(0, 10)}`);
+      return;
+    }
+    default:
+      console.log(HELP);
+      process.exitCode = cmd && cmd !== "help" ? 1 : 0;
+  }
+}
+
+main().catch((e) => {
+  console.error(`ctxfed: ${(e as Error).message}`);
+  process.exit(1);
+});
+
+/** CF_TRUST_PROXY: the number of reverse proxies in front (default: none, so a client can't fake its address with X-Forwarded-For), or "0"/"false" when clients connect directly. */
+function trustProxyFromEnv(v: string | undefined): number | boolean | undefined {
+  if (v === undefined || v === "") return undefined;
+  if (v === "false" || v === "0") return false;
+  if (v === "true") return true;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) throw new Error("CF_TRUST_PROXY is a number of proxies (e.g. 1), or false");
+  return n;
+}

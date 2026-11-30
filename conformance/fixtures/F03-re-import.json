@@ -1,0 +1,114 @@
+{
+  "id": "F3",
+  "title": "Re-import",
+  "required": true,
+  "spec": [
+    "7.3"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "entities": [
+          {
+            "handle": "#kb",
+            "type": "project",
+            "label": "Knowledge base revamp",
+            "space": "novapay"
+          }
+        ],
+        "memories": [
+          {
+            "kind": "preference",
+            "text": "Prefers Loom videos over long status emails.",
+            "space": "~"
+          },
+          {
+            "kind": "status",
+            "text": "Scoping; kickoff on Monday.",
+            "about": [
+              "#kb"
+            ],
+            "space": "novapay"
+          }
+        ],
+        "source": {
+          "kind": "file",
+          "locator": "~/.claude/CLAUDE.md"
+        }
+      },
+      "expect": [
+        {
+          "path": "structuredContent.ok",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.created",
+          "length": 3
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "entities": [
+          {
+            "handle": "#kb",
+            "type": "project",
+            "label": "Knowledge base revamp",
+            "space": "novapay"
+          }
+        ],
+        "memories": [
+          {
+            "kind": "preference",
+            "text": "Prefers Loom videos over long status emails.",
+            "space": "~"
+          },
+          {
+            "kind": "status",
+            "text": "Scoping; kickoff on Monday.",
+            "about": [
+              "Knowledge base revamp"
+            ],
+            "space": "novapay"
+          }
+        ],
+        "source": {
+          "kind": "file",
+          "locator": "~/.claude/CLAUDE.md"
+        }
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created",
+          "length": 0
+        },
+        {
+          "path": "structuredContent.merged",
+          "length": 3
+        },
+        {
+          "path": "structuredContent.ended",
+          "length": 0
+        }
+      ]
+    }
+  ],
+  "notes": "The second run names the entity by label because handles do not carry over between calls (\u00a77.2)."
+}

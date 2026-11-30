@@ -1,0 +1,4 @@
+{$CF_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy cf:8787
+}

@@ -1,0 +1,27 @@
+# Self-hosted Context Federation with automatic HTTPS (Caddy + Let's Encrypt).
+# cp .env.example .env, edit it, point your domain's DNS at this machine, then: docker compose up -d
+services:
+  cf:
+    image: ghcr.io/context-federation/ctxfed:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      CF_BASE_URL: https://${CF_DOMAIN}
+      CF_TRUST_PROXY: "1"
+    volumes:
+      - cf-data:/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [cf]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      CF_DOMAIN: ${CF_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  cf-data:
+  caddy-data:
+  caddy-config:

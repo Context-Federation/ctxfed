@@ -1,0 +1,81 @@
+{
+  "id": "F1",
+  "title": "Project-scoped rule",
+  "required": true,
+  "spec": [
+    "4.6",
+    "6.1"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "github.com/novapay/expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "matched"
+        },
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$expense_api"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "contains": "$rule_scoped"
+        },
+        {
+          "path": "structuredContent.sections[name=rules].items[*].id",
+          "not_contains": "$rule_scoped"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "payments-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$payments_api"
+        },
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$rule_scoped"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {},
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "none_given"
+        },
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$rule_scoped"
+        }
+      ]
+    }
+  ]
+}

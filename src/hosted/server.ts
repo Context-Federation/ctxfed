@@ -1,0 +1,432 @@
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+// Hosted / self-hosted mode: Streamable HTTP + OAuth 2.1 (spec §5.1, §9).
+import { randomBytes } from "node:crypto";
+import { enableLogs, errorFields, log } from "../log.js";
+import { count } from "../metrics.js";
+import express from "express";
+import { rateLimit } from "express-rate-limit";
+import { type PurgeOptions, schedulePurge } from "./purge.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import { createOAuthMetadata, getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import type { CF } from "../cf.js";
+import { buildServer } from "../mcp.js";
+import { addUser, checkPassword, spacesForUser, takeInvite } from "./accounts.js";
+import { CFOAuthProvider, type PendingAuthorization, txnFromBrowser } from "./oauth.js";
+import { ClientAssertionVerifier, ClientAuthError, JWT_BEARER, type KeyedClient, peekJwt, SUPPORTED_ALGS } from "./clientauth.js";
+import { escapeHtml, renderConsent, renderError, renderLogin, renderMessage, renderPage, renderWebLogin, type LoginOptions } from "./pages.js";
+import { safeReturn, Sessions } from "./sessions.js";
+import { mountClaudeCodeHooks } from "./claudecode.js";
+import { mountApi } from "./api.js";
+import { mountLibraryDeviceApi } from "./api-library.js";
+import { Library, type LibraryLimits } from "../library/store.js";
+import type { ImportReport } from "../bundle.js";
+import { type Identity, linkIdentity, type OidcProviderConfig, OidcSignIn, SignInError, type SignupPolicy, signupAllowed, newUserId,
+         type SignInTarget, userForIdentity } from "./signin.js";
+
+export interface HostedOptions {
+  /** Public base URL, e.g. https://cf.example.com. The MCP endpoint is <base>/mcp. */
+  baseUrl: URL;
+  /** Dev only: accept http://localhost client metadata URLs. */
+  allowInsecureCimd?: boolean;
+  fetchImpl?: typeof fetch;
+  /** Allow user + password sign-in (default true). */
+  passwordLogin?: boolean;
+  /** OpenID Connect identity providers for "Continue with …" sign-in. */
+  oidc?: OidcProviderConfig[];
+  /** Who may create an account by signing in with a provider (default "off": invited or linked users only). */
+  signup?: SignupPolicy;
+  /** Lets someone sign up when the policy alone wouldn't, e.g. a product's invite list. Only asked for verified emails. */
+  allowSignup?: (identity: Identity) => boolean | Promise<boolean>;
+  /** A brake on open sign-up: at most this many new accounts per day (UTC) through the sign-up policy (default 100). Invites don't count. */
+  maxSignupsPerDay?: number;
+  /** What a person without an account sees after signing in with a provider (default: a short refusal). */
+  noAccountMessage?: string;
+  /** Called after an account is created by sign-up, e.g. to set up a plan. */
+  onSignup?: (user: string, identity: Identity) => void | Promise<void>;
+  /** Called before a new connection is approved. Return a message to refuse it (e.g. a plan's connection limit). */
+  beforeConnect?: (user: string, clientId: string) => string | undefined | Promise<string | undefined>;
+  /** Return a message to refuse creating a shared space from the web page (e.g. a plan limit). */
+  beforeCreateSpace?: (user: string) => string | undefined | Promise<string | undefined>;
+  /** Return a message to refuse a bundle import after its preview (e.g. a plan's item limit). */
+  beforeImport?: (user: string, preview: ImportReport) => string | undefined | Promise<string | undefined>;
+  /** Return a message to refuse deleting an account. */
+  beforeDeleteUser?: (user: string) => string | undefined | Promise<string | undefined>;
+  /** Called after an account is deleted (remove the product's own data, cancel billing). */
+  onDeleteUser?: (user: string) => void | Promise<void>;
+  /** A product's old pages that now live in the web app: path → app path (GET redirects). */
+  movedPages?: Record<string, string>;
+  /** The built-in admin data (people, invites) for self-hosted servers; products with their own /admin set false. */
+  coreAdmin?: boolean;
+  /** Whether this person sees the web app's Admin page; the product serves its data at /api/v1/admin. */
+  appIsAdmin?: (user: string) => boolean;
+  /** Extra menu links in the web app for one person. */
+  appLinksFor?: (user: string) => { href: string; label: string }[];
+  /** Features the web app shows when the product provides their API, e.g. ["plan"]. */
+  appFeatures?: string[];
+  /** A product's own JSON endpoints for the web app, under /api/v1 with the same session and CSRF checks. */
+  appApi?: (router: import("express").Router, user: (res: import("express").Response) => string) => void;
+  /** Where "/" sends a signed-in browser (default /app/, the web app). */
+  homePath?: string;
+  /** Express "trust proxy": how many proxies sit in front (default 1, e.g. Caddy). Use false when clients connect directly. */
+  trustProxy?: number | boolean;
+  /** Housekeeping of expired rows, at start and daily (default on). false turns it off. */
+  purge?: false | PurgeOptions;
+  /** The session library (default on). archiveDir keeps original session files for resume on another device; limits per plan. */
+  library?: false | { archiveDir?: string; limits?: LibraryLimits };
+  /** MCP requests per connection per minute (default 300). */
+  mcpRateLimit?: number;
+  /** Dev and tests only: allow http:// identity provider issuers. */
+  allowInsecureIssuer?: boolean;
+}
+
+class SignupCapped extends Error {}
+
+/** A path with ids and other variable parts masked, so logs and counters group by route. */
+export function routeName(path: string): string {
+  return path.split("/").map((seg) => (/^(mem|ent|lnk|con|hk|usr|spc|ses|dev|p)_[A-Za-z0-9_-]+$/.test(seg) || /^[0-9a-f-]{16,}$/i.test(seg) || seg.includes("@") || /%40/.test(seg) ? ":id" : seg))
+    .join("/").replace(/^\/app\/assets\/.*/, "/app/assets/*").replace(/^\/assets\/fonts\/.*/, "/assets/fonts/*").slice(0, 120) || "/";
+}
+
+export function createHostedApp(cf: CF, opts: HostedOptions) {
+  enableLogs();
+  const issuer = new URL(opts.baseUrl.origin);
+  const resource = new URL("/mcp", opts.baseUrl);
+  const passwordLogin = opts.passwordLogin ?? true;
+  const signin = opts.oidc?.length ? new OidcSignIn(cf, opts.oidc, opts.baseUrl, { fetchImpl: opts.fetchImpl, allowInsecureIssuer: opts.allowInsecureIssuer }) : undefined;
+  if (!passwordLogin && !signin) throw new Error("Enable password sign-in or configure at least one identity provider");
+  const loginOpts: LoginOptions = { password: passwordLogin, providers: (opts.oidc ?? []).map((p) => ({ id: p.id, label: p.label })) };
+  const login = (txn: PendingAuthorization, error?: string) => renderLogin(txn, error, loginOpts);
+  const provider = new CFOAuthProvider(cf, resource, { allowInsecureCimd: opts.allowInsecureCimd, fetchImpl: opts.fetchImpl, loginPage: (t) => login(t) });
+  const app = express();
+  app.set("trust proxy", opts.trustProxy ?? false);     // behind a reverse proxy, set the number of proxies (CF_TRUST_PROXY)
+  app.disable("x-powered-by");
+  // Observability: a request id on every response, and one structured log line plus an hourly counter per request.
+  // Paths are logged with ids masked and without query strings; static files are counted but not logged.
+  app.use((req, res, next) => {
+    const started = performance.now();
+    const id = randomBytes(8).toString("hex");
+    res.set("X-Request-Id", id);
+    res.on("finish", () => {
+      const ms = Math.round(performance.now() - started);
+      const path = req.originalUrl.split("?")[0];
+      const route = routeName(path);
+      const status = res.statusCode;
+      // Monitoring traffic (health checks, deploy checks, dashboards polling metrics) isn't counted as use.
+      if (/^\/(healthz|version|metrics\/)/.test(path)) return;
+      count(cf.store.db, "http", `${req.method} ${route}`, ms, status >= 500);
+      const quiet = status < 400 && /^\/(app\/assets|assets|favicon|icon|apple-touch)/.test(path);
+      if (quiet || route === "/version" || route === "/healthz") return;
+      const user = (res.locals.session as { user?: string } | undefined)?.user;
+      log(status >= 500 ? "ERROR" : status >= 400 ? "WARNING" : "INFO", `${req.method} ${route} ${status}`, {
+        event: "http", requestId: id, route, ...(user ? { user } : {}),
+        httpRequest: { requestMethod: req.method, requestUrl: route, status, latency: `${(ms / 1000).toFixed(3)}s`, userAgent: String(req.headers["user-agent"] ?? "").slice(0, 120) },
+      });
+    });
+    next();
+  });
+  // Every page: no framing (clickjacking on Confirm / Delete), no MIME sniffing, no referrers to other sites.
+  // Referrer-Policy must NOT be "no-referrer": browsers then send "Origin: null" on our own form posts, and the
+  // same-origin check below refuses them (sign-in, sign-out and consent would all fail). "same-origin" keeps the
+  // real Origin for our forms and sends nothing to other sites.
+  app.use((_req, res, next) => {
+    res.set("X-Frame-Options", "DENY").set("X-Content-Type-Options", "nosniff").set("Referrer-Policy", "same-origin");
+    if (opts.baseUrl.protocol === "https:") res.set("Strict-Transport-Security", "max-age=31536000");
+    if (!res.get("Content-Security-Policy")) res.set("Content-Security-Policy", "frame-ancestors 'none'; default-src 'self'; base-uri 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
+    next();
+  });
+
+  // Authorization server metadata, advertising CIMD support (the SDK's router doesn't yet).
+  const baseMeta = createOAuthMetadata({ provider, issuerUrl: issuer, scopesSupported: ["context"] });
+  const asMetadata = { ...baseMeta, client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true,
+                       token_endpoint_auth_methods_supported: [...new Set([...(baseMeta.token_endpoint_auth_methods_supported ?? []), "none", "private_key_jwt"])],
+                       token_endpoint_auth_signing_alg_values_supported: SUPPORTED_ALGS };
+
+  // private_key_jwt (e.g. ChatGPT): check the signed client assertion before the SDK's token and revoke handlers,
+  // and refuse those requests from such a client without one.
+  const assertions = new ClientAssertionVerifier({
+    audiences: [new URL("/token", issuer).href, issuer.href.replace(/\/$/, ""), new URL("/revoke", issuer).href],
+    fetchImpl: opts.fetchImpl, allowInsecure: opts.allowInsecureCimd });
+  const clientAuth: express.RequestHandler = async (req, res, next) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const assertion = typeof b.client_assertion === "string" ? b.client_assertion : undefined;
+    const claimed = typeof b.client_id === "string" ? b.client_id : (assertion ? peekJwt(assertion)?.iss : undefined);
+    if (typeof claimed !== "string") { next(); return; }
+    const client = await provider.getClientInfo(claimed);
+    if (!client || client.token_endpoint_auth_method !== "private_key_jwt") { next(); return; }
+    try {
+      if (b.client_assertion_type !== JWT_BEARER || !assertion) throw new ClientAuthError("this client must authenticate with a client_assertion (private_key_jwt)");
+      await assertions.verify(assertion, client as unknown as KeyedClient);
+    } catch (e) {
+      const msg = e instanceof ClientAuthError ? e.message : "client authentication failed";
+      if (!(e instanceof ClientAuthError)) log("ERROR", "client authentication failed", { event: "client_auth", ...errorFields(e) });
+      res.status(401).json({ error: "invalid_client", error_description: msg });
+      return;
+    }
+    b.client_id = claimed;
+    delete b.client_assertion; delete b.client_assertion_type;
+    next();
+  };
+  const tokenForm = express.urlencoded({ extended: false, limit: "16kb" });
+  // Limit before clientAuth: it can fetch a client's metadata and keys from the web.
+  const tokenLimit = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: "draft-7", legacyHeaders: false });
+  app.post("/token", tokenLimit, tokenForm, clientAuth);
+  app.post("/revoke", tokenLimit, tokenForm, clientAuth);
+  app.get("/.well-known/oauth-authorization-server", (_req, res) => { res.json(asMetadata); });
+
+  // /authorize, /token, /register (DCR fallback), /revoke, and RFC 9728 protected resource metadata.
+  app.use(mcpAuthRouter({ provider, issuerUrl: issuer, resourceServerUrl: resource, scopesSupported: ["context"], resourceName: "Context Federation" }));
+
+  // Login and consent (the pages /authorize renders post here).
+  const form = express.urlencoded({ extended: false, limit: "16kb" });
+  const loginLimit = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false });
+  const frameGuard: express.RequestHandler = (_req, res, next) => { res.set("X-Frame-Options", "DENY").set("Content-Security-Policy", "frame-ancestors 'none'; default-src 'self'; base-uri 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"); next(); };
+
+  const sessions = new Sessions(cf, opts.baseUrl.protocol === "https:");
+  /** A pending authorization, only for the browser that started it (stops one person approving another's sign-in). */
+  const browserTxn = (req: express.Request, id: unknown) => {
+    const txn = provider.getTxn(String(id ?? ""));
+    return txn && txnFromBrowser(txn, req.headers.cookie) ? txn : undefined;
+  };
+  const expired = renderMessage("Link expired", "Start connecting again from your AI tool, in this browser.");
+  /** Refuses cross-site form posts (login CSRF): a browser's Origin must be this server when present. */
+  const sameOrigin: express.RequestHandler = (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && origin !== "null" && origin !== opts.baseUrl.origin) { res.status(403).type("text").send("Cross-site request refused."); return; }
+    if (origin === "null") { res.status(403).type("text").send("Cross-site request refused."); return; }
+    next();
+  };
+  const webLogin = (returnTo: string, error?: string) => renderWebLogin(returnTo, error, loginOpts);
+
+  // Password sign-in: from the AI-tool consent flow (txn) …
+  app.post("/consent/login", frameGuard, loginLimit, sameOrigin, form, (req, res) => {
+    if (!passwordLogin) { res.status(404).type("html").send(renderMessage("Not available", "Password sign-in is turned off on this server.")); return; }
+    const txn = browserTxn(req, req.body.txn);
+    if (!txn) { res.status(400).type("html").send(expired); return; }
+    const user = String(req.body.user ?? "").trim().toLowerCase();
+    if (!checkPassword(cf, user, String(req.body.password ?? ""))) {
+      res.status(401).type("html").send(login(txn, "Wrong user or password."));
+      return;
+    }
+    txn.user = user;
+    provider.saveTxn(txn);
+    sessions.start(res, user);
+    res.type("html").send(renderConsent(txn, spacesForUser(cf, user)));
+  });
+
+  // … and for the web pages (review, account).
+  app.get("/login", frameGuard, (req, res) => {
+    const returnTo = safeReturn(req.query.return);
+    if (sessions.get(req)) { res.redirect(302, returnTo); return; }
+    res.type("html").send(webLogin(returnTo));
+  });
+  app.post("/login", frameGuard, loginLimit, sameOrigin, form, (req, res) => {
+    const returnTo = safeReturn(req.body.return);
+    if (!passwordLogin) { res.status(404).type("html").send(renderMessage("Not available", "Password sign-in is turned off on this server.")); return; }
+    const user = String(req.body.user ?? "").trim().toLowerCase();
+    if (!checkPassword(cf, user, String(req.body.password ?? ""))) { res.status(401).type("html").send(webLogin(returnTo, "Wrong user or password.")); return; }
+    sessions.start(res, user);
+    res.redirect(303, returnTo);
+  });
+  app.post("/logout", sameOrigin, form, (req, res) => {
+    const s = sessions.get(req);
+    if (s && String(req.body.csrf ?? "") !== s.csrf) { res.status(403).type("text").send("Invalid form token. Reload the page and try again."); return; }
+    sessions.end(req, res);
+    res.redirect(303, "/login");
+  });
+
+  // Sign-in with an identity provider (OpenID Connect).
+  if (signin) {
+    const secure = opts.baseUrl.protocol === "https:";
+    const cookie = (v: string, maxAge: number) => `cf_signin=${v}; Path=/signin; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+    const readCookie = (h: string | undefined) => h?.split(/;\s*/).find((c) => c.startsWith("cf_signin="))?.slice("cf_signin=".length);
+
+    app.get("/signin/:provider", frameGuard, loginLimit, async (req, res) => {
+      let target: SignInTarget;
+      let onError: (msg: string) => string;
+      if (req.query.txn !== undefined) {
+        const txn = browserTxn(req, req.query.txn);
+        if (!txn) { res.status(400).type("html").send(expired); return; }
+        target = { txn: txn.id };
+        onError = (m) => login(txn, m);
+      } else {
+        const returnTo = safeReturn(req.query.return);
+        target = { returnTo };
+        onError = (m) => webLogin(returnTo, m);
+      }
+      try {
+        const { url, browser } = await signin.start(String(req.params.provider), target);
+        res.set("Set-Cookie", cookie(browser, 600)).redirect(302, url);
+      } catch (e) {
+        res.status(502).type("html").send(onError(`Couldn't reach the sign-in provider: ${(e as Error).message}`));
+      }
+    });
+
+    app.get("/signin/:provider/callback", frameGuard, loginLimit, async (req, res) => {
+      res.set("Set-Cookie", cookie("", 0));
+      let result: { target: SignInTarget; identity: Identity };
+      try {
+        result = await signin.finish(String(req.params.provider), { code: str(req.query.code), state: str(req.query.state), error: str(req.query.error) }, readCookie(req.headers.cookie));
+      } catch (e) {
+        const msg = e instanceof SignInError ? e.message : "Sign-in failed";
+        if (!(e instanceof SignInError)) log("ERROR", "sign-in failed", { event: "signin_error", ...errorFields(e) });
+        res.status(400).type("html").send(renderMessage("Sign-in failed", `${msg}. Please start again.`));
+        return;
+      }
+      const noAccount = opts.noAccountMessage ?? (`There is no account for ${result.identity.email ?? "this account"} on this server. Ask its admin for an invite.`);
+      const capped = "We're letting a limited number of people in each day, and today's places are taken. Please try again tomorrow.";
+      if ("returnTo" in result.target) {
+        let user: string | undefined;
+        try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupCapped)) throw e; res.status(429).type("html").send(webLogin(result.target.returnTo, capped)); return; }
+        if (!user) { res.status(403).type("html").send(webLogin(result.target.returnTo, noAccount)); return; }
+        sessions.start(res, user);
+        res.redirect(302, result.target.returnTo);
+        return;
+      }
+      const txn = browserTxn(req, result.target.txn);
+      if (!txn) { res.status(400).type("html").send(expired); return; }
+      let user: string | undefined;
+      try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupCapped)) throw e; res.status(429).type("html").send(login(txn, capped)); return; }
+      if (!user) { res.status(403).type("html").send(login(txn, noAccount)); return; }
+      txn.user = user;
+      provider.saveTxn(txn);
+      sessions.start(res, user);
+      res.type("html").send(renderConsent(txn, spacesForUser(cf, user)));
+    });
+  }
+
+  /** Existing link, then a matching invite (verified email only), then sign-up if the policy allows it. Space invites wait on /spaces. */
+  async function resolveUser(id: Identity): Promise<string | undefined> {
+    const user = await findOrCreateUser(id);
+    if (user) {
+      linkIdentity(cf, user, id); // refresh email and verification
+    }
+    return user;
+  }
+  const signupsToday = () => (cf.store.db.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM metrics_hourly WHERE kind = 'signup' AND hour >= ?")
+    .get(`${new Date().toISOString().slice(0, 10)}T00:00`) as { n: number }).n;
+  async function findOrCreateUser(id: Identity): Promise<string | undefined> {
+    const linked = userForIdentity(cf, id.issuer, id.subject);
+    if (linked) { count(cf.store.db, "signin", id.issuer); return linked; }
+    const invited = id.email && id.emailVerified ? takeInvite(cf, id.email) : undefined;
+    if (invited && cf.store.user(invited)) return invited;
+    const byPolicy = signupAllowed(opts.signup ?? "off", id);
+    const allowed = byPolicy || (!!id.email && id.emailVerified && !!(await opts.allowSignup?.(id)));
+    if (!allowed) { log("INFO", "sign-in refused: no account", { event: "signin_refused", issuer: id.issuer }); return undefined; }
+    if (byPolicy && signupsToday() >= (opts.maxSignupsPerDay ?? 100)) {
+      log("WARNING", "sign-up refused: daily cap reached", { event: "signup_capped", issuer: id.issuer });
+      throw new SignupCapped();
+    }
+    const user = newUserId();
+    addUser(cf, user, id.name ?? id.email ?? user);
+    linkIdentity(cf, user, id);
+    await opts.onSignup?.(user, id);
+    count(cf.store.db, "signup", id.issuer);
+    log("INFO", "sign-up", { event: "signup", user, issuer: id.issuer });
+    return user;
+  }
+
+  app.post("/consent/approve", frameGuard, sameOrigin, form, async (req, res) => {
+    const txn = browserTxn(req, req.body.txn);
+    // Same browser, and signed in there as the person the transaction belongs to.
+    if (!txn?.user || sessions.get(req)?.user !== txn.user) { res.status(400).type("html").send(expired); return; }
+    if (req.body.decision !== "allow") { res.redirect(302, provider.deny(txn, issuer.href)); return; }
+    const mine = new Set(spacesForUser(cf, txn.user).map((s) => s.path));
+    const granted = [req.body.grant ?? []].flat().map(String).filter((p) => mine.has(p));
+    const def = String(req.body.default ?? "~");
+    const inGrant = (p: string) => granted.some((g) => p === g || p.startsWith(`${g}/`));
+    if (!granted.length || (def !== "ask" && !(mine.has(def) && inGrant(def)))) {
+      res.status(400).type("html").send(renderConsent(txn, spacesForUser(cf, txn.user)).replace("</form>", `<p class="err">Pick at least one space, and a save location inside what you granted.</p></form>`));
+      return;
+    }
+    const refusal = await opts.beforeConnect?.(txn.user, txn.client_id);
+    if (refusal) {
+      res.status(403).type("html").send(renderConsent(txn, spacesForUser(cf, txn.user)).replace("</form>", `<p class="err">${escapeHtml(refusal)}</p></form>`));
+      return;
+    }
+    res.redirect(302, provider.approve(txn, granted, def, issuer.href));
+  });
+
+  // The MCP endpoint. Stateless: a fresh server per request, bound to the token's connection.
+  const bearer = requireBearerAuth({ verifier: provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resource), expectedResource: resource } as never);
+  // Per connection, after the token check: one runaway client can't starve the server (L1).
+  const mcpLimit = rateLimit({ windowMs: 60_000, limit: opts.mcpRateLimit ?? 300, standardHeaders: "draft-7", legacyHeaders: false,
+    keyGenerator: (req) => `con:${String(req.auth?.extra?.connection ?? "none")}`, validate: { keyGeneratorIpFallback: false },
+    message: { jsonrpc: "2.0", error: { code: -32000, message: "Too many requests from this connection; slow down and retry in a minute." }, id: null } });
+  app.post("/mcp", bearer, mcpLimit, express.json({ limit: "1mb" }), async (req, res) => {
+    const conn = provider.connectionFor(req.auth!);
+    const server = buildServer(cf, () => conn, { sharedSpaces: true, library });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on("close", () => { void transport.close(); void server.close(); });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  });
+  app.all("/mcp", bearer, (_req, res) => { res.status(405).set("Allow", "POST").json({ error: "Use POST (stateless Streamable HTTP)" }); });
+
+  cf.reviewUrl = new URL("/app/review", opts.baseUrl).href;
+  if (opts.purge !== false) schedulePurge(cf.store.db, opts.purge || {});
+  // The web app replaced these pages: send old links and bookmarks there.
+  const moved: Record<string, string> = { "/review": "/app/review", "/graph": "/app/map", "/spaces": "/app/spaces", "/claude-code": "/app/connections#claude-code",
+    "/claude-code/keys/revoke": "/app/connections#claude-code", "/data": "/app/settings",
+    "/data/export": "/api/v1/data/export", ...(opts.movedPages ?? {}) };
+  for (const [from, to] of Object.entries(moved)) app.get(from, (_req, res) => { res.redirect(302, to); });
+  mountClaudeCodeHooks(app, cf);
+  const library = opts.library === false ? undefined : new Library(cf, opts.library || {});
+  if (library) mountLibraryDeviceApi(app, cf, library, opts.baseUrl);
+  mountApi(app, cf, sessions, { library, provider, baseUrl: opts.baseUrl, beforeCreateSpace: opts.beforeCreateSpace, beforeImport: opts.beforeImport,
+    beforeDeleteUser: opts.beforeDeleteUser, onDeleteUser: opts.onDeleteUser, features: opts.appFeatures, extend: opts.appApi, linksFor: opts.appLinksFor, isAdmin: opts.appIsAdmin, coreAdmin: opts.coreAdmin });
+  // The web app: a built single-page app in assets/app (from app/ in the source). Hashed files cache for a year.
+  const appDir = fileURLToPath(new URL("../../assets/app/", import.meta.url));
+  app.use("/app/assets", express.static(join(appDir, "assets"), { immutable: true, maxAge: "365d", index: false, fallthrough: false }));
+  app.get(["/app", "/app/{*rest}"], sessions.require(), (_req, res) => {
+    res.set("Cache-Control", "no-store").sendFile("index.html", { root: appDir }, (e) => { if (e && !res.headersSent) res.status(404).type("text").send("The web app isn't built. Run npm run build:app."); });
+  });
+  // Signed out, the home page is the sign-in page (the website explains the product).
+  app.get("/", (req, res) => {
+    if (sessions.get(req)) { res.redirect(302, opts.homePath ?? "/app/"); return; }
+    res.type("html").send(renderWebLogin(opts.homePath ?? "/app/", undefined, loginOpts));
+  });
+
+  // Brand icons (shared with contextfederation.dev). Products and white-labels can serve their own before these.
+  const assetsDir = fileURLToPath(new URL("../../assets/", import.meta.url));
+  const icon = (file: string, type: string) => (_req: express.Request, res: express.Response) =>
+    res.type(type).set("Cache-Control", "public, max-age=86400").sendFile(file, { root: assetsDir }, (e) => { if (e && !res.headersSent) res.status(404).end(); });
+  app.get("/favicon.ico", icon("favicon.ico", "image/x-icon"));
+  app.get("/icon.png", icon("icon-192.png", "image/png"));
+  app.get("/apple-touch-icon.png", icon("apple-touch-icon.png", "image/png"));
+  app.get("/icon.svg", icon("icon.svg", "image/svg+xml"));
+  app.use("/assets/fonts", express.static(join(assetsDir, "fonts"), { immutable: true, maxAge: "365d", index: false, fallthrough: false }));
+  app.get("/icon-512.png", icon("icon-512.png", "image/png"));
+
+  // Scrolls to the element named by data-target (e.g. a form error further down the page).
+
+  app.get("/healthz", (_req, res) => { res.json({ ok: true }); });
+
+  /**
+   * Not-found and error handling. Call last, after any routes a product adds: API paths answer in JSON, browsers get
+   * a page in the app's style, and nothing internal (stack traces, file paths) is shown.
+   */
+  const finish = () => {
+    const wantsJson = (req: express.Request) => req.path.startsWith("/api/") || req.path === "/mcp" || req.path.startsWith("/hooks/") ||
+      !(req.headers.accept ?? "").includes("text/html");
+    app.use((req, res) => {
+      if (wantsJson(req)) { res.status(404).json({ error: "not_found", message: "Nothing here." }); return; }
+      res.status(404).type("html").send(renderError(404, "Page not found", "There's nothing at this address. It may have moved when the web app replaced the old pages."));
+    });
+    app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      const status = typeof (err as { status?: unknown })?.status === "number" ? (err as { status: number }).status : 500;
+      if (status >= 500) log("ERROR", `${req.method} ${routeName(req.path)} failed`, { event: "http_error", route: routeName(req.path), requestId: res.get("X-Request-Id"), ...errorFields(err) });
+      if (res.headersSent) return;
+      const [title, message] = status === 413 ? ["Too large", "That was more than the server accepts. Try something smaller."]
+        : status === 429 ? ["Too many requests", "Wait a minute, then try again."]
+        : status >= 400 && status < 500 ? ["That didn't work", "The request couldn't be read. Go back and try again."]
+        : ["Something went wrong", "It's on our side, not yours. Try again in a moment; if it keeps happening, tell us what you were doing."];
+      if (wantsJson(req)) { res.status(status).json({ error: status >= 500 ? "server_error" : "bad_request", message }); return; }
+      res.status(status).type("html").send(renderError(status, title, message));
+    });
+  };
+  return { app, provider, resource, issuer, signin, sessions, finish, library };
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);

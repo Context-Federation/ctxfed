@@ -1,0 +1,62 @@
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
+import { api, type Me } from "./api";
+import { Layout } from "./components/Layout";
+import { Context } from "./pages/Context";
+import { Home } from "./pages/Home";
+import { Review } from "./pages/Review";
+import { Timeline } from "./pages/Timeline";
+import { Billing } from "./pages/Billing";
+import { Chats } from "./pages/Chats";
+import { Connections } from "./pages/Connections";
+import { Settings } from "./pages/Settings";
+import { Spaces } from "./pages/Spaces";
+import { Admin } from "./pages/Admin";
+
+// The map pulls in the graph library: load it only when opened.
+const MapPage = lazy(() => import("./pages/Map").then((m) => ({ default: m.MapPage })));
+
+export function App() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [error, setError] = useState("");
+  const refresh = useCallback(() => { api.me().then(setMe, (e: Error) => setError(e.message)); }, []);
+  useEffect(refresh, [refresh]);
+  if (error) return (
+    <div className="mx-auto max-w-[60ch] px-4 pt-[12vh]">
+      <h1 className="text-[28px] font-semibold tracking-tight">Something went wrong</h1>
+      <p className="mt-2 text-graphite">{error} It's on our side, not yours.</p>
+      <a href="/app/" className="mt-6 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Reload</a>
+    </div>);
+  if (!me) return <div aria-busy className="p-8 text-graphite">Loading…</div>;
+  return (
+    <BrowserRouter basename="/app">
+      <Layout me={me}>
+        <Routes>
+          <Route path="/" element={<Home me={me} onChange={refresh} />} />
+          <Route path="/context" element={<Context me={me} onChange={refresh} />} />
+          <Route path="/map" element={<Suspense fallback={<p className="text-graphite">Loading the map…</p>}><MapPage /></Suspense>} />
+          <Route path="/timeline" element={<Timeline me={me} />} />
+          {me.features.includes("plan") ? <Route path="/billing" element={<Billing />} /> : null}
+          {me.features.includes("library") ? <><Route path="/chats" element={<Chats me={me} />} /><Route path="/sessions/:id" element={<Chats me={me} />} /></> : null}
+          <Route path="/review" element={<Review onChange={refresh} />} />
+          <Route path="/connections" element={<Connections me={me} onChange={refresh} />} />
+          <Route path="/spaces" element={<Spaces onChange={refresh} />} />
+          <Route path="/settings" element={<Settings me={me} onChange={refresh} />} />
+          {me.admin ? <Route path="/admin" element={<Admin />} /> : null}
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Layout>
+    </BrowserRouter>
+  );
+}
+
+function NotFound() {
+  return (
+    <div className="max-w-[60ch]">
+      <p className="text-[13px] text-graphite">Error 404</p>
+      <h1 className="mt-1 text-[28px] font-semibold tracking-tight">Page not found</h1>
+      <p className="mt-2 text-graphite">There's nothing at this address. It may have moved when the app was rebuilt.</p>
+      <Link to="/" className="mt-6 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Go to Home</Link>
+    </div>
+  );
+}

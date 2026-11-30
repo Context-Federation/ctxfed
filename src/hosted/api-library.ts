@@ -1,0 +1,119 @@
+// The session library over HTTP (the session library spec §5.3, §6, §7):
+// - for the web app, under /api/v1 (session cookie + CSRF): list, read, hand off, delete, devices, export uploads;
+// - for collectors, under /library/v1 with a device key (Bearer cfd_…): sync, upload and fetch native archives.
+import express, { type Express, type NextFunction, type Request, type Response, type Router } from "express";
+import { rateLimit } from "express-rate-limit";
+import type { CF } from "../cf.js";
+import { handoff } from "../library/handoff.js";
+import { ImportError, parseExport } from "../library/imports.js";
+import { type Device, Library, LibraryError, MAX_SYNC_BYTES } from "../library/store.js";
+import { count } from "../metrics.js";
+
+const fail = (res: Response, e: unknown) => {
+  const status = e instanceof LibraryError ? e.status : e instanceof ImportError ? 400 : 500;
+  res.status(status).json({ error: status === 500 ? "internal_error" : "invalid_input", message: status === 500 ? "Something went wrong." : (e as Error).message });
+};
+const q = (req: Request, k: string) => (typeof req.query[k] === "string" ? String(req.query[k]) : undefined);
+
+/** Web app endpoints, mounted on the /api/v1 router (signed in). */
+export function mountLibraryApi(router: Router, cf: CF, lib: Library, me: (res: Response) => string, baseUrl: URL) {
+  const json = express.json({ limit: "16kb" });
+  const url = (id: string) => new URL(`/app/sessions/${id}`, baseUrl).href;
+  router.get("/sessions", (req, res) => {
+    res.json({ ...lib.list(me(res), { query: q(req, "q"), tool: q(req, "tool"), repo: q(req, "repo"), device: q(req, "device"), cursor: q(req, "cursor"), limit: Number(q(req, "limit") ?? 30), includeSubagents: q(req, "subagents") === "1" }),
+      usage: lib.usage(me(res)), archives: lib.archivesEnabled });
+  });
+  router.get("/sessions/:id", (req, res) => {
+    const s = lib.get(me(res), String(req.params.id));
+    if (!s) { res.status(404).json({ error: "not_found", message: "That session is gone." }); return; }
+    const all = lib.entries(s.id!);
+    const from = Math.max(0, Number(q(req, "from") ?? 0)), limit = Math.min(Math.max(Number(q(req, "limit") ?? 200), 1), 1000);
+    res.json({ session: s, entries: all.slice(from, from + limit), total: all.length, next: from + limit < all.length ? from + limit : null });
+  });
+  router.get("/sessions/:id/handoff", (req, res) => {
+    const s = lib.get(me(res), String(req.params.id));
+    if (!s) { res.status(404).json({ error: "not_found", message: "That session is gone." }); return; }
+    count(cf.store.db, "saving", "session_handoff_web");
+    res.json({ markdown: handoff(s, lib.entries(s.id!), { url: url(s.id!), maxTokens: Number(q(req, "max_tokens") ?? 4000) }) });
+  });
+  router.get("/sessions/:id/archive", (req, res) => {
+    const a = lib.readArchive(me(res), String(req.params.id));
+    if (!a) { res.status(404).json({ error: "not_found", message: "No original file for that session." }); return; }
+    res.set("Content-Type", "application/octet-stream").set("Content-Disposition", `attachment; filename="${a.file_name.replace(/[^\w.-]/g, "_")}"`).send(a.data);
+  });
+  router.delete("/sessions/:id", (req, res) => {
+    try { const ok = lib.delete(me(res), String(req.params.id)); res.status(ok ? 200 : 404).json(ok ? { ok: true, message: "Deleted, with its transcript and any original file." } : { error: "not_found", message: "That session was already gone." }); }
+    catch (e) { fail(res, e); }
+  });
+  router.get("/devices", (_req, res) => { res.json({ devices: lib.devices(me(res)), archives: lib.archivesEnabled }); });
+  router.post("/devices", json, (req, res) => {
+    const b = (req.body ?? {}) as { label?: unknown; spaces?: unknown };
+    const spaces = Array.isArray(b.spaces) ? b.spaces.filter((x): x is string => typeof x === "string").slice(0, 20) : ["~"];
+    try {
+      const { id, key } = lib.createDevice(me(res), String(b.label ?? ""), spaces.length ? spaces : ["~"]);
+      res.json({ id, key, command: `npx -y github:Context-Federation/ctxfed sessions login --url ${baseUrl.origin} --key ${key}` });
+    } catch (e) { fail(res, e); }
+  });
+  router.delete("/devices/:id", (req, res) => {
+    const ok = lib.revokeDevice(me(res), String(req.params.id));
+    res.status(ok ? 200 : 404).json(ok ? { ok: true, message: "Removed. That computer can't send sessions anymore; what it sent stays." } : { error: "not_found", message: "Already removed." });
+  });
+  const uploadLimit = rateLimit({ windowMs: 10 * 60_000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false, keyGenerator: (_req, res) => me(res), validate: { keyGeneratorIpFallback: false } });
+  // One import at a time on the whole server: an upload is held in memory while it's read, and the server may be small.
+  let importing = false;
+  const oneAtATime = (_req: Request, res: Response, next: NextFunction) => {
+    if (importing) { res.status(503).set("Retry-After", "30").json({ error: "busy", message: "Another import is running. Try again in a minute." }); return; }
+    importing = true; res.on("close", () => { importing = false; }); next();
+  };
+  router.post("/sessions/import", uploadLimit, oneAtATime, express.raw({ type: () => true, limit: "100mb" }), (req, res) => {
+    try {
+      const data = req.body as Buffer;
+      if (!Buffer.isBuffer(data) || !data.length) throw new ImportError("Choose the export file first.");
+      const { source, sessions } = parseExport(data);
+      const results = lib.importSessions(me(res), sessions, q(req, "space") ?? "~");
+      const added = results.filter((r) => r.accepted > 0).length, skipped = results.filter((r) => r.skipped_reason).length;
+      count(cf.store.db, "saving", `session_import_${source}`);
+      res.json({ ok: true, source, conversations: sessions.length, updated: added, skipped, message: `Imported ${sessions.length} ${source === "chatgpt" ? "ChatGPT" : "Claude"} conversations${skipped ? `; ${skipped} skipped` : ""}.` });
+    } catch (e) { fail(res, e); }
+  });
+}
+
+/** Collector endpoints with a device key: sync, archives, handoff for the CLI. */
+export function mountLibraryDeviceApi(app: Express, cf: CF, lib: Library, baseUrl: URL) {
+  const router = express.Router();
+  const limit = rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: "draft-7", legacyHeaders: false });
+  router.use(limit, (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    const key = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    const d = lib.deviceForKey(key);
+    if (!d) { res.status(401).json({ error: "unauthorized", message: "This device key isn't valid. Create a new one in the app: Settings, Chat library." }); return; }
+    res.locals.device = d; next();
+  });
+  const device = (res: Response) => res.locals.device as Device;
+  router.get("/whoami", (_req, res) => { const d = device(res); res.json({ device: { id: d.id, label: d.label, spaces: d.spaces }, archives: lib.archivesEnabled }); });
+  router.post("/sync", express.json({ limit: MAX_SYNC_BYTES }), (req, res) => {
+    try { const results = lib.sync(device(res), req.body ?? {}); count(cf.store.db, "saving", "session_sync"); res.json({ results }); } catch (e) { fail(res, e); }
+  });
+  router.put("/sessions/:id/archive", express.raw({ type: () => true, limit: "60mb" }), (req, res) => {
+    try {
+      lib.saveArchive(device(res), String(req.params.id), req.body as Buffer, String(req.headers["content-type"] ?? "application/octet-stream"), String(req.headers["x-file-name"] ?? "session"));
+      res.json({ ok: true });
+    } catch (e) { fail(res, e); }
+  });
+  router.get("/sessions/:id/archive", (req, res) => {
+    const a = lib.readArchive(device(res).user, String(req.params.id), device(res).spaces);
+    if (!a) { res.status(404).json({ error: "not_found", message: "No original file for that session." }); return; }
+    res.set("Content-Type", a.media_type).set("X-File-Name", a.file_name).send(a.data);
+  });
+  router.get("/sessions/:id", (req, res) => {
+    const s = lib.get(device(res).user, String(req.params.id), device(res).spaces);
+    if (!s) { res.status(404).json({ error: "not_found", message: "No such session." }); return; }
+    res.json({ session: s });
+  });
+  router.get("/sessions/:id/handoff", (req, res) => {
+    const s = lib.get(device(res).user, String(req.params.id), device(res).spaces);
+    if (!s) { res.status(404).json({ error: "not_found", message: "No such session." }); return; }
+    res.json({ markdown: handoff(s, lib.entries(s.id!), { url: new URL(`/app/sessions/${s.id}`, baseUrl).href }) });
+  });
+  app.use("/library/v1", router);
+}

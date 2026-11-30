@@ -1,0 +1,87 @@
+{
+  "id": "F12",
+  "title": "Repo normalisation",
+  "required": true,
+  "spec": [
+    "4.6"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "git@github.com:NovaPay/Payments-API.git"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.entity.id",
+          "equals": "$payments_api"
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "https://github.com/novapay/payments-api/pull/9"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.entity.id",
+          "equals": "$payments_api"
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "novapay/payments-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.entity.id",
+          "equals": "$payments_api"
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "api"
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "ambiguous"
+        },
+        {
+          "path": "structuredContent.error.details.candidates[*].id",
+          "contains": "$novapay_api"
+        },
+        {
+          "path": "structuredContent.error.details.candidates[*].id",
+          "contains": "$side_api"
+        }
+      ]
+    }
+  ]
+}

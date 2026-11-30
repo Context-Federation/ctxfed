@@ -1,0 +1,67 @@
+{
+  "id": "F2",
+  "title": "Grants",
+  "required": true,
+  "spec": [
+    "4.7.3",
+    "8.4"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "work_only": {
+      "user": "sarah",
+      "granted": [
+        "novapay"
+      ],
+      "default_write_space": "novapay",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "search",
+      "as": "work_only",
+      "args": {
+        "query": "anniversary dinner"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "not_contains": "$relationship_note"
+        },
+        {
+          "path": "structuredContent.hidden.count",
+          "gte": 1
+        },
+        {
+          "path": "",
+          "text_not_contains": "Anniversary"
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "anniversary dinner"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "contains": "$relationship_note"
+        }
+      ]
+    }
+  ]
+}

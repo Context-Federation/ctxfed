@@ -1,0 +1,98 @@
+// Talks to core's /api/v1 with the session cookie; changes carry the CSRF token from /me.
+export type Kind = "rule" | "preference" | "fact" | "decision" | "status" | "handoff";
+export interface Me { user: string; label: string; email: string | null; csrf: string; counts: { memories: number; review: number; duplicates: number; setup?: number };
+  onboarding?: { connected: number; setup_done: number; saved_from_tools: number; devices: number | null };
+  spaces: { path: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean }
+export interface MemoryItem { id: string; kind: Kind; text: string; detail: string | null; space: string; state: "proposed" | "confirmed";
+  writable: boolean; about: { id: string; label: string; me: boolean }[]; from: string; created_at: string; updated_at: string }
+export interface EntityItem { id: string; label: string; type: string; space: string; aliases: string[]; description: string | null; memories: number; writable: boolean }
+export interface MemoryDuplicate { similarity: number; items: { id: string; kind: string; text: string; space: string; about: string; updated_at: string }[] }
+export interface Duplicate { reason: string; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
+export interface ReviewItem { id: string; kind: string; text: string; space: string; by: string; at: string }
+export interface GraphData { nodes: { id: string; label: string; type: string; space: string; me: boolean; memories: { id: string; kind: string; text: string; proposed: boolean }[] }[];
+  edges: { id: string; source: string; target: string; type: string; implicit?: boolean }[]; spaces: string[]; truncated: boolean }
+
+let csrf = "";
+export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
+
+async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const r = await fetch(`/api/v1${path}`, { method: init.method ?? "GET", credentials: "same-origin",
+    headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.method && init.method !== "GET" ? { "x-csrf-token": csrf } : {}) },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body) });
+  if (r.status === 401) { location.href = `/login?return=${encodeURIComponent(location.pathname + location.search)}`; throw new ApiError("Signed out", 401); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError((data as { message?: string }).message ?? "Something went wrong. Try again.", r.status);
+  return data as T;
+}
+
+/** Uploads a file as the request body (export imports). */
+async function upload<T>(path: string, file: Blob): Promise<T> {
+  const r = await fetch(`/api/v1${path}`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError((data as { message?: string }).message ?? "The upload didn't work. Try again.", r.status);
+  return data as T;
+}
+
+export interface SessionInfo {
+  id: string; title: string | null; summary?: string | null; created_at: string; updated_at: string; space: string;
+  source: { tool: string; native_id: string; surface?: string; tool_version?: string };
+  workspace?: { cwd?: string; dirs?: string[]; repo?: string; branch?: string; commit?: string } | null;
+  models?: string[]; counts?: { user_turns?: number; assistant_turns?: number; tool_calls?: number };
+  usage?: { input_tokens?: number; output_tokens?: number }; devices?: { id: string; label: string; last_seen: string }[];
+  levels?: { transcript: boolean; native_archive: boolean }; privacy?: { redactions: number };
+  resume?: { native: { command: string; cwd: string | null; restorable: boolean } | null; handoff: boolean };
+}
+export interface SessionEntry { id: string; at: string; role: string; parts: { type: string; text?: string; name?: string; arguments?: unknown; output?: unknown; is_error?: boolean; data?: { summary?: string } }[] }
+export interface LibDevice { id: string; label: string; os: string | null; spaces: string[]; created_at: string; last_seen: string | null }
+
+export const api = {
+  upload,
+  me: async () => { const m = await call<Me>("/me"); csrf = m.csrf; return m; },
+  brief: () => call<{ markdown: string }>("/brief"),
+  context: (p: { q?: string; kind?: string; space?: string; about?: string } = {}) =>
+    call<{ memories: MemoryItem[]; entities: EntityItem[] }>(`/context?${new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][])}`),
+  graph: () => call<GraphData>("/graph"),
+  add: (b: { kind: Kind; text: string; space?: string; about?: string[] }) => call<{ id: string }>("/memories", { method: "POST", body: b }),
+  split: (id: string, parts: { text: string; kind: Kind; about: string[] }[]) => call<{ ids: string[] }>(`/memories/${encodeURIComponent(id)}/split`, { method: "POST", body: { parts } }),
+  history: (id: string) => call<{ versions: { id: string; kind: string; text: string; from: string; created_at: string; ended_at: string | null }[] }>(`/memories/${encodeURIComponent(id)}/history`),
+  edit: (id: string, b: { text?: string; kind?: Kind; about?: string[] }) => call<{ id: string }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
+  end: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
+  remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  review: () => call<{ proposed: ReviewItem[]; moves: { id: string; label: string; from: string; to: string }[] }>("/review"),
+  decide: (id: string, action: "confirm" | "reject" | "as_preference") => call<{ ok: true }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action } }),
+  duplicates: () => call<{ suggestions: Duplicate[]; memories: MemoryDuplicate[] }>("/duplicates"),
+  keepMemory: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "keep_memory", keep, drop } }),
+  merge: (keep: string, drop: string) => call<{ moved: number }>("/duplicates", { method: "POST", body: { action: "merge", keep, drop } }),
+  notDuplicate: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "dismiss", keep, drop } }),
+  get: <T,>(path: string) => call<T>(path),
+  post: <T,>(path: string, body?: unknown) => call<T>(path, { method: "POST", body: body ?? {} }),
+  put: <T,>(path: string, body?: unknown) => call<T>(path, { method: "PUT", body: body ?? {} }),
+  del: <T,>(path: string) => call<T>(path, { method: "DELETE" }),
+  csrf: () => csrf,
+};
+
+export const KINDS: { id: Kind; one: string; many: string; hint: string }[] = [
+  { id: "rule", one: "Rule", many: "Rules", hint: "An instruction your AI tools follow" },
+  { id: "preference", one: "Preference", many: "Preferences", hint: "Something you like or prefer" },
+  { id: "fact", one: "Fact", many: "Facts", hint: "Something true about you or your world" },
+  { id: "decision", one: "Decision", many: "Decisions", hint: "A choice that was made, and why" },
+  { id: "status", one: "Status", many: "Status", hint: "Where something stands now" },
+  { id: "handoff", one: "Next step", many: "Next steps", hint: "What to pick up next time" },
+];
+export const kindName = (k: string) => KINDS.find((x) => x.id === k)?.one ?? k;
+
+export interface Connection { id: string; name: string; site: string; granted: string[]; saves_to: string; since: string; family: "claude" | "claude-code" | "chatgpt" | "other"; setup_done: boolean }
+export interface SpaceInfo { path: string; description: string; personal: boolean; restricted: boolean; writable: boolean; role: string; inherited: boolean;
+  members?: { user: string; label: string; role: string; email: string | null; you: boolean }[]; invites?: { email: string; role: string }[]; items?: number }
+export interface HookKey { id: string; label: string; created_at: string; last_used: string | null; spaces: string[] }
+export interface PlanInfo { plan: { id: string; label: string; price?: string; commercialUse: boolean }; status: string; usage: { label: string; used: number; max: number | null; unit?: string }[];
+  plans?: { id: string; label: string; price: string; features: string[]; current: boolean; purchasable: boolean }[];
+  subscription?: { renews_at: string | null; ends_at: string | null; seats: number | null; amount: number | null; currency: string | null; tax_included: boolean | null } | null;
+  billing: { upgrades: { id: string; label: string }[]; canManage: boolean } | null; admin: string | null }
+export interface AdminData { summary: { users: number; newThisWeek: number; items: number; tools: number };
+  users: { id: string; label: string; email: string | null; since: string; items: number; tools: number; plan?: string; status?: string; billing?: boolean }[];
+  plans?: { id: string; label: string }[]; problems: { at: string; client_id: string; reason: string }[];
+  invites?: { email: string; invited_by: string; created_at: string; accepted_at: string | null }[] }
+export interface HealthData { hours: { hour: string; requests: number; errors: number; tools: number; toolErrors: number }[];
+  routes: { name: string; count: number; errors: number; avg_ms: number; max_ms: number }[]; tools: HealthData["routes"];
+  signins: number; signups: number; schema: Record<string, number>; uptime_s: number; node: string }

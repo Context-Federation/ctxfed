@@ -1,0 +1,830 @@
+{
+  "id": "F6",
+  "title": "Budget",
+  "required": true,
+  "spec": [
+    "6.1",
+    "6.3"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "max_tokens": 300
+      },
+      "expect": [
+        {
+          "path": "structuredContent.markdown",
+          "tokens_lte": 300
+        },
+        {
+          "path": "structuredContent.estimated_tokens",
+          "lte": 300
+        },
+        {
+          "path": "structuredContent.omitted.count",
+          "gte": 1
+        },
+        {
+          "path": "structuredContent.sections[name=owner].items",
+          "length_gte": 1
+        },
+        {
+          "path": "structuredContent.sections[name=rules].items[*].id",
+          "contains": "$rule_global"
+        },
+        {
+          "path": "structuredContent.sections[*].items[*].text",
+          "each_contained_in": "structuredContent.markdown"
+        }
+      ]
+    }
+  ],
+  "seed_extra": {
+    "memories": [
+      {
+        "id": "mem_000000000000000000000R0001",
+        "kind": "rule",
+        "text": "Budget rule number 1: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0002",
+        "kind": "rule",
+        "text": "Budget rule number 2: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0003",
+        "kind": "rule",
+        "text": "Budget rule number 3: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0004",
+        "kind": "rule",
+        "text": "Budget rule number 4: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0005",
+        "kind": "rule",
+        "text": "Budget rule number 5: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0006",
+        "kind": "rule",
+        "text": "Budget rule number 6: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0007",
+        "kind": "rule",
+        "text": "Budget rule number 7: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0008",
+        "kind": "rule",
+        "text": "Budget rule number 8: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0009",
+        "kind": "rule",
+        "text": "Budget rule number 9: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0010",
+        "kind": "rule",
+        "text": "Budget rule number 10: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0011",
+        "kind": "rule",
+        "text": "Budget rule number 11: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000R0012",
+        "kind": "rule",
+        "text": "Budget rule number 12: keep this instruction exactly as written for the test.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0001",
+        "kind": "preference",
+        "text": "Preference filler 1: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0002",
+        "kind": "preference",
+        "text": "Preference filler 2: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0003",
+        "kind": "preference",
+        "text": "Preference filler 3: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0004",
+        "kind": "preference",
+        "text": "Preference filler 4: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0005",
+        "kind": "preference",
+        "text": "Preference filler 5: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0006",
+        "kind": "preference",
+        "text": "Preference filler 6: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0007",
+        "kind": "preference",
+        "text": "Preference filler 7: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0008",
+        "kind": "preference",
+        "text": "Preference filler 8: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0009",
+        "kind": "preference",
+        "text": "Preference filler 9: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0010",
+        "kind": "preference",
+        "text": "Preference filler 10: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0011",
+        "kind": "preference",
+        "text": "Preference filler 11: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      },
+      {
+        "id": "mem_000000000000000000000P0012",
+        "kind": "preference",
+        "text": "Preference filler 12: a reasonably long sentence that takes up some of the budget.",
+        "detail": null,
+        "key": null,
+        "about": [
+          "ent_000000000000000000000E0001"
+        ],
+        "scope": [],
+        "space": "spc_000000000000000000000S0001",
+        "state": "confirmed",
+        "valid_from": null,
+        "valid_to": null,
+        "supersedes": null,
+        "usage": {
+          "helpful_count": 0,
+          "last_helpful_at": null
+        },
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      }
+    ]
+  },
+  "notes": "'No partial lines' is checked by requiring every item the server reports in sections to appear whole in the markdown."
+}

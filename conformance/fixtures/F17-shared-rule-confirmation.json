@@ -1,0 +1,129 @@
+{
+  "id": "F17",
+  "title": "Shared rule confirmation",
+  "required": true,
+  "spec": [
+    "8.1"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "rob_agent": {
+      "user": "rob",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "rob_agent",
+      "args": {
+        "memories": [
+          {
+            "kind": "rule",
+            "text": "Use conventional commit prefixes.",
+            "space": "novapay/engineering"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "forbidden_space"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "rule",
+            "text": "Use conventional commit prefixes.",
+            "space": "novapay/engineering"
+          }
+        ]
+      },
+      "capture": {
+        "shared_rule": "structuredContent.created[0].id"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created[0].state",
+          "equals": "proposed"
+        }
+      ]
+    },
+    {
+      "confirm": "$shared_rule",
+      "by": "rob",
+      "expect_ok": false
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$shared_rule"
+        }
+      ]
+    },
+    {
+      "confirm": "$shared_rule",
+      "by": "bob",
+      "expect_ok": false
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$shared_rule"
+        }
+      ]
+    },
+    {
+      "confirm": "$shared_rule",
+      "by": "sarah",
+      "expect_ok": true
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[name=rules].items[*].id",
+          "contains": "$shared_rule"
+        }
+      ]
+    }
+  ],
+  "notes": "Rob is a reader of novapay, so he can neither write nor confirm in novapay/engineering. Bob is an editor there: he can write, but only an owner confirms a rule. Sarah owns novapay, so she owns novapay/engineering by inheritance."
+}

@@ -88,7 +88,9 @@ export interface HookKey { id: string; label: string; created_at: string; last_u
 export interface PlanInfo { plan: { id: string; label: string; price?: string; commercialUse: boolean }; status: string; usage: { label: string; used: number; max: number | null; unit?: string }[];
   plans?: { id: string; label: string; price: string; features: string[]; current: boolean; purchasable: boolean }[];
   subscription?: { renews_at: string | null; ends_at: string | null; seats: number | null; amount: number | null; currency: string | null; tax_included: boolean | null } | null;
-  billing: { upgrades: { id: string; label: string }[]; canManage: boolean } | null; admin: string | null }
+  billing: { upgrades: { id: string; label: string }[]; canManage: boolean } | null; admin: string | null;
+  /** Someone else's Team plan covers you: their name. */
+  covered_by?: string | null }
 export interface AdminData { summary: { users: number; newThisWeek: number; items: number; tools: number };
   users: { id: string; label: string; email: string | null; since: string; items: number; tools: number; plan?: string; status?: string; billing?: boolean }[];
   plans?: { id: string; label: string }[]; problems: { at: string; client_id: string; reason: string }[];

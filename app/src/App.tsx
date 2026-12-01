@@ -7,6 +7,7 @@ import { Home } from "./pages/Home";
 import { Review } from "./pages/Review";
 import { Timeline } from "./pages/Timeline";
 import { Billing } from "./pages/Billing";
+import { Team } from "./pages/Team";
 import { Chats } from "./pages/Chats";
 import { Connections } from "./pages/Connections";
 import { Settings } from "./pages/Settings";
@@ -37,6 +38,7 @@ export function App() {
           <Route path="/map" element={<Suspense fallback={<p className="text-graphite">Loading the map…</p>}><MapPage /></Suspense>} />
           <Route path="/timeline" element={<Timeline me={me} />} />
           {me.features.includes("plan") ? <Route path="/billing" element={<Billing />} /> : null}
+          {me.features.includes("team") ? <Route path="/team" element={<Team />} /> : null}
           {me.features.includes("library") ? <><Route path="/chats" element={<Chats me={me} />} /><Route path="/sessions/:id" element={<Chats me={me} />} /></> : null}
           <Route path="/review" element={<Review onChange={refresh} />} />
           <Route path="/connections" element={<Connections me={me} onChange={refresh} />} />

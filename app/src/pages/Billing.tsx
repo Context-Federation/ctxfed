@@ -1,7 +1,8 @@
 import { Check, Minus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type PlanInfo } from "../api";
-import { Button, Notice, Section } from "../components/ui";
+import { Link } from "react-router-dom";
+import { Button, Confirm, Notice, Section } from "../components/ui";
 
 const n = (x: number) => x.toLocaleString();
 const bytes = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(b % 1024 ** 3 ? 1 : 0)} GB` : b >= 1024 ** 2 ? `${Math.round(b / 1024 ** 2)} MB` : b ? `${Math.max(1, Math.round(b / 1024))} KB` : "0 MB");
@@ -9,18 +10,29 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 
 const money = (cents: number, cur: string) => new Intl.NumberFormat(undefined, { style: "currency", currency: cur.toUpperCase() }).format(cents / 100);
 
 // Billing: the plan you're on and what it includes, how much of it you use, the other plans side by side,
-// and Stripe's portal for payment details, invoices, switching and cancelling.
+// switching, cancelling and invoices right here; only the payment card is changed on Stripe's page.
+type Invoice = { id: string; number: string | null; date: string; total: number; currency: string; status: string; url: string | null; pdf: string | null };
 export function Billing() {
   const [p, setP] = useState<PlanInfo | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [notice, setNotice] = useState("");
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
   const upgraded = new URLSearchParams(location.search).has("upgraded");
-  const load = () => api.get<PlanInfo>("/plan").then(setP, (e: Error) => setError(e.message));
+  const load = () => {
+    api.get<{ invoices: Invoice[] }>("/plan/invoices").then((r) => setInvoices(r.invoices), () => setInvoices([]));
+    return api.get<PlanInfo>("/plan").then(setP, (e: Error) => setError(e.message));
+  };
   useEffect(() => {
     void load();
     // After checkout, Stripe tells us by webhook a moment later; look again a few times.
     if (upgraded) { let i = 0; const t = setInterval(() => { if (++i > 5) clearInterval(t); void load(); }, 2000); return () => clearInterval(t); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Changes made here: the server talks to Stripe and answers with a message.
+  const change = (path: string, body: unknown) => {
+    setBusy(path); setError(""); setNotice("");
+    api.post<{ message: string }>(path, body).then((r) => { setNotice(r.message); return load(); }, (e: Error) => setError(e.message)).finally(() => setBusy(""));
+  };
   const go = (path: string, body?: unknown) => { setBusy(path); api.post<{ url: string }>(path, body).then((r) => { location.href = r.url; }, (e: Error) => { setError(e.message); setBusy(""); }); };
 
   if (!p) return <div><h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>{error ? <div className="mt-4"><Notice tone="error">{error}</Notice></div> : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" />}</div>;
@@ -31,6 +43,8 @@ export function Billing() {
       <h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>
       <p className="mt-1 text-graphite">Your plan, what you use, and how you pay.</p>
       <div className="mt-4" aria-live="polite">
+        {notice ? <Notice>{notice}</Notice> : null}
+        {p.covered_by ? <Notice>{p.covered_by}'s Team plan covers you. <Link className="underline" to="/team">Team</Link></Notice> : null}
         {upgraded && paid ? <Notice>Thanks! You're on {p.plan.label} now.</Notice> : upgraded ? <Notice>Payment received. Your new plan shows here in a few seconds.</Notice> : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
       </div>
@@ -42,13 +56,21 @@ export function Billing() {
           <span className="text-graphite">{sub?.amount != null && sub.currency ? `${money(sub.amount * (sub.seats ?? 1), sub.currency)} a month${sub.seats && sub.seats > 1 ? ` for ${sub.seats} people` : ""}${sub.tax_included === true ? ", VAT included" : sub.tax_included === false ? " plus VAT where it applies" : ""}` : p.plan.price ?? ""}</span>
         </div>
         <p className="mt-2 text-sm">
-          {lapsed ? <span className="text-danger">Your last payment didn't go through, so free limits apply until it does. Update your card under Manage billing.</span>
+          {lapsed ? <span className="text-danger">Your last payment didn't go through, so free limits apply until it does. Update your card below.</span>
             : sub?.ends_at ? <>Cancelled: you keep {p.plan.label} until <strong>{day(sub.ends_at)}</strong>, then move to Free. Nothing is deleted.</>
             : sub?.renews_at ? <>Renews on <strong>{day(sub.renews_at)}</strong>.</>
             : paid ? "Active." : "Free forever. Upgrade any time."}
         </p>
-        {p.billing?.canManage ? <Button className="mt-4" onClick={() => go("/plan/portal")} disabled={!!busy}>{busy === "/plan/portal" ? "Opening…" : "Manage billing"}</Button> : null}
-        {p.billing?.canManage ? <p className="mt-2 text-[13px] text-graphite">Payment method, invoices, number of people, switching plans and cancelling, on Stripe's secure page.</p> : null}
+        {p.billing?.canManage ? <div className="mt-4 flex flex-wrap gap-2">
+          {paid && sub ? (sub.ends_at
+            ? <Button variant="primary" onClick={() => change("/plan/cancel", { cancel: false })} disabled={!!busy}>Keep {p.plan.label}</Button>
+            : <Confirm title={`Cancel ${p.plan.label}?`} action="Cancel plan" onConfirm={() => change("/plan/cancel", { cancel: true })}
+                body={<>You keep {p.plan.label} until the end of the period you paid for, then move to Free. Nothing is deleted, and you can change your mind until then.{p.plan.id === "team" ? " Your team moves to Free too." : ""}</>}
+                trigger={<Button disabled={!!busy}>Cancel plan</Button>} />) : null}
+          {p.plan.id === "team" ? <Link to="/team" className="inline-flex min-h-11 items-center rounded-md border border-rule px-4 text-sm font-medium hover:border-graphite sm:min-h-9">People and seats</Link> : null}
+          <Button onClick={() => go("/plan/portal")} disabled={!!busy}>{busy === "/plan/portal" ? "Opening…" : "Change card"}</Button>
+        </div> : null}
+        {p.billing?.canManage ? <p className="mt-2 text-[13px] text-graphite">Your card is changed on Stripe's secure page; it never reaches our server.</p> : null}
       </section>
 
       <Section id="usage" title="What you use">
@@ -78,21 +100,33 @@ export function Billing() {
                 : <li key={f} className="flex gap-2"><Check size={16} aria-hidden className="mt-0.5 shrink-0 text-iris" />{f}</li>)}</ul>
               <div className="mt-5">
                 {pl.current ? <Button disabled className="w-full">Current plan</Button>
-                  : free ? (paid ? <Button className="w-full" onClick={() => go("/plan/portal")} disabled={!p.billing?.canManage || !!busy}>Cancel in Manage billing</Button> : null)
+                  : free ? (paid && sub && !sub.ends_at ? <Confirm title={`Cancel ${p.plan.label}?`} action="Cancel plan" onConfirm={() => change("/plan/cancel", { cancel: true })}
+                      body="You keep your plan until the end of the period you paid for, then move to Free. Nothing is deleted."
+                      trigger={<Button className="w-full" disabled={!!busy}>Move to Free</Button>} /> : null)
                   : !pl.purchasable ? <Button disabled className="w-full">Coming soon</Button>
-                  : paid && p.billing?.canManage ? <Button className="w-full" onClick={() => go("/plan/portal")} disabled={!!busy}>Switch in Manage billing</Button>
+                  : paid && p.billing?.canManage ? <Confirm title={`Switch to ${pl.label}?`} action={`Switch to ${pl.label}`} onConfirm={() => change("/plan/switch", { plan: pl.id, seats: 3 })}
+                      body={pl.id === "team" ? "Team starts with 3 seats (you and two more); add people and seats on the Team page. You pay the difference for the rest of this month." : "Personal is for one person. You get the unused part of Team back as credit on your next invoice."}
+                      trigger={<Button variant="primary" className="w-full" disabled={!!busy}>Switch to {pl.label}</Button>} />
                   : <Button variant="primary" className="w-full" onClick={() => go("/plan/checkout", { plan: pl.id })} disabled={!!busy}>{busy && busy === "/plan/checkout" ? "Opening checkout…" : `Upgrade to ${pl.label}`}</Button>}
               </div>
             </li>);
         })}</ul>
       </Section> : null}
 
+      {invoices.length ? <Section id="invoices" title="Invoices">
+        <ul className="divide-y divide-rule rounded-md border border-rule bg-sheet">{invoices.map((i) => (
+          <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+            <span>{day(i.date)} <span className="text-graphite">· {i.number ?? "invoice"} · {money(i.total, i.currency)}{i.status !== "paid" ? ` · ${i.status}` : ""}</span></span>
+            <span className="flex gap-3">{i.url ? <a className="text-iris underline" href={i.url} target="_blank" rel="noreferrer">View</a> : null}{i.pdf ? <a className="text-iris underline" href={i.pdf}>PDF</a> : null}</span>
+          </li>))}</ul>
+      </Section> : null}
+
       <Section id="faq" title="Questions">
         <dl className="space-y-4 text-sm">
           <div><dt className="font-medium">Is VAT included?</dt><dd className="mt-1 text-graphite">Personal: yes, you pay the price shown. Team: prices are without VAT; it's added where it applies, and businesses with a VAT number in the EU usually don't pay it. Stripe is the seller of record and handles sales tax and VAT.</dd></div>
-          <div><dt className="font-medium">Can I cancel any time?</dt><dd className="mt-1 text-graphite">Yes, under Manage billing. You keep the plan until the end of the period you paid for, then move to Free.</dd></div>
+          <div><dt className="font-medium">Can I cancel any time?</dt><dd className="mt-1 text-graphite">Yes, here on this page. You keep the plan until the end of the period you paid for, then move to Free, and you can change your mind until then.</dd></div>
           <div><dt className="font-medium">What happens to my data if I go back to Free?</dt><dd className="mt-1 text-graphite">Nothing is deleted. If you're over a Free limit, you can still read and remove things, but not add new ones until you're under it.</dd></div>
-          <div><dt className="font-medium">How does Team work?</dt><dd className="mt-1 text-graphite">One subscription for the people you choose at checkout (from 3). Change the number any time under Manage billing.</dd></div>
+          <div><dt className="font-medium">How does Team work?</dt><dd className="mt-1 text-graphite">You pay for seats (from 3) and add people by email on the Team page. Everyone gets Team limits and the assistant, and can use it for work. Add or remove seats any time; changes are prorated.</dd></div>
         </dl>
       </Section>
     </div>

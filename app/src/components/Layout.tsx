@@ -1,4 +1,4 @@
-import { BookOpen, CheckCheck, CreditCard, History, House, MessagesSquare, Network, Plug, Settings as Cog, Shield, Users } from "lucide-react";
+import { BookOpen, CheckCheck, CreditCard, History, House, MessagesSquare, Network, Plug, Settings as Cog, Shield, Users, UsersRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import type { Me } from "../api";
@@ -14,6 +14,7 @@ const MORE = [
   { to: "/chats", label: "Chats", icon: MessagesSquare, feature: "library" },
   { to: "/connections", label: "Connections", icon: Plug },
   { to: "/spaces", label: "Spaces", icon: Users },
+  { to: "/team", label: "Team", icon: UsersRound, feature: "team" },
   { to: "/billing", label: "Billing", icon: CreditCard, feature: "plan" },
   { to: "/settings", label: "Settings", icon: Cog },
 ];

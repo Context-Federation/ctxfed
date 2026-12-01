@@ -37,6 +37,7 @@ function page(title: string, body: string, opts: { wide?: boolean } = {}) {
   button.primary { background:var(--iris); border-color:var(--iris); color:#fff; } button.primary:hover { background:color-mix(in srgb, var(--iris) 90%, #000); }
   @media (prefers-color-scheme: dark) { button.primary { color:var(--paper); } }
   .err { color:var(--danger); margin:12px 0 0; font-size:14px; }
+  .legal { color:var(--graphite); font-size:13px; margin:20px 0 0; } .legal a { color:inherit; }
   .or { display:flex; align-items:center; gap:12px; color:var(--graphite); font-size:13px; margin:20px 0 4px; } .or::before, .or::after { content:""; flex:1; border-top:1px solid var(--rule); }
   .space { display:flex; gap:12px; align-items:flex-start; padding:12px 0; border-top:1px solid var(--rule); } .space:first-of-type { border-top:0; }
   .space small { display:block; color:var(--graphite); font-size:13px; } .spaces { border:1px solid var(--rule); border-radius:8px; padding:0 14px; margin-top:12px; }
@@ -50,6 +51,14 @@ export interface LoginOptions {
   password: boolean;
   /** External identity providers, shown as "Continue with …" buttons. */
   providers: { id: string; label: string }[];
+  /** The server's terms and privacy policy, linked under the sign-in buttons. */
+  legal?: { terms?: string; privacy?: string };
+}
+
+/** "By continuing, you agree to the Terms and the Privacy policy." when the server has them. */
+function legalNote(legal: LoginOptions["legal"]): string {
+  const links = [legal?.terms ? `the <a href="${escapeHtml(legal.terms)}">Terms</a>` : "", legal?.privacy ? `the <a href="${escapeHtml(legal.privacy)}">Privacy policy</a>` : ""].filter(Boolean);
+  return links.length ? `<p class="legal">By continuing, you agree to ${links.join(" and ")}.</p>` : "";
 }
 
 export function renderLogin(txn: PendingAuthorization, error?: string, opts: LoginOptions = { password: true, providers: [] }) {
@@ -69,7 +78,8 @@ ${clientIdentity(txn)}
 ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 ${buttons ? `<div class="stack">${buttons}</div>` : ""}
 ${buttons && form ? `<div class="or">or</div>` : ""}
-${form}`);
+${form}
+${legalNote(opts.legal)}`);
 }
 
 /** Sign-in for the web pages (review, account); continues to `returnTo` afterwards. */
@@ -89,7 +99,8 @@ export function renderWebLogin(returnTo: string, error?: string, opts: LoginOpti
 ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
 ${buttons ? `<div class="stack">${buttons}</div>` : ""}
 ${buttons && form ? `<div class="or">or</div>` : ""}
-${form}`);
+${form}
+${legalNote(opts.legal)}`);
 }
 
 /** The shared page shell (exported for products that add their own pages). */

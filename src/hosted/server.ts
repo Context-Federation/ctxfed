@@ -43,6 +43,8 @@ export interface HostedOptions {
   maxSignupsPerDay?: number;
   /** What a person without an account sees after signing in with a provider (default: a short refusal). */
   noAccountMessage?: string;
+  /** The server's terms and privacy policy (absolute URLs), linked on the sign-in pages. */
+  legal?: { terms?: string; privacy?: string };
   /** Called after an account is created by sign-up, e.g. to set up a plan. */
   onSignup?: (user: string, identity: Identity) => void | Promise<void>;
   /** Called before a new connection is approved. Return a message to refuse it (e.g. a plan's connection limit). */
@@ -96,7 +98,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   const passwordLogin = opts.passwordLogin ?? true;
   const signin = opts.oidc?.length ? new OidcSignIn(cf, opts.oidc, opts.baseUrl, { fetchImpl: opts.fetchImpl, allowInsecureIssuer: opts.allowInsecureIssuer }) : undefined;
   if (!passwordLogin && !signin) throw new Error("Enable password sign-in or configure at least one identity provider");
-  const loginOpts: LoginOptions = { password: passwordLogin, providers: (opts.oidc ?? []).map((p) => ({ id: p.id, label: p.label })) };
+  const loginOpts: LoginOptions = { password: passwordLogin, providers: (opts.oidc ?? []).map((p) => ({ id: p.id, label: p.label })), legal: opts.legal };
   const login = (txn: PendingAuthorization, error?: string) => renderLogin(txn, error, loginOpts);
   const provider = new CFOAuthProvider(cf, resource, { allowInsecureCimd: opts.allowInsecureCimd, fetchImpl: opts.fetchImpl, loginPage: (t) => login(t) });
   const app = express();

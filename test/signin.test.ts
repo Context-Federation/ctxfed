@@ -99,9 +99,10 @@ async function signIn(base: string, txn: string, claims: Record<string, unknown>
 // ---- tests ---------------------------------------------------------------------------
 describe("sign-in with an OpenID Connect provider", () => {
   it("shows provider buttons, and can hide the password form", async () => {
-    const h = await hosted({ passwordLogin: false });
+    const h = await hosted({ passwordLogin: false, legal: { terms: "https://example.com/terms", privacy: "https://example.com/privacy" } });
     const { page } = await startAuthorize(h.base, h.clientId);
     expect(page).toContain("Continue with Acme ID");
+    expect(page).toContain('By continuing, you agree to the <a href="https://example.com/terms">Terms</a> and the <a href="https://example.com/privacy">Privacy policy</a>.');
     expect(page).not.toContain('type="password"');
     expect((await fetch(`${h.base}/consent/login`, { method: "POST" })).status).toBe(404);
     h.close();

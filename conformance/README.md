@@ -13,7 +13,7 @@ python3 conformance/generate.py conformance/fixtures
 | File | Content |
 |---|---|
 | `fixtures/world.json` | The shared seed: users, spaces with members, entities, memories and links. Demo persona Sarah Chen / NovaPay. |
-| `fixtures/Fnn-*.json` | One fixture each, F1–F21, matching the table in spec §12. |
+| `fixtures/Fnn-*.json` | One fixture each, F1–F21 (files `F01`–`F21`), matching the table in spec §12. |
 
 ## The seed (`world.json`)
 
@@ -90,7 +90,7 @@ The empty path `""` is the whole result. A path that doesn't exist yields `undef
 
 ## Running them
 
-The PoC in [`../poc`](../poc) has a runner: `npm run conformance` there. Other implementations write an adapter with four operations: load a seed, call a tool as a connection, read a resource as a connection, confirm a memory as a user.
+The open-core server ([ctxfed](https://github.com/Context-Federation/ctxfed)) has a runner: `npm run conformance` there. It keeps a copy of these fixtures; change them here first. Other implementations write an adapter with four operations: load a seed, call a tool as a connection, read a resource as a connection, confirm a memory as a user.
 
 ## Licence
 

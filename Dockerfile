@@ -1,7 +1,7 @@
 # Context Federation, hosted / self-hosted mode. Prebuilt: ghcr.io/context-federation/ctxfed
 # docker build -t ctxfed . && docker run -p 8787:8787 -v ctxfed:/data -e CF_BASE_URL=https://cf.example.com ctxfed
 # The full setup with automatic HTTPS is in deploy/ (see docs/SELF-HOSTING.md).
-FROM node:22-slim AS build
+FROM node:25-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -9,7 +9,7 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build && npm prune --omit=dev --ignore-scripts
 
-FROM node:22-slim
+FROM node:25-slim
 WORKDIR /app
 LABEL org.opencontainers.image.source=https://github.com/Context-Federation/ctxfed \
       org.opencontainers.image.description="Context Federation server (self-hosted)" \

@@ -41,7 +41,7 @@ export function handoff(s: IndexEntry, entries: Entry[], opts: { url?: string; m
   if (compaction) sections.push("## Summary so far (written by the tool when it condensed the session)", "", quote(cut(compaction.data.summary, 3000)), "");
   if (lastAssistant) sections.push("## Where it got to", "", quote(cut(text(lastAssistant.parts), 1200)), "");
   if (files.size) sections.push("## Files changed", "", ...[...files.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([f, n]) => `- \`${f}\`${n > 1 ? ` (${n} edits)` : ""}`), "");
-  if (commands.length) sections.push("## Last commands", "", ...commands.slice(-12).map((c) => `- \`${c.cmd.replace(/`/g, "'")}\`${c.failed ? " — failed" : ""}`), "");
+  if (commands.length) sections.push("## Last commands", "", ...commands.slice(-12).map((c) => `- \`${c.cmd.replace(/`/g, "'")}\`${c.failed ? " (failed)" : ""}`), "");
   const tail = [opts.url ? `Full session: ${opts.url}` : ""].filter(Boolean);
 
   // The last turns, newest kept, within what's left of the budget.

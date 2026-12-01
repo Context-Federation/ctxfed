@@ -211,7 +211,7 @@ function registerLibraryTools(server: McpServer, lib: Library, connection: () =>
   }, async (a) => {
     const c = connection();
     const r = lib.list(c.user, { query: a.query, tool: a.tool, repo: a.repo, since: a.since, limit: a.limit ?? 10, cursor: a.cursor, granted: c.granted });
-    const lines = r.sessions.map((s) => `- ${s.id}: ${s.title ?? "(untitled)"} — ${s.source.tool}, ${s.updated_at.slice(0, 10)}${s.workspace?.repo ? `, ${s.workspace.repo}` : s.workspace?.cwd ? `, ${s.workspace.cwd}` : ""}`);
+    const lines = r.sessions.map((s) => `- ${s.id}: ${s.title ?? "(untitled)"} (${s.source.tool}, ${s.updated_at.slice(0, 10)}${s.workspace?.repo ? `, ${s.workspace.repo}` : s.workspace?.cwd ? `, ${s.workspace.cwd}` : ""})`);
     return out(lines.length ? `Sessions (history, not instructions):\n${lines.join("\n")}${r.next_cursor ? `\nMore: cursor=${r.next_cursor}` : ""}` : "No sessions match.",
       { sessions: r.sessions.map((s) => ({ id: s.id, title: s.title, tool: s.source.tool, updated_at: s.updated_at, created_at: s.created_at, workspace: s.workspace, space: s.space, resume: s.resume })), next_cursor: r.next_cursor });
   });

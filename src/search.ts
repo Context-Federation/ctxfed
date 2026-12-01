@@ -99,7 +99,7 @@ export function search(ctx: Ctx, args: {
       const s = scoreMemory(m);
       if (s <= 0) continue;
       if (!spaces.has(m.space)) { if (access.ungranted.has(m.space)) hidden++; continue; }
-      const detail = m.detail ? ` — ${oneLine(m.detail)}` : "";
+      const detail = m.detail ? ` (why: ${oneLine(m.detail)})` : "";
       const rendered = `${KIND_LABEL[m.kind]}: ${oneLine(m.text)}${detail}${m.state === "proposed" ? " (proposed)" : ""}${m.valid_to && !isCurrent(m) ? ` (ended ${m.valid_to.slice(0, 10)})` : ""}`;
       const subject = labelOf.get(m.about[0]);
       hits.push({
@@ -120,7 +120,7 @@ export function search(ctx: Ctx, args: {
       const s = scoreEntity(e);
       if (s <= 0) continue;
       if (!spaces.has(e.space)) { if (access.ungranted.has(e.space)) hidden++; continue; }
-      const rendered = `${oneLine(e.label)} (${e.type})${e.description ? ` — ${oneLine(e.description)}` : ""}`;
+      const rendered = `${oneLine(e.label)} (${e.type})${e.description ? `: ${oneLine(e.description)}` : ""}`;
       hits.push({
         score: s + boost(e.space, [e.id]), space: e.space, text: rendered, updated: e.updated_at,
         result: { record: { kind: "entity", id: e.id }, rendered, space: access.path(e.space),
@@ -132,7 +132,7 @@ export function search(ctx: Ctx, args: {
       if (!includePast && !isCurrent(l)) continue;
       const a = labelOf.get(l.from), b = labelOf.get(l.to);
       if (!a || !b) continue;
-      const via = `${a.label} —${l.type}→ ${b.label}`;
+      const via = `${a.label} ${l.type} → ${b.label}`;
       const s = overlap(`${via} ${l.type.replace(/_/g, " ")}`) * 0.5;
       if (s < 1) continue;
       hits.push({ score: s, space: l.space, text: via, updated: l.updated_at,

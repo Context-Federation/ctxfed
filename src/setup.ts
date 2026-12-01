@@ -204,6 +204,6 @@ export async function doctor(db: string): Promise<boolean> {
                   detail: usage.length ? usage.map((u) => `${u.event} ×${u.n} (${u.client})`).join(", ") + `; agent called the brief ${briefCalls}×` : "no activity yet" });
   }
 
-  for (const c of checks) console.log(`${c.ok === true ? "✓" : c.ok === "warn" ? "•" : "✗"} ${c.label}${c.detail ? ` — ${c.detail}` : ""}`);
+  for (const c of checks) console.log(`${c.ok === true ? "✓" : c.ok === "warn" ? "•" : "✗"} ${c.label}${c.detail ? `: ${c.detail}` : ""}`);
   return checks.every((c) => c.ok !== false);
 }

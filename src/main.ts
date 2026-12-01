@@ -7,7 +7,7 @@ import type { Memory, Role } from "./types.js";
 import { CF } from "./cf.js";
 import { Store } from "./store.js";
 
-const HELP = `ctxfed — curated context in spaces, for every AI tool
+const HELP = `ctxfed: curated context in spaces, for every AI tool
 
 Usage:
   ctxfed connect claude-code [--name "Your name"] [--no-hooks] [--dry-run]
@@ -240,7 +240,7 @@ async function main() {
                                                                 library: { archiveDir: process.env.CF_ARCHIVE_DIR ?? join(dirname(db), "archives") } });
       finish();
       app.listen(port, process.env.HOST ?? "0.0.0.0", () => {
-        console.error(`Context Federation (hosted) — MCP endpoint ${resource.href}, listening on :${port}, store ${db}`);
+        console.error(`Context Federation (hosted): MCP endpoint ${resource.href}, listening on :${port}, store ${db}`);
         console.error(`Sign-in: ${[process.env.CF_PASSWORD_LOGIN !== "0" ? "password" : "", ...oidc.map((p) => p.label)].filter(Boolean).join(", ")}; ` +
                       `sign-up: ${typeof signup === "string" ? signup : `domains ${signup.domains.join(", ")}`}`);
         if (oidc.length) console.error(`Register these redirect URIs with your providers: ${oidc.map((p) => new URL(`/signin/${p.id}/callback`, baseUrl).href).join("  ")}`);

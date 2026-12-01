@@ -202,7 +202,7 @@ describe("store", () => {
     expect(md).toContain("## Goal");
     expect(md).toContain("fixed the token check");
     expect(md).toContain("`/work/app/src/auth.ts`");
-    expect(md).toMatch(/`npm test` — failed/);
+    expect(md).toMatch(/`npm test` \(failed\)/);
     expect(md).toContain("Full session: https://x/app/sessions/ses_1");
     expect(md.length / 4).toBeLessThan(800 + 50);
   });

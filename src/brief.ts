@@ -53,7 +53,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
   const lines: Line[] = [];
   const memLine = (m: Memory, section: SectionName, drop: number, prefix = "- ", suffix = "") => {
     let t = oneLine(m.text);
-    if (m.kind === "decision" && m.detail) t += " — " + oneLine(cutAtSentence(m.detail, 200));
+    if (m.kind === "decision" && m.detail) t += ` (why: ${oneLine(cutAtSentence(m.detail, 200))})`;
     const text = t + suffix;
     shown.add(m.id);
     lines.push({ text: prefix + text, section, drop, item: { id: m.id, kind: m.kind, text, space: sp(m.space) } });
@@ -65,7 +65,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     const role = visible.find((m) => m.kind === "fact" && m.key === "role" && m.about[0] === me);
     if (role) shown.add(role.id);
     const text = [oneLine(meEnt.label), role && oneLine(role.text), meEnt.description && oneLine(meEnt.description)]
-      .filter(Boolean).join(" — ");
+      .filter(Boolean).join(", ");
     lines.push({ text: `**You're working with:** ${text}`, section: "owner", drop: 100, item: { id: me, text, space: sp(meEnt.space) } });
   }
 
@@ -93,7 +93,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     const f = focus;
     const aliasKey = f.aliases.find((a) => a.includes("/"));
     lines.push({
-      text: `## Focus: ${oneLine(f.label)} — ${f.type} in ${sp(f.space)}${aliasKey ? ` (${aliasKey})` : ""}`,
+      text: `## Focus: ${oneLine(f.label)} (${f.type} in ${sp(f.space)})${aliasKey ? ` (${aliasKey})` : ""}`,
       section: "focus", drop: 100, heading: true,
     });
     if (f.description) lines.push({ text: oneLine(f.description), section: "focus", drop: 100 });
@@ -122,7 +122,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     const linkText = (l: Link) => {
       const other = entities.get(l.from === f.id ? l.to : l.from);
       if (!other) return null; // endpoint not readable: link hidden (§4.7.5)
-      return l.from === f.id ? `—${l.type}→ ${oneLine(other.label)}` : `—${l.type}← ${oneLine(other.label)}`;
+      return l.from === f.id ? `${l.type} → ${oneLine(other.label)}` : `${l.type} ← ${oneLine(other.label)}`;
     };
     const lt = links.map(linkText).filter((x): x is string => !!x);
     if (lt.length) lines.push({ text: `Links: ${lt.join(" · ")}`, section: "focus", drop: 40 });

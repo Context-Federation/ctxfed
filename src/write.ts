@@ -290,7 +290,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const l: Link = { id: newId("lnk"), type, from: from.id, to: to.id, label: it.label ?? null, valid_from: it.valid_from ?? null,
                       valid_to: it.valid_to ?? null, space: space.id, provenance: provenance(it.source), created_at: now, updated_at: now, extensions: {} };
     store.put("link", l);
-    report.created.push({ path, id: l.id, kind: "link", label: `${from.label} —${type}→ ${to.label}`, space: access.path(space.id) });
+    report.created.push({ path, id: l.id, kind: "link", label: `${from.label} ${type} → ${to.label}`, space: access.path(space.id) });
   }));
 
   // moves (§4.7.4)

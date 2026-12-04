@@ -95,6 +95,12 @@ export interface Connection {
   client: string;
 }
 
+/** Clients where a person acts directly (the web app, the review page, the terminal), not an AI tool. Only these can
+ *  end or replace a confirmed rule outright (spec §8.1). */
+export const PERSON_CLIENTS = new Set(["web", "review_ui", "cli", "admin"]);
+const isConfirmedRule = (r: unknown) => (r as { kind?: string; state?: string } | undefined)?.kind === "rule" && (r as { state?: string }).state === "confirmed";
+export { isConfirmedRule };
+
 export interface ElicitRequest { message: string; field: string; options: string[]; suggested?: string }
 export interface ElicitResponse { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
 export type Elicit = (req: ElicitRequest) => Promise<ElicitResponse>;

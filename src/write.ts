@@ -3,7 +3,7 @@ import type { Ctx } from "./cf.js";
 import { isId } from "./resolve.js";
 import { findSecret } from "./secrets.js";
 import type { Entity, ErrorCode, Link, Memory, MemoryKind, Provenance, Source, Space } from "./types.js";
-import { AUTO_CONFIRM_KINDS, CFError, LIMITS, MEMORY_KINDS } from "./types.js";
+import { AUTO_CONFIRM_KINDS, CFError, isConfirmedRule, LIMITS, MEMORY_KINDS, PERSON_CLIENTS } from "./types.js";
 import type { DatabaseSync } from "node:sqlite";
 import { count } from "./metrics.js";
 import { similarity } from "./text.js";
@@ -246,11 +246,20 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
         JSON.stringify([...m.scope].sort()) === JSON.stringify([...scope].sort()));
       for (const m of occ) { end(m, "slot_replaced"); supersedes = m.id; saving(store.db, "slot_replaced"); }
     }
+    let keepOld = false;
     if (it.supersedes) {
       const old = store.get(it.supersedes) as Memory | undefined;
       if (!old || !it.supersedes.startsWith("mem_") || !access.readable.has(old.space)) throw new Skip("not_found", `supersedes "${it.supersedes}" matches no memory`);
       if (!access.writable.has(old.space)) throw new Skip("forbidden_space", "The superseded memory's space is not writable");
-      if (isCurrent(old)) end(old, "superseded");
+      // A confirmed rule is the person's decision: an AI tool can propose its replacement, which takes over only when
+      // the person confirms it (spec §8.1). Something other than a rule can't replace it from an AI tool at all.
+      const person = PERSON_CLIENTS.has(ctx.conn.client) || (ctx.conn.trusted_for_rules && space.kind === "personal");
+      if (isConfirmedRule(old) && !person) {
+        if (it.kind !== "rule") throw new Skip("conflict", "Only a rule can replace a confirmed rule, and only the person can confirm that.");
+        keepOld = true;
+      }
+      if (isCurrent(old) && !keepOld) end(old, "superseded");
+      if (keepOld) report.warnings.push({ path, message: `The confirmed rule ${old.id} stays in force until the person confirms this replacement; then it ends.` });
       saving(store.db, "supersedes");
       supersedes = old.id;
     }
@@ -346,6 +355,9 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
   const now = nowIso();
   const typeOf = (id: string) => (id.startsWith("ent_") ? "entity" : id.startsWith("mem_") ? "memory" : "link") as "entity" | "memory" | "link";
   const affected: { id: string; kind: "entity" | "memory" | "link" }[] = [{ id: rec.id, kind: typeOf(rec.id) }];
+  const person = PERSON_CLIENTS.has(ctx.conn.client);
+  const needsPerson = "A confirmed rule can only be ended by the person, in the app (or with `ctxfed end <id>` in local mode). To change it, save the new rule with supersedes: it waits for their confirmation and replaces this one then.";
+  if (isConfirmedRule(rec) && !person) throw new CFError("conflict", needsPerson);
   // Others' records that point at this entity (in spaces this connection can't write, e.g. someone's personal space)
   // are never ended or deleted: on delete, they only lose the reference, so nothing dangles.
   const foreign: { mems: Memory[]; links: Link[] } = { mems: [], links: [] };
@@ -361,6 +373,7 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
         would_affect: { memories: mems.length, links: links.length,
                         sample: [...mems, ...links].filter((r) => access.readable.has(r.space)).slice(0, 5).map((r) => r.id) },
       });
+    if (!person && mems.some(isConfirmedRule)) throw new CFError("conflict", `This entity has confirmed rules about it. ${needsPerson}`);
     for (const r of [...mems, ...links]) affected.push({ id: r.id, kind: typeOf(r.id) });
   }
   for (const a of affected) {

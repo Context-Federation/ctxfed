@@ -105,7 +105,7 @@ const DESCRIPTIONS: Record<keyof typeof schemas, string> = {
   search: "Searches the user's Context Federation store for facts, preferences, decisions, people and projects, for example when they ask what you know or refer to something from earlier. Results include their space and id.",
   get_entity: "Everything the user keeps about one person, project or thing: its current memories and direct links, with ids.",
   remember: `Saves to the user's Context Federation store, which their connected AI tools share: memories (kinds: ${MEMORY_KINDS.join(", ")}), entities and links, in batches. Useful when the user asks you to remember something or states a preference, rule, fact or decision. Each memory holds one thing about one main subject (first in about); a changed memory is saved with supersedes. Rules written by an assistant wait for the user's confirmation. Per-item results say what was skipped and why. Entity types: ${VOCABULARY.entity_types.join(", ")}. Link types: ${VOCABULARY.link_types.join(", ")}. Can also create sub-spaces, move records and mark memories helpful.`,
-  forget: 'Ends a record in the user\'s Context Federation store when it is no longer true (mode "end", keeps history), or deletes it when the user asks to erase it (mode "delete").',
+  forget: 'Ends a record in the user\'s Context Federation store when it is no longer true (mode "end", keeps history), or deletes it when the user asks to erase it (mode "delete"). Confirmed rules are ended by the person in the app; to change one, save the new rule with supersedes.',
 };
 
 const ANNOTATIONS = {

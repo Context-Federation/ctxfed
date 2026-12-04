@@ -18,6 +18,7 @@ Usage:
   ctxfed review                         List proposed rules and moves waiting for you
   ctxfed confirm <id>...                Confirm proposed items (you, a human, at the terminal)
   ctxfed reject <id>...                 Delete proposed items
+  ctxfed end <id>...                    End items, confirmed rules included (they stay in history)
   ctxfed brief [--focus <ref>]          Print the context brief
   ctxfed search <query>                 Search your context
   ctxfed serve [--http]                 Run the MCP server (stdio, or HTTP on 127.0.0.1)
@@ -166,6 +167,14 @@ async function main() {
       for (const id of rest) {
         const r = await cf.callTool({ ...connection, client: "cli" }, "forget", { ref: id, mode: "delete" });
         console.log(`${r.isError ? "✗" : "✓ deleted"}  ${id}`);
+      }
+      return;
+    }
+    case "end": {
+      const { cf, connection } = openLocal(db);
+      for (const id of rest) {
+        const r = await cf.callTool({ ...connection, client: "cli" }, "forget", { ref: id, mode: "end", reason: "ended in the terminal" });
+        console.log(`${r.isError ? `✗ ${(r.content as { text?: string }[])[0]?.text ?? ""}` : "✓ ended"}  ${id}`);
       }
       return;
     }

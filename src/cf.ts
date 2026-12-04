@@ -227,8 +227,13 @@ export class CF {
     const m = rec as Memory;
     const allowed = m.kind === "rule" ? access.role(byUser, m.space) === "owner" : canConfirm(m.space);
     if (!id.startsWith("mem_") || m.state !== "proposed" || !allowed) return false;
-    this.store.put("memory", { ...m, state: "confirmed", updated_at: nowIso(),
-      provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: nowIso(), user: byUser } } });
+    this.store.tx(() => {
+      this.store.put("memory", { ...m, state: "confirmed", updated_at: nowIso(),
+        provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: nowIso(), user: byUser } } });
+      // A replacement an AI tool proposed for a confirmed rule takes over now (spec §8.1).
+      const old = m.supersedes ? this.store.get(m.supersedes) as Memory | undefined : undefined;
+      if (old && isCurrent(old) && access.role(byUser, old.space)) this.store.put("memory", { ...old, valid_to: nowIso(), updated_at: nowIso() });
+    });
     return true;
   }
 

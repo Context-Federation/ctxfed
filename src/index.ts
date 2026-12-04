@@ -1,6 +1,7 @@
 // Library entry point, for products that embed the Context Federation core.
 export { CF, type CFHooks, type Ctx, extensionBlock, SERVER_NAME, SERVER_VERSION } from "./cf.js";
 export { Store } from "./store.js";
+export { Access } from "./access.js";
 export { health } from "./metrics.js";
 export { clientLabel } from "./hosted/review.js";
 export { addColumn, CORE_MIGRATIONS, type Migration, migrate, schemaVersions } from "./migrations.js";

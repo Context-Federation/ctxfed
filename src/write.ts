@@ -253,7 +253,9 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       if (!access.writable.has(old.space)) throw new Skip("forbidden_space", "The superseded memory's space is not writable");
       // A confirmed rule is the person's decision: an AI tool can propose its replacement, which takes over only when
       // the person confirms it (spec §8.1). Something other than a rule can't replace it from an AI tool at all.
-      const person = PERSON_CLIENTS.has(ctx.conn.client) || (ctx.conn.trusted_for_rules && space.kind === "personal");
+      // A trusted connection counts as the person only for rules in their own personal spaces (old and new).
+      const person = PERSON_CLIENTS.has(ctx.conn.client)
+        || (ctx.conn.trusted_for_rules && space.kind === "personal" && access.byId.get(old.space)?.kind === "personal");
       if (isConfirmedRule(old) && !person) {
         if (it.kind !== "rule") throw new Skip("conflict", "Only a rule can replace a confirmed rule, and only the person can confirm that.");
         keepOld = true;

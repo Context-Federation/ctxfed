@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, kindName, type Duplicate, type MemoryDuplicate, type MoveItem, type ReviewItem, type SkillWaiting } from "../api";
 import { WARNING_TEXT } from "./Skills";
 import { Link } from "react-router-dom";
-import { Button, Confirm, KindMark, Notice, spaceName } from "../components/ui";
+import { Button, Confirm, inputCls, KindMark, Notice, spaceName } from "../components/ui";
 
 export function Review({ onChange }: { onChange: () => void }) {
   const [items, setItems] = useState<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[] } | null>(null);
@@ -23,6 +23,10 @@ export function Review({ onChange }: { onChange: () => void }) {
     setError("");
     try { await f(); setNotice(msg); await load(); onChange(); } catch (e) { setError((e as Error).message); }
   };
+  // Proposals drafted from documents are grouped by document, with the cited passage beside each (Knowledge Library §9.5).
+  const fromDocs = items?.proposed.filter((p) => p.citation) ?? [];
+  const others = items?.proposed.filter((p) => !p.citation) ?? [];
+  const docGroups = [...fromDocs.reduce((acc, p) => { const k = p.citation!.document?.id ?? "gone"; return acc.set(k, [...(acc.get(k) ?? []), p]); }, new Map<string, ReviewItem[]>())];
   const skills = items?.skills ?? [];
   const empty = items && dups && !items.proposed.length && !items.moves.length && !skills.length && !dups.length && !memDups.length;
 
@@ -33,8 +37,13 @@ export function Review({ onChange }: { onChange: () => void }) {
       <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
       {empty ? <div className="mt-8 border-y border-rule py-10 text-center"><p className="font-medium">Nothing waiting.</p><p className="mt-1 text-sm text-graphite">New rules from your AI tools, and likely duplicates, will show up here. You can also write rules yourself.</p>
         <Link to="/context?add=1" className="mt-4 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Write a rule</Link></div> : null}
-      {items?.proposed.length ? <h2 className="mt-8 text-[17px] font-semibold">Rules waiting for you</h2> : null}
-      {items?.proposed.length ? <ul className="mt-3 divide-y divide-rule rounded-md border border-rule bg-sheet">{items.proposed.map((r) => (
+      {docGroups.length ? <section className="mt-8" aria-labelledby="docs-h">
+        <h2 id="docs-h" className="text-[17px] font-semibold">Drafted from documents</h2>
+        <p className="mt-1 max-w-[60ch] text-sm text-graphite">Memories drafted from your knowledge library. Check each against its passage: nothing reaches your AI tools until you confirm it.</p>
+        {docGroups.map(([doc, ps]) => <DocumentGroup key={doc} doc={doc} items={ps} act={act} />)}
+      </section> : null}
+      {others.length ? <h2 className="mt-8 text-[17px] font-semibold">Rules waiting for you</h2> : null}
+      {others.length ? <ul className="mt-3 divide-y divide-rule rounded-md border border-rule bg-sheet">{others.map((r) => (
         <li key={r.id} className="px-5 py-5">
           <KindMark kind={r.kind} label={kindName(r.kind)} />
           <p className="mt-1 font-serif text-[19px] leading-snug">{r.text}</p>
@@ -124,5 +133,84 @@ function MoveGroup({ id, moves, decide }: { id: string; moves: MoveItem[];
         <Button onClick={() => decide(id, "reject", "Kept them where they were.")}>Keep them where they are</Button>
       </div>
     </div>
+  );
+}
+
+const STATUS_NOTE: Record<string, string> = {
+  moved: "The passage moved within the document since this was drafted; it still says the same.",
+  changed: "The document changed since this was drafted. Check the passage below still says this.",
+  deleted: "The document was deleted since this was drafted.",
+};
+
+/** One document's proposals: the passage beside each, decided one by one or all at once. */
+function DocumentGroup({ doc, items, act }: { doc: string; items: ReviewItem[]; act: (f: () => Promise<unknown>, msg: string) => Promise<void> }) {
+  const d = items[0].citation!.document;
+  const confirmable = items.filter((p) => p.kind !== "rule");
+  const plural = (n: number) => `${n} ${n === 1 ? "memory" : "memories"}`;
+  return (
+    <article className="mt-4 rounded-md border border-rule bg-sheet" aria-label={d ? `From ${d.title}` : "From a deleted document"}>
+      <header className="flex flex-wrap items-start justify-between gap-3 border-b border-rule px-5 py-4">
+        <div className="min-w-0">
+          <p className="font-medium">{d ? (d.url ? <a href={d.url} target="_blank" rel="noreferrer noopener" className="underline decoration-rule underline-offset-4 hover:decoration-ink">{d.title}</a> : d.title) : "A deleted document"}</p>
+          <p className="text-[13px] text-graphite">{d ? `${d.source_kind === "upload" ? "Uploaded" : d.source_kind === "github" ? "GitHub" : d.source_kind === "linear" ? "Linear" : d.source_kind}, in ${spaceName(d.space)} · ` : ""}{plural(items.length)} drafted by {items[0].by}</p>
+        </div>
+        {d ? <div className="flex flex-wrap gap-2">
+          {confirmable.length > 1 ? <Button variant="primary" onClick={() => act(() => api.decideDocument(doc, "confirm"), `Confirmed ${plural(confirmable.length)} from ${d.title}.`)}>Confirm all {confirmable.length}</Button> : null}
+          {items.length > 1 ? <Confirm title={`Reject all ${items.length} from this document?`} action="Reject all"
+            body={<p>They're deleted, and the same drafts from this document won't be offered again.</p>}
+            onConfirm={() => act(() => api.decideDocument(doc, "reject"), `Rejected ${plural(items.length)}.`)} trigger={<Button>Reject all…</Button>} /> : null}
+        </div> : null}
+      </header>
+      <ul className="divide-y divide-rule">{items.map((p) => <ProposalRow key={p.id} p={p} act={act} />)}</ul>
+    </article>
+  );
+}
+
+function ProposalRow({ p, act }: { p: ReviewItem; act: (f: () => Promise<unknown>, msg: string) => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(p.text);
+  const [detail, setDetail] = useState(p.detail ?? "");
+  const c = p.citation!;
+  const rule = p.kind === "rule";
+  const confirmed = rule ? "Confirmed. Your AI tools follow it from their next conversation." : "Confirmed. Your AI tools know it from their next conversation.";
+  return (
+    <li className="px-5 py-5">
+      <div className="grid gap-4 md:grid-cols-2 md:gap-6">
+        <div className="min-w-0">
+          <KindMark kind={p.kind} label={kindName(p.kind)} />{p.about ? <span className="ml-2 text-[13px] text-graphite">about {p.about}</span> : null}
+          {editing ? <div className="mt-2 space-y-2">
+            <label className="block text-[13px] font-medium" htmlFor={`t-${p.id}`}>What to remember</label>
+            <textarea id={`t-${p.id}`} className={`${inputCls} font-serif text-[17px]`} rows={3} value={text} onChange={(e) => setText(e.target.value)} />
+            <label className="block text-[13px] font-medium" htmlFor={`d-${p.id}`}>Why, or more detail (optional)</label>
+            <textarea id={`d-${p.id}`} className={inputCls} rows={2} value={detail} onChange={(e) => setDetail(e.target.value)} />
+          </div> : <>
+            <p className="mt-1 font-serif text-[19px] leading-snug">{p.text}</p>
+            {p.detail ? <p className="mt-1 text-[15px] text-graphite">{p.detail}</p> : null}
+          </>}
+          <p className="mt-1 text-[13px] text-graphite">{p.space.startsWith("~") ? "Only you would see it" : `Saved in ${spaceName(p.space)}`}</p>
+          {p.widening ? <p className="mt-2 text-[13px] text-danger">More people can see {spaceName(p.space)} than this document: confirming shares what it says with them.</p> : null}
+          {p.possible_duplicate ? <div className="mt-3 rounded-md border border-rule bg-paper px-3 py-2 text-[14px]">
+            <p className="text-graphite">You already have something similar:</p>
+            <p className="font-serif text-[16px]">{p.possible_duplicate.text}</p>
+            <Button variant="plain" className="mt-1 px-0" onClick={() => act(() => api.keepExisting(p.id, p.possible_duplicate!.id), "Kept the existing memory and added this document as its source.")}>Keep that one, add this source to it</Button>
+          </div> : null}
+        </div>
+        <figure className="min-w-0 border-l-2 border-rule pl-4">
+          <figcaption className="text-[12px] text-graphite">{c.heading_path.length ? c.heading_path.join(" › ") : "Cited passage"}{c.anchor ? ` · ${c.anchor}` : ""}</figcaption>
+          {STATUS_NOTE[c.status] ? <p className="mt-1 text-[13px] text-danger">{STATUS_NOTE[c.status]}</p> : null}
+          {c.passage ? <blockquote className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap text-[14px] leading-relaxed text-ink">{c.passage}</blockquote> : <p className="mt-1 text-[14px] text-graphite">No passage to show.</p>}
+        </figure>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {editing ? <>
+          <Button variant="primary" disabled={!text.trim()} onClick={() => act(() => api.confirmEdited(p.id, text, detail.trim() || null), confirmed)}>Save and confirm</Button>
+          <Button onClick={() => { setEditing(false); setText(p.text); setDetail(p.detail ?? ""); }}>Cancel</Button>
+        </> : <>
+          <Button variant="primary" onClick={() => act(() => api.decide(p.id, "confirm"), confirmed)}>{rule ? "Confirm rule" : "Confirm"}</Button>
+          <Button onClick={() => setEditing(true)}>Edit</Button>
+          <Button onClick={() => act(() => api.decide(p.id, "reject"), "Rejected. It won't be drafted from this document again.")}>Reject</Button>
+        </>}
+      </div>
+    </li>
   );
 }

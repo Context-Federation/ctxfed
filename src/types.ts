@@ -93,6 +93,12 @@ export interface Connection {
   trusted_for_rules: boolean;
   /** From the authenticated client (OAuth client id or local config name), never from a tool argument. */
   client: string;
+  /**
+   * Set by the server itself, never by a client: writes through this connection are the server's own (actor `system`
+   * with this display name), such as proposals a product drafts from documents (Knowledge Library §9.1). They follow
+   * the connection user's access, and they are never treated as the person's own.
+   */
+  system_actor?: { name: string };
 }
 
 /** Clients where a person acts directly (the web app, the review page, the terminal), not an AI tool. Only these can

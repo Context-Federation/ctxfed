@@ -54,6 +54,8 @@ export interface SourceInput {
   /** Minutes between runs, or null / 0 for manual runs only. */
   every_minutes?: number | null;
   state?: "active" | "paused";
+  /** Proposals from this source (§9.5): off, manual (the default) or on_change (only where the server drafts). */
+  propose?: KnowledgeSource["propose"];
 }
 
 /** What people see of a source: no cursor, no credential id (§3.1, §3.4). */
@@ -207,7 +209,12 @@ export class Sources {
     const p = this.profiles.get(src.kind);
     if (!p) throw new CFError("unsupported", "This kind of source isn't available on this server.");
     const now = nowIso();
-    let { config, schedule, name, credential } = src;
+    let { config, schedule, name, credential, propose } = src;
+    if (input.propose !== undefined) {
+      if (!["off", "manual", "on_change"].includes(input.propose)) throw new CFError("invalid_input", "propose is off, manual or on_change");
+      if (input.propose === "on_change" && !this.cf.serverProposals) throw new CFError("unsupported", "This server doesn't draft memories from documents. Ask your AI tool to do it with the propose_from_knowledge prompt.");
+      propose = input.propose;
+    }
     if (!onlyState) {
       if (input.config) { config = p.config({ ...input.config, exclude: input.config.exclude ?? src.config.exclude }); this.guard(config); }
       if (input.every_minutes !== undefined) schedule = this.schedule(input.every_minutes, null);
@@ -227,7 +234,7 @@ export class Sources {
     }
     src = this.cf.knowledge.source(id) ?? src;
     const state = input.state === "paused" ? "paused" : input.state === "active" || (!onlyState && input.secret) ? "active" : src.state;
-    const next = { ...src, name, config, schedule, credential, state, updated_at: now,
+    const next = { ...src, name, config, schedule, credential, state, propose, updated_at: now,
       next_run_at: state === "active" && "every_minutes" in schedule ? (src.state !== "active" ? now : src.next_run_at ?? now) : null } as KnowledgeSource;
     this.cf.knowledge.putSource(next);
     if (input.config || input.secret) this.enqueue(id, user, true);

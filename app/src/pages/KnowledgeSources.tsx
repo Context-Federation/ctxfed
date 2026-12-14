@@ -68,6 +68,7 @@ export function Sources({ space, onNotice, onError, onSynced }: { space: string;
               <span>{s.last_ok_at ? <>Last synced <time dateTime={s.last_ok_at}>{when(s.last_ok_at)}</time></> : "Not synced yet"}</span>
               <span>{"every_minutes" in s.schedule ? every(s.schedule.every_minutes) : "Only when you sync it"}</span>
               {s.credential ? <span>{s.credential.account}, connected by {s.credential.owner}</span> : null}
+              {s.propose === "on_change" ? <span>Drafts memories for review after each sync</span> : null}
             </p>
             {err ? <p className="mt-1 text-sm text-danger">{err.message}</p>
               : s.last_run && (s.last_run.counts.skipped || s.last_run.counts.failed) ? <p className="mt-1 text-sm text-graphite">Last sync: {s.last_run.counts.skipped + s.last_run.counts.failed} item{s.last_run.counts.skipped + s.last_run.counts.failed === 1 ? "" : "s"} skipped (too large or unreadable).</p> : null}
@@ -75,6 +76,9 @@ export function Sources({ space, onNotice, onError, onSynced }: { space: string;
               <Button disabled={s.running} onClick={() => act(() => api.post(`/knowledge/sources/${s.id}/sync`))}><RefreshCw size={14} aria-hidden />Sync now</Button>
               {s.state === "active" ? <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { state: "paused" }))}>Pause</Button>
                 : <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { state: "active" }))}>Resume</Button>}
+              {s.can_manage && data.server_proposals ? (s.propose === "on_change"
+                ? <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { propose: "manual" }))}>Stop drafting memories</Button>
+                : <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { propose: "on_change" }))}>Draft memories after each sync</Button>) : null}
               {s.can_manage ? <Confirm title={`Remove ${s.name}?`} action="Remove source" trigger={<Button variant="danger">Remove…</Button>}
                 body={<p>Its {s.documents} document{s.documents === 1 ? " is" : "s are"} deleted from this space with their passages, and its saved credential is deleted. Memories that cite them show them as deleted.</p>}
                 onConfirm={() => act(async () => { const r = await api.del<{ message: string }>(`/knowledge/sources/${s.id}`); onSynced(); return r; })} /> : null}

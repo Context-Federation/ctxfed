@@ -1,0 +1,144 @@
+{
+  "id": "K11",
+  "title": "Proposing twice",
+  "required": true,
+  "spec": [
+    "KL 9.4"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "personal": {
+      "user": "sarah",
+      "granted": [
+        "~"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "ingest": {
+        "source": "$src_eng",
+        "items": [
+          {
+            "item_id": "deploy-runbook",
+            "title": "Deployment runbook",
+            "mime": "text/markdown",
+            "version": "v1",
+            "text": "# Deployment runbook\n\n## Releases\n\nDeploys go out on Tuesday mornings once the release checklist is green.\n\n## Rollback\n\nTo roll back, redeploy the previous image tag from the registry and tell the on-call channel.\n"
+          }
+        ],
+        "full_listing": false
+      },
+      "by": "sarah",
+      "expect": [],
+      "capture": {
+        "doc": "documents[item_id=deploy-runbook].id"
+      }
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "decision",
+            "text": "Deploys go out on Tuesday mornings.",
+            "detail": "So the on-call engineer is around for the rest of the week.",
+            "about": [
+              "expense-api"
+            ],
+            "space": "novapay/engineering",
+            "source": {
+              "kind": "document",
+              "id": "$doc",
+              "chunk": "c1"
+            }
+          }
+        ]
+      },
+      "capture": {
+        "dep": "structuredContent.created[0].id"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created[0].state",
+          "equals": "proposed"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "decision",
+            "text": "Deploys go out on Tuesday mornings.",
+            "detail": "So the on-call engineer is around for the rest of the week.",
+            "about": [
+              "expense-api"
+            ],
+            "space": "novapay/engineering",
+            "source": {
+              "kind": "document",
+              "id": "$doc",
+              "chunk": "c1"
+            }
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created",
+          "length": 0
+        },
+        {
+          "path": "structuredContent.merged[0].id",
+          "equals": "$dep"
+        }
+      ]
+    }
+  ],
+  "seed_extra": {
+    "sources": [
+      {
+        "id": "src_000000000000000000000X0001",
+        "space": "spc_000000000000000000000S0010",
+        "kind": "upload",
+        "name": "Engineering uploads",
+        "config": {},
+        "credential": null,
+        "about": [],
+        "schedule": {
+          "manual": true
+        },
+        "propose": "manual",
+        "state": "active",
+        "created_by": "sarah",
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      }
+    ],
+    "ids": {
+      "src_eng": "src_000000000000000000000X0001"
+    }
+  },
+  "notes": "Running a proposal pass twice creates nothing new: an exact duplicate merges, also into a proposed memory.",
+  "requires": {
+    "capability": "knowledge"
+  }
+}

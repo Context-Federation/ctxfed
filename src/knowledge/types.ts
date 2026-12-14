@@ -98,3 +98,19 @@ export interface SemanticRanker {
 export class SourceError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = "SourceError"; }
 }
+
+/**
+ * What a sync run changed (Knowledge Library §9.1), offered to CFHooks.onKnowledgeChanged after the run is saved: the
+ * documents added, updated or removed, each with its content hash (null when removed). Products use it to draft
+ * proposals in the background; `propose` is the source's setting (§9.5).
+ */
+export interface KnowledgeChange {
+  source: string;
+  space: string;
+  kind: string;
+  propose: KnowledgeSource["propose"];
+  /** The person the run ran as (the credential's owner, or the uploader). */
+  by: string;
+  finished_at: string;
+  documents: { id: string; change: "added" | "updated" | "removed"; hash: string | null }[];
+}

@@ -121,7 +121,7 @@ export function selectBulk(ctx: Ctx, sel: BulkSelect): { records: AnyRecord[]; s
 }
 
 class Skip extends Error {
-  constructor(public code: ErrorCode, message: string, public extra: { candidates?: unknown[]; suggestions?: string[] } = {}) { super(message); }
+  constructor(public code: ErrorCode, message: string, public extra: { candidates?: unknown[]; suggestions?: string[]; details?: Record<string, unknown> } = {}) { super(message); }
 }
 
 const normType = (t: string, warn: (m: string) => void) => {
@@ -159,7 +159,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
   const report = {
     created: [] as Record<string, unknown>[], updated: [] as Record<string, unknown>[], merged: [] as Record<string, unknown>[],
     moved: [] as Record<string, unknown>[], ended: [] as Record<string, unknown>[], skipped: [] as Record<string, unknown>[],
-    warnings: [] as { path: string; message: string }[], bulk: [] as Record<string, unknown>[],
+    warnings: [] as { path: string; message: string; possible_duplicate?: string }[], bulk: [] as Record<string, unknown>[],
   };
   const total = ["entities", "memories", "links", "spaces", "moves", "bulk"].reduce((n, k) => n + ((input as Record<string, unknown[]>)[k]?.length ?? 0), 0);
   if (total > LIMITS.max_batch_items) throw new CFError("limit_exceeded", `At most ${LIMITS.max_batch_items} items per call`);
@@ -168,7 +168,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
   const spaceHandles = new Map<string, string>();
   const skippedHandles = new Set<string>();
   const provenance = (src?: Source): Provenance => ({
-    actor: { kind: "agent", client: ctx.conn.client }, sources: [src ?? input.source].filter(Boolean) as Source[],
+    actor: ctx.conn.system_actor ? { kind: "system", client: ctx.conn.client, name: ctx.conn.system_actor.name } : { kind: "agent", client: ctx.conn.client },
+    sources: [src ?? input.source].filter(Boolean) as Source[],
     confirmed_by: null,
   });
 
@@ -315,9 +316,12 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     // they're missing; and a memory an AI tool drafts from a document always waits for a person.
     let src = it.source ?? input.source;
     if (src?.kind === "document") src = documentSource(ctx, src, (message) => report.warnings.push({ path, message }));
-    const person = PERSON_CLIENTS.has(ctx.conn.client);
-    const trusted = ctx.conn.trusted_for_rules && space.kind === "personal";
+    const person = PERSON_CLIENTS.has(ctx.conn.client) && !ctx.conn.system_actor;
+    const trusted = ctx.conn.trusted_for_rules && space.kind === "personal" && !ctx.conn.system_actor;
     const proposed = it.kind === "rule" ? !trusted : !AUTO_CONFIRM_KINDS.includes(it.kind) || (src?.kind === "document" && !person);
+    // A person rejected this proposal from this document before (Knowledge Library §9.4): don't offer it again.
+    if (src?.kind === "document" && proposed && src.id && ctx.knowledge.wasRejected(space.id, src.id, it.text.trim()))
+      throw new Skip("conflict", "A person rejected this proposal from this document before, so it isn't offered again.", { details: { reason: "previously_rejected" } });
 
     // Duplicate → merge (§7.3)
     const dup = current.find((m) => m.kind === it.kind && normText(m.text) === normText(it.text) &&
@@ -363,7 +367,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     // resembles so it can supersede instead. Only exact duplicates are merged automatically (§7.3).
     if (!it.supersedes && !slotted) {
       const near = current.find((m) => m.kind === it.kind && m.about[0] === about[0] && similarity(m.text, it.text) >= NEAR_DUPLICATE);
-      if (near) { report.warnings.push({ path, message: `Similar to ${near.id} ("${near.text.slice(0, 80)}"). If this replaces it, save again with supersedes: "${near.id}", or forget one.` }); saving(store.db, "near_duplicate"); }
+      if (near) { report.warnings.push({ path, message: `Similar to ${near.id} ("${near.text.slice(0, 80)}"). If this replaces it, save again with supersedes: "${near.id}", or forget one.`, possible_duplicate: near.id }); saving(store.db, "near_duplicate"); }
     }
     const hint = kindHint(it.kind, it.text);
     if (hint) { report.warnings.push({ path, message: hint.message }); saving(store.db, `kind_hint_${hint.id}`); }

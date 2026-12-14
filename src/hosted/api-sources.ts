@@ -2,7 +2,7 @@
 //
 //   GET    /knowledge/sources?space=<path>       the space's sources, what can be connected, and who can read them
 //   POST   /knowledge/sources                    connect one { space, kind, name?, config, secret?, every_minutes? } (owners)
-//   PATCH  /knowledge/sources/:id                change { name?, config?, secret?, every_minutes? } (owners) or { state } (editors)
+//   PATCH  /knowledge/sources/:id                change { name?, config?, secret?, every_minutes?, propose? } (owners) or { state } (editors)
 //   POST   /knowledge/sources/:id/sync           run now (editors and owners)
 //   GET    /knowledge/sources/:id/runs           the last 20 run reports (editors and owners)
 //   DELETE /knowledge/sources/:id                remove it with its documents and credential (owners)
@@ -44,7 +44,7 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
       const src = cf.sources;
       res.json({
         enabled: true, visible: true, can_manage: role === "owner", members: src.memberCount(s.id), space: access.path(s.id),
-        min_every_minutes: src.minEvery, schedules: SCHEDULE_CHOICES.filter((m) => m >= src.minEvery),
+        min_every_minutes: src.minEvery, server_proposals: cf.serverProposals, schedules: SCHEDULE_CHOICES.filter((m) => m >= src.minEvery),
         kinds: [...src.profiles.values()].map((p) => ({ kind: p.kind, label: p.label, credential: p.credential ?? null })),
         sources: src.list(user, access.path(s.id)),
       });
@@ -66,10 +66,12 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
     try {
       const b = (req.body ?? {}) as Record<string, unknown>;
       const input: Record<string, unknown> = {};
-      for (const k of ["name", "config", "secret", "every_minutes", "state"]) if (b[k] !== undefined) input[k] = b[k];
+      for (const k of ["name", "config", "secret", "every_minutes", "state", "propose"]) if (b[k] !== undefined) input[k] = b[k];
       if (input.state !== undefined && input.state !== "active" && input.state !== "paused") throw new CFError("invalid_input", "state is active or paused");
       const view = await sources().update(me(res), String(req.params.id), input);
-      res.json({ source: view, message: input.state === "paused" ? "Paused. It won't sync until it's resumed." : input.state === "active" ? "Resumed." : "Saved." });
+      res.json({ source: view, message: input.state === "paused" ? "Paused. It won't sync until it's resumed." : input.state === "active" ? "Resumed."
+        : input.propose === "on_change" ? "Turned on. After each sync, the assistant drafts memories from new and changed documents; they wait in Review."
+        : input.propose !== undefined ? "Turned off. Nothing is drafted from this source." : "Saved." });
     } catch (e) { send(res, e); }
   });
 

@@ -207,6 +207,16 @@ export const CORE_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS kn_credentials_source ON kn_credentials (source);
     `),
   },
+  {
+    // Proposals from documents a person rejected (the knowledge library spec §9.4): the same proposal from the same
+    // document isn't offered again. A hash of the normalised text, never the text.
+    id: 13, name: "rejected proposals",
+    up: (db) => db.exec(`
+      CREATE TABLE IF NOT EXISTS kn_rejected (space TEXT NOT NULL, doc TEXT NOT NULL, text_hash TEXT NOT NULL, at TEXT NOT NULL,
+                                              PRIMARY KEY (space, doc, text_hash));
+      CREATE INDEX IF NOT EXISTS kn_rejected_doc ON kn_rejected (doc);
+    `),
+  },
 ];
 
 function ensureTable(db: DatabaseSync) {

@@ -33,4 +33,4 @@ export { type CredentialStore, EncryptedCredentialStore, parseSourcesKey, source
 export type { RunContext, SourceProfile } from "./knowledge/profiles/profile.js";
 export { github as githubProfile } from "./knowledge/profiles/github.js";
 export { linear as linearProfile } from "./knowledge/profiles/linear.js";
-export { SourceError, type KnowledgeSource, type RunReport, type UpstreamItem } from "./knowledge/types.js";
+export { SourceError, type KnowledgeChange, type KnowledgeSource, type RunReport, type UpstreamItem } from "./knowledge/types.js";

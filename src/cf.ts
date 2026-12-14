@@ -12,11 +12,12 @@ import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User 
 import { AUTO_CONFIRM_KINDS, CFError, LIMITS, SPEC_VERSION } from "./types.js";
 import { isCurrent, nowIso, oneLine } from "./util.js";
 import { forget, preResolveSpaces, remember, type RememberIn } from "./write.js";
+import { findSecret } from "./secrets.js";
 import { SKILL_LIMITS } from "./skills/format.js";
 import { confirmSkill, forgetSkill, getSkill, listSkills, pendingSkillCount, saveSkill, type SaveOptions, type SaveSkillIn } from "./skills/store.js";
 import { Knowledge, type KnowledgeWrite } from "./knowledge/store.js";
 import { getDocument, searchKnowledge } from "./knowledge/tools.js";
-import { KNOWLEDGE_LIMITS } from "./knowledge/types.js";
+import { KNOWLEDGE_LIMITS, type KnowledgeChange } from "./knowledge/types.js";
 import { SemanticIndex, type SemanticIndexOptions } from "./embeddings/index.js";
 import type { Embedder } from "./embeddings/types.js";
 import { type SourceOp, Sources, type SourcesOptions } from "./knowledge/sources.js";
@@ -53,7 +54,7 @@ const ALLOWED_ARGS: Record<string, string[]> = {
 };
 
 /** The capabilities block (§5.2). `semantic`: embeddings are on (§6.2.1), for search and the knowledge library. */
-export function extensionBlock(sharedSpaces = true, semantic = false, sourceKinds: string[] = []) {
+export function extensionBlock(sharedSpaces = true, semantic = false, sourceKinds: string[] = [], serverProposals = false) {
   const searchModes = semantic ? ["lexical", "semantic"] : ["lexical"];
   return {
     spec_version: SPEC_VERSION,
@@ -71,7 +72,7 @@ export function extensionBlock(sharedSpaces = true, semantic = false, sourceKind
       version: "0.1",
       source_kinds: ["upload", ...sourceKinds],
       search_modes: searchModes,
-      server_proposals: false,
+      server_proposals: serverProposals,
       limits: { ...KNOWLEDGE_LIMITS },
     },
   };
@@ -93,6 +94,12 @@ export interface CFHooks {
    * run with the error's code and message, and the source keeps its schedule.
    */
   beforeSource?(op: SourceOp): void;
+  /**
+   * Runs after a sync run (a source's or an upload's) that added, changed or removed documents, once the run is saved
+   * (Knowledge Library §9.1). For products that draft proposals in the background: keep it quick and do the work
+   * later; errors are ignored and never fail the run. Core drafts nothing itself.
+   */
+  onKnowledgeChanged?(change: KnowledgeChange): void;
 }
 
 /** A knowledge library read or change, offered to CFHooks.beforeKnowledge. */
@@ -111,8 +118,16 @@ export class CF {
   /** Knowledge sources (GitHub, Linear, …), when enabled: they need a credential store (enableSources). */
   sources?: Sources;
 
+  /**
+   * Whether this server drafts proposals from documents itself (Knowledge Library §9.1, capability `server_proposals`).
+   * Core never does; a product that drafts (through onKnowledgeChanged) sets it, which also lets sources choose
+   * `propose: "on_change"`.
+   */
+  serverProposals = false;
+
   constructor(readonly store: Store = new Store(), readonly hooks: CFHooks = {}) {
     this.knowledge = new Knowledge(store, () => (this.hooks.beforeKnowledge ? (w) => this.hooks.beforeKnowledge!(w) : undefined));
+    this.knowledge.onChanged = (c) => this.hooks.onKnowledgeChanged?.(c);
   }
 
   /**
@@ -305,7 +320,7 @@ export class CF {
     }
     if (uri === "cf://server") {
       return { uri, mimeType: "application/json",
-               text: JSON.stringify({ name: SERVER_NAME, version: SERVER_VERSION, "dev.contextfederation/context": extensionBlock(true, !!this.semantic, this.sources?.kinds) }, null, 2) };
+               text: JSON.stringify({ name: SERVER_NAME, version: SERVER_VERSION, "dev.contextfederation/context": extensionBlock(true, !!this.semantic, this.sources?.kinds, this.serverProposals) }, null, 2) };
     }
     if (uri === "cf://vocabulary") {
       return { uri, mimeType: "application/json", text: JSON.stringify(VOCABULARY, null, 2) };
@@ -361,8 +376,7 @@ export class CF {
       return true;
     }
     const m = rec as Memory;
-    const allowed = m.kind === "rule" ? access.role(byUser, m.space) === "owner" : canConfirm(m.space);
-    if (!id.startsWith("mem_") || m.state !== "proposed" || !allowed) return false;
+    if (!id.startsWith("mem_") || m.state !== "proposed" || !this.mayDecide(byUser, m)) return false;
     this.store.tx(() => {
       this.store.put("memory", { ...m, state: "confirmed", updated_at: nowIso(),
         provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: nowIso(), user: byUser } } });
@@ -378,6 +392,91 @@ export class CF {
           this.store.put("memory", { ...o, valid_to: nowIso(), updated_at: nowIso() });
         }
       }
+    });
+    return true;
+  }
+
+  /** The document ids a memory cites (Knowledge Library §9.2). */
+  static citedDocuments(m: Memory): string[] {
+    return [...new Set(m.provenance.sources.filter((x) => x.kind === "document" && typeof x.id === "string").map((x) => x.id!.split("#")[0]))];
+  }
+
+  /** Who may decide on a proposed memory: an editor or owner of its space (an owner for rules, §8.1), who can also read
+   *  every document it cites (Knowledge Library §9.2, widening). */
+  mayDecide(byUser: string, m: Memory): boolean {
+    const access = new Access(this.store, { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" });
+    const role = access.role(byUser, m.space) ?? "";
+    if (m.kind === "rule" ? role !== "owner" : !["editor", "owner"].includes(role)) return false;
+    return CF.citedDocuments(m).every((d) => { const doc = this.knowledge.document(d); return !doc || !!access.role(byUser, doc.space); });
+  }
+
+  /**
+   * A person rejects a proposed memory (review UI): it is deleted, and a proposal citing a document is remembered as
+   * rejected, so the same proposal from that document isn't offered again (Knowledge Library §9.4). True when it was
+   * waiting and this person may decide on it.
+   */
+  reject(byUser: string, id: string): boolean {
+    const m = this.store.get(id) as Memory | undefined;
+    if (!m || !id.startsWith("mem_") || m.state !== "proposed" || !isCurrent(m) || !this.mayDecide(byUser, m)) return false;
+    this.store.tx(() => {
+      for (const doc of CF.citedDocuments(m)) this.knowledge.rejectProposal(m.space, doc, m.text);
+      this.store.delete(m.id);
+    });
+    return true;
+  }
+
+  /**
+   * A person changes a proposal's text or detail before confirming it (Knowledge Library §9.5). The edit is the
+   * person's own write: secrets guard and limits apply. It stays proposed until confirmed. Throws a CFError when the
+   * edit is refused; false when the proposal isn't waiting or this person can't decide on it.
+   */
+  editProposal(byUser: string, id: string, edit: { text?: unknown; detail?: unknown }): boolean {
+    const m = this.store.get(id) as Memory | undefined;
+    if (!m || !id.startsWith("mem_") || m.state !== "proposed" || !isCurrent(m) || !this.mayDecide(byUser, m)) return false;
+    const text = edit.text === undefined ? m.text : typeof edit.text === "string" ? edit.text.trim() : "";
+    const detail = edit.detail === undefined ? m.detail : typeof edit.detail === "string" ? (edit.detail.trim() || null) : null;
+    if (!text) throw new CFError("invalid_input", "Write what to remember.");
+    if (text.length > LIMITS.max_text_chars) throw new CFError("invalid_input", `Keep it under ${LIMITS.max_text_chars} characters.`);
+    if ((detail ?? "").length > LIMITS.max_detail_chars) throw new CFError("invalid_input", `Keep the detail under ${LIMITS.max_detail_chars} characters.`);
+    for (const v of [text, detail]) { const hit = v ? findSecret(v) : undefined; if (hit) throw new CFError("secret_detected", `That looks like a credential (${hit}), so it can't be saved.`); }
+    if (text === m.text && detail === m.detail) return true;
+    this.store.put("memory", { ...m, text, detail, updated_at: nowIso(),
+      extensions: { ...m.extensions, "dev.contextfederation/edited_in_review": { by: byUser, at: nowIso() } } });
+    return true;
+  }
+
+  /**
+   * Confirms or rejects every proposal citing a document that this person may decide on (Knowledge Library §9.5),
+   * except the memory ids in `except`, which are left waiting. Confirming skips rules (they are confirmed one by one).
+   * Returns how many were decided.
+   */
+  decideDocument(byUser: string, docId: string, action: "confirm" | "reject", except: string[] = []): number {
+    const waiting = this.proposalsCiting(docId).filter((m) => !except.includes(m.id) && (action === "reject" || m.kind !== "rule"));
+    let n = 0;
+    for (const m of waiting) if (action === "confirm" ? this.confirm(byUser, m.id) : this.reject(byUser, m.id)) n++;
+    return n;
+  }
+
+  /** Proposed, current memories that cite this document. */
+  proposalsCiting(docId: string): Memory[] {
+    const rows = this.store.db.prepare("SELECT json FROM records WHERE type = 'memory' AND json LIKE ?").all(`%${docId}%`) as { json: string }[];
+    return rows.map((r) => JSON.parse(r.json) as Memory).filter((m) => m.state === "proposed" && isCurrent(m) && CF.citedDocuments(m).includes(docId));
+  }
+
+  /**
+   * "Keep the existing memory and add this citation to it" (Knowledge Library §9.4): the proposal's document citations
+   * move onto an existing current memory in the same space, and the proposal is rejected (so it isn't offered again).
+   */
+  keepExisting(byUser: string, proposalId: string, existingId: string): boolean {
+    const m = this.store.get(proposalId) as Memory | undefined;
+    const old = this.store.get(existingId) as Memory | undefined;
+    if (!m || !old || !proposalId.startsWith("mem_") || !existingId.startsWith("mem_") || m.state !== "proposed" || !isCurrent(m) || !isCurrent(old)) return false;
+    if (old.space !== m.space || !this.mayDecide(byUser, m)) return false;
+    const add = m.provenance.sources.filter((x) => x.kind === "document" && !old.provenance.sources.some((y) => JSON.stringify(y) === JSON.stringify(x)));
+    this.store.tx(() => {
+      if (add.length) this.store.put("memory", { ...old, provenance: { ...old.provenance, sources: [...old.provenance.sources, ...add] }, updated_at: nowIso() });
+      for (const doc of CF.citedDocuments(m)) this.knowledge.rejectProposal(m.space, doc, m.text);
+      this.store.delete(m.id);
     });
     return true;
   }

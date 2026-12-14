@@ -17,7 +17,7 @@ export const FIXTURE_DIR = new URL("../conformance/fixtures/", import.meta.url).
 type Json = unknown;
 interface Assertion { path: string; [op: string]: Json }
 interface Step {
-  tool?: string; resource?: string; confirm?: string; version?: number; as?: string; by?: string; expect_ok?: boolean;
+  tool?: string; resource?: string; confirm?: string; reject?: string; version?: number; as?: string; by?: string; expect_ok?: boolean;
   ingest?: { source: string; items: UpstreamItem[]; full_listing?: boolean };
   args?: Record<string, Json>; elicit_response?: ElicitResponse; capture?: Record<string, string>; expect?: Assertion[];
 }
@@ -184,6 +184,11 @@ export async function runFixture(f: Fixture, dir = FIXTURE_DIR, opts: RunOptions
         const id = subst(step.confirm, vars);
         const ok = step.version !== undefined ? cf.confirmSkill(step.by!, id, step.version) : cf.confirm(step.by!, id);
         if (ok !== step.expect_ok) failures.push(`${where} (confirm by ${step.by}): expected ${step.expect_ok}, got ${ok}`);
+        continue;
+      }
+      if (step.reject) {
+        const ok = cf.reject(step.by!, subst(step.reject, vars));
+        if (ok !== step.expect_ok) failures.push(`${where} (reject by ${step.by}): expected ${step.expect_ok}, got ${ok}`);
         continue;
       }
       await index?.drain();

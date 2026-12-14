@@ -146,6 +146,28 @@ test.describe("review", () => {
     expect(prefs).toHaveLength(1);
   });
 
+  test("proposals from a document: the passage beside each, edit and confirm, reject, nothing comes back", async ({ app, world }) => {
+    const doc = world.cf.knowledge.documents(world.cf.store.spaces().map((s) => s.id))[0];
+    const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "novapay", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
+    const draft = (text: string, chunk: string) => ({ kind: "fact", text, space: "novapay", about: ["me"], source: { kind: "document", id: doc.id, chunk } });
+    await world.cf.callTool(conn, "remember", { memories: [draft("Releases need a green checklist.", "c1"), draft("Rollbacks redeploy the previous image tag.", "c2")] });
+    await nav(app, "Review");
+    const group = app.getByRole("article", { name: "From Deployment runbook" });
+    await expect(group.getByText("Releases need a green checklist.")).toBeVisible();
+    await expect(group.getByText(/once the release checklist is green/)).toBeVisible();
+    await group.getByRole("listitem").filter({ hasText: "Releases need a green checklist." }).getByRole("button", { name: "Edit" }).click();
+    await group.getByLabel("What to remember").fill("Releases go out once the release checklist is green.");
+    await group.getByRole("button", { name: "Save and confirm" }).click();
+    await expect(app.getByText(/^Confirmed\./)).toBeVisible();
+    await group.getByRole("listitem").filter({ hasText: "Rollbacks redeploy" }).getByRole("button", { name: "Reject" }).click();
+    await expect(app.getByText(/won't be drafted from this document again/)).toBeVisible();
+    await expect(app.getByRole("article", { name: "From Deployment runbook" })).toHaveCount(0);
+    const mems = world.cf.store.memories(world.cf.store.spaces().map((s) => s.id));
+    expect(mems.find((m) => m.text === "Releases go out once the release checklist is green.")?.state).toBe("confirmed");
+    const again = await world.cf.callTool(conn, "remember", { memories: [draft("Rollbacks redeploy the previous image tag.", "c2")] });
+    expect((again.structuredContent as { skipped: { details?: { reason: string } }[] }).skipped[0].details?.reason).toBe("previously_rejected");
+  });
+
   test("reject a rule asks first", async ({ app }) => {
     await nav(app, "Review");
     await app.getByRole("button", { name: "Reject…" }).click();

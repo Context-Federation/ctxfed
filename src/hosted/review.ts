@@ -6,6 +6,9 @@ import type { CF } from "../cf.js";
 import type { Connection, Memory } from "../types.js";
 import { spacesForUser } from "./accounts.js";
 import { displayName } from "./signin.js";
+import { resolveCitation } from "../knowledge/tools.js";
+import { similarity } from "../text.js";
+import { NEAR_DUPLICATE } from "../write.js";
 
 /** What the sign-out button calls the signed-in person: their email, or their name. */
 export function whoAmI(cf: CF, user: string): string {
@@ -29,14 +32,57 @@ export function clientLabel(cf: CF, client: string): string {
   try { return /^https?:\/\//.test(client) ? new URL(client).host : client; } catch { return client; }
 }
 
+/** Who wrote a memory, for people: the server's own name for its drafts (Knowledge Library §9.1), else the tool. */
+export function writerLabel(cf: CF, m: Memory): string {
+  const a = m.provenance.actor;
+  return a.kind === "system" ? a.name ?? "this server" : clientLabel(cf, a.client ?? a.kind);
+}
+
+const PASSAGE_CHARS = 1500;
+
+/**
+ * What the review shows next to a proposal drafted from a document (Knowledge Library §9.4, §9.5): the cited passage as
+ * it is now (and whether it changed since), a confirmed memory it may duplicate, and whether confirming it lets more
+ * people see what the document says.
+ */
+function proposalContext(cf: CF, access: Access, m: Memory) {
+  const src = m.provenance.sources.find((x) => x.kind === "document" && typeof x.id === "string") as
+    (Memory["provenance"]["sources"][number] & { chunk?: string; hash?: string; quote?: string }) | undefined;
+  const out: Record<string, unknown> = {};
+  if (src) {
+    const [docId, anchorFromId] = src.id!.split("#");
+    const doc = cf.knowledge.document(docId);
+    const anchor = src.chunk ?? anchorFromId ?? null;
+    if (!doc) out.citation = { document: null, anchor, passage: typeof src.quote === "string" ? src.quote : null, heading_path: [], status: "deleted" };
+    else {
+      const chunks = cf.knowledge.chunks(doc.id);
+      const r = anchor ? resolveCitation(chunks, anchor, src.hash) : { status: "current" as const, chunk: undefined };
+      const text = r.chunk?.text ?? (typeof src.quote === "string" ? src.quote : null);
+      out.citation = { document: { id: doc.id, title: doc.title, url: doc.source.url ?? null, space: access.path(doc.space), source_kind: doc.source.kind },
+        anchor: r.chunk?.anchor ?? anchor, passage: text && text.length > PASSAGE_CHARS ? `${text.slice(0, PASSAGE_CHARS)}…` : text,
+        heading_path: r.chunk?.heading_path ?? [], status: r.status };
+      const users = cf.store.users().map((u) => u.id);
+      const readers = access.audience(doc.space, users);
+      out.widening = [...access.audience(m.space, users)].some((u) => !readers.has(u));
+    }
+  }
+  const near = cf.store.memories([m.space]).find((o) => o.id !== m.id && o.state === "confirmed" && !o.valid_to && o.kind === m.kind &&
+    o.about[0] === m.about[0] && similarity(o.text, m.text) >= NEAR_DUPLICATE);
+  out.possible_duplicate = near ? { id: near.id, text: near.text } : null;
+  const about = m.about[0] ? cf.store.get(m.about[0]) as { label?: string } | undefined : undefined;
+  out.about = about?.label ?? null;
+  return out;
+}
+
 export function pendingFor(cf: CF, user: string) {
   const conn = webConnection(cf, user);
   const access = new Access(cf.store, conn);
   const canConfirm = (space: string) => ["editor", "owner"].includes(access.role(user, space) ?? "");
   const proposed = cf.store.memories(access.readable)
-    .filter((m: Memory) => m.state === "proposed" && !m.valid_to && (m.kind === "rule" ? access.role(user, m.space) === "owner" : canConfirm(m.space)))
+    .filter((m: Memory) => m.state === "proposed" && !m.valid_to && cf.mayDecide(user, m))
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, space: access.path(m.space), by: clientLabel(cf, m.provenance.actor.client ?? m.provenance.actor.kind), at: m.created_at }));
+    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, m), at: m.created_at,
+                   ...proposalContext(cf, access, m) }));
   const moves = cf.store.pendingMoves().flatMap((mv) => {
     const rec = cf.store.get(mv.record);
     if (!rec || !canConfirm(rec.space) || !canConfirm(mv.to_space)) return [];

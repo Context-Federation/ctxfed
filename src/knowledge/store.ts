@@ -7,12 +7,12 @@
 // - Runs process one item at a time, so memory stays bounded by one document's text (at most max_document_chars).
 import type { Store } from "../store.js";
 import { CFError } from "../types.js";
-import { nowIso } from "../util.js";
+import { normText, nowIso } from "../util.js";
 import { monotonicFactory } from "ulid";
 import { chunkText } from "./chunk.js";
 import { normalise, redact, sha256Hex } from "./normalise.js";
 import { type Change, KNOWLEDGE_LIMITS, SourceError, type KnowledgeDocument, type KnowledgeSource, type RunReport, type SemanticRanker,
-         type StoredChunk, type UpstreamItem } from "./types.js";
+         type StoredChunk, type UpstreamItem, type KnowledgeChange } from "./types.js";
 
 const ulid = monotonicFactory();
 export const knowledgeId = (prefix: "doc" | "src") => `${prefix}_${ulid()}`;
@@ -44,6 +44,8 @@ export class Knowledge {
   private running = new Set<string>();
   /** Called with the ids of sources deleted with their space, so their credentials go too (§3.4, §11.1). */
   onSourcesDeleted?: (sources: string[]) => void;
+  /** Called after a sync run (a source's or an upload's) that added, changed or removed documents (§9.1). */
+  onChanged?: (change: KnowledgeChange) => void;
 
   constructor(readonly store: Store, private readonly beforeWrite?: () => KnowledgeWriteHook | undefined) {}
 
@@ -164,6 +166,7 @@ export class Knowledge {
     this.store.tx(() => {
       this.db.prepare("DELETE FROM kn_chunks WHERE doc = ?").run(id);
       this.db.prepare("DELETE FROM kn_documents WHERE id = ?").run(id);
+      this.db.prepare("DELETE FROM kn_rejected WHERE doc = ?").run(id);
       const src = this.source(d.source.id);
       if (src && src.kind !== "upload" && opts.exclude !== false) {
         const exclude = Array.isArray(src.config.exclude) ? (src.config.exclude as string[]) : [];
@@ -180,9 +183,20 @@ export class Knowledge {
     for (const s of spaces) {
       this.db.prepare("DELETE FROM kn_chunks WHERE space = ?").run(s);
       this.db.prepare("DELETE FROM kn_documents WHERE space = ?").run(s);
+      this.db.prepare("DELETE FROM kn_rejected WHERE space = ?").run(s);
       for (const src of this.db.prepare("SELECT id FROM kn_sources WHERE space = ?").all(s) as { id: string }[]) this.db.prepare("DELETE FROM kn_runs WHERE source = ?").run(src.id);
       this.db.prepare("DELETE FROM kn_sources WHERE space = ?").run(s);
     }
+  }
+
+  // ---- rejected proposals (§9.4) ----------------------------------------------------------------------------------
+  /** Remembers that a person rejected this proposal (memory space, cited document, normalised text). */
+  rejectProposal(space: string, doc: string, text: string) {
+    this.db.prepare("INSERT OR REPLACE INTO kn_rejected (space, doc, text_hash, at) VALUES (?, ?, ?, ?)").run(space, doc, sha256Hex(normText(text)), nowIso());
+  }
+  /** Whether a person rejected this proposal before. */
+  wasRejected(space: string, doc: string, text: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM kn_rejected WHERE space = ? AND doc = ? AND text_hash = ?").get(space, doc, sha256Hex(normText(text)));
   }
 
   // ---- sync (§7.2) -------------------------------------------------------------------------------------------------
@@ -257,7 +271,17 @@ export class Knowledge {
       // Keep the last 20 run reports per source (§7.3).
       this.db.prepare("DELETE FROM kn_runs WHERE source = ? AND rowid NOT IN (SELECT rowid FROM kn_runs WHERE source = ? ORDER BY started_at DESC, rowid DESC LIMIT 20)").run(src.id, src.id);
     });
+    if (c.added || c.updated || c.removed) this.changed(src, report, opts.by);
     return report;
+  }
+
+  /** Tells onChanged which documents a run added, changed or removed. A listener's error never fails the run. */
+  private changed(src: KnowledgeSource, report: RunReport, by: string) {
+    if (!this.onChanged) return;
+    const documents = report.documents.filter((d) => d.id && (d.change === "added" || d.change === "updated" || d.change === "removed"))
+      .map((d) => ({ id: d.id!, change: d.change as "added" | "updated" | "removed", hash: d.change === "removed" ? null : this.document(d.id!)?.hash ?? null }));
+    try { this.onChanged({ source: src.id, space: src.space, kind: src.kind, propose: src.propose, by, finished_at: report.finished_at, documents }); }
+    catch { /* a listener must never break a sync */ }
   }
 
   /** Processes one upstream item (§7.2, item 3). Throws a CFError to skip it, anything else to fail it. */

@@ -7,6 +7,16 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Proposals from documents (knowledge library spec §9): the Review page groups proposals drafted from documents by
+  document, with the cited passage beside each (and a note when it changed or was deleted), a possible duplicate with
+  "keep that one, add this source to it", a warning when confirming shares a document with more people, edit before
+  confirming, and confirm all (rules excluded) or reject all per document. A rejected proposal isn't offered again from
+  the same document (`conflict`, `previously_rejected`; migration 13 keeps a hash of the text). Near-duplicate
+  warnings carry `possible_duplicate`. For products that draft in the background: the `onKnowledgeChanged` hook after a
+  run that changed documents, `system_actor` on a connection (writes as actor `system`, always proposed),
+  `cf.serverProposals` (the `server_proposals` capability, and sources may then choose `propose: "on_change"`),
+  `cf.reject`, `cf.editProposal`, `cf.decideDocument` and `cf.keepExisting`. Core drafts nothing itself.
+  Conformance fixtures K11 to K13 and a `reject` step.
 - Semantic search, optional and off by default (spec §6.2.1): `CF_EMBEDDINGS=local` embeds memories, entities and
   knowledge chunks with `multilingual-e5-small` (int8 ONNX, downloaded on first use, run in a separate worker process
   with a memory cap, idle stop, and memory and disk guards; needs the optional package `onnxruntime-node`). `search`

@@ -10,7 +10,10 @@ export interface MemoryDuplicate { similarity: number; items: { id: string; kind
 export interface Duplicate { reason: string; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
 export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string }
 export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number> }; review_group?: string }
-export interface ReviewItem { id: string; kind: string; text: string; space: string; by: string; at: string }
+export interface ReviewCitation { document: { id: string; title: string; url: string | null; space: string; source_kind: string } | null; anchor: string | null;
+  passage: string | null; heading_path: string[]; status: "current" | "moved" | "changed" | "deleted" }
+export interface ReviewItem { id: string; kind: string; text: string; detail?: string | null; space: string; by: string; at: string;
+  about?: string | null; citation?: ReviewCitation; possible_duplicate?: { id: string; text: string } | null; widening?: boolean }
 export interface SkillWaiting { skill: string; name: string; version: number; space: string; by: string; warnings: string[]; note: string | null; at: string }
 export interface SkillListItem { id: string; name: string; description: string; space: string; writable: boolean; can_confirm: boolean;
   confirmed: { version: number; by: string; at: string } | null; pending: { version: number; at: string; by: string; warnings: string[] }[]; updated_at: string }
@@ -63,8 +66,8 @@ export interface RunSummary { started_at: string; finished_at: string; full_list
   counts: { added: number; updated: number; unchanged: number; removed: number; failed: number; skipped: number }; errors: { code: string; message: string }[] }
 export interface KnowledgeSourceItem { id: string; kind: string; name: string; summary: string; state: "active" | "paused" | "error" | "disabled"; documents: number; running: boolean;
   can_manage: boolean; schedule: { every_minutes: number } | { manual: true }; last_ok_at: string | null; last_run: RunSummary | null; next_run_at: string | null;
-  credential: null | { account: string; scopes: string[]; owner: string }; config: Record<string, unknown> }
-export interface SourcesData { enabled: boolean; visible: boolean; message?: string; can_manage?: boolean; members?: number; space?: string; schedules?: number[];
+  credential: null | { account: string; scopes: string[]; owner: string }; config: Record<string, unknown>; propose: "off" | "manual" | "on_change" }
+export interface SourcesData { enabled: boolean; visible: boolean; message?: string; can_manage?: boolean; members?: number; space?: string; schedules?: number[]; server_proposals?: boolean;
   kinds: { kind: string; label: string; credential: null | { required: boolean; scopes: string[]; hint: string } }[]; sources: KnowledgeSourceItem[] }
 export interface KnowledgeChunk { anchor: string; heading_path: string[]; hash: string; tokens: number; text: string }
 
@@ -98,6 +101,12 @@ export const api = {
   review: () => call<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[] }>("/review"),
   decide: (id: string, action: "confirm" | "reject" | "as_preference", except?: string[]) =>
     call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action, ...(except?.length ? { except } : {}) } }),
+  confirmEdited: (id: string, text: string, detail: string | null) =>
+    call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action: "confirm", text, detail: detail ?? "" } }),
+  keepExisting: (id: string, existing: string) =>
+    call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action: "keep_existing", existing } }),
+  decideDocument: (doc: string, action: "confirm" | "reject", except?: string[]) =>
+    call<{ ok: boolean; count: number }>(`/review/documents/${encodeURIComponent(doc)}`, { method: "POST", body: { action, ...(except?.length ? { except } : {}) } }),
   skills: () => call<{ skills: SkillListItem[] }>("/skills"),
   skill: (id: string) => call<SkillDetail>(`/skills/${encodeURIComponent(id)}`),
   skillVersion: (id: string, v: number) => call<SkillReview>(`/skills/${encodeURIComponent(id)}/versions/${v}`),

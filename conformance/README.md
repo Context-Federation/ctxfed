@@ -14,7 +14,7 @@ python3 conformance/generate.py conformance/fixtures
 |---|---|
 | `fixtures/world.json` | The shared seed: users, spaces with members, entities, memories and links. Demo persona Sarah Chen / NovaPay. |
 | `fixtures/Fnn-*.json` | One fixture each, F1–F27 (files `F01`–`F27`), matching the table in spec §12. |
-| `fixtures/knowledge/Knn-*.json` | K1–K10, the [Knowledge Library](../knowledge-library.md) §13. |
+| `fixtures/knowledge/Knn-*.json` | K1–K13, the [Knowledge Library](../knowledge-library.md) §13. |
 | `fixtures/skills/SKnn-*.json` | SK1–SK8, [Shared Skills](../skills.md) §10. |
 
 ## The seed (`world.json`)
@@ -59,6 +59,7 @@ Runners load the seed through a test-only hook, not through MCP, and MUST keep t
 | `{ "tool": name, "as": conn, "args": {…}, "elicit_response"?: {…}, "capture"?: {var: path}, "expect": [ … ] }` | Call an MCP tool through that connection. |
 | `{ "resource": uri, "as": conn, "expect": [ … ] }` | Read a resource. The result checked is `{ "text": <contents text>, "json": <parsed, if JSON> }`. |
 | `{ "confirm": memId, "by": user, "expect_ok": bool }` | A human confirms a proposed memory through the review UI (§8.1). Test-only hook. |
+| `{ "reject": memId, "by": user, "expect_ok": bool }` | A human rejects a proposed memory through the review UI (§8.1, Knowledge Library §9.4): it is deleted, and a proposal citing a document is remembered as rejected. Test-only hook. |
 | `{ "confirm": skillId, "version": n, "by": user, "expect_ok": bool }` | A human confirms version `n` of a skill (Skills §4). Test-only hook. |
 | `{ "ingest": { "source": srcId, "items": [ … ], "full_listing": bool }, "by": user, "capture"?: {…}, "expect": [ … ] }` | Runs one sync of that source (Knowledge Library §7.2) against a fake upstream that returns `items` as the changes since the cursor, or as the complete listing when `full_listing` is true. An item is `{ item_id, title, mime, version, text }`, or `{ item_id, deleted: true }`. The result checked is the run report (Knowledge Library §7.3) itself, without a `structuredContent` wrapper. Test-only hook. |
 
@@ -97,7 +98,7 @@ The empty path `""` is the whole result. A path that doesn't exist yields `undef
 
 ## Running them
 
-The open-core server ([ctxfed](https://github.com/Context-Federation/ctxfed)) has a runner: `npm run conformance` there. It keeps a copy of these fixtures; change them here first. Other implementations write an adapter with four operations: load a seed, call a tool as a connection, read a resource as a connection, confirm a memory as a user.
+The open-core server ([ctxfed](https://github.com/Context-Federation/ctxfed)) has a runner: `npm run conformance` there. It keeps a copy of these fixtures; change them here first. Other implementations write an adapter with five operations: load a seed, call a tool as a connection, read a resource as a connection, confirm a memory as a user, reject a memory as a user.
 
 ## Licence
 

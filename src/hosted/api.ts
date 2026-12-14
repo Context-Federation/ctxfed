@@ -6,7 +6,7 @@ import express, { type Express, type Request, type Response, type Router } from 
 import { timingSafeEqual } from "node:crypto";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
-import type { Connection, Entity, Memory } from "../types.js";
+import { CFError, type Connection, type Entity, type Memory } from "../types.js";
 import { isCurrent } from "../util.js";
 import { spacesForUser } from "./accounts.js";
 import { mountSettingsApi, type SettingsApiOptions } from "./api-settings.js";
@@ -246,10 +246,25 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const rule = proposed.find((p) => p.id === id);
     const move = moves.find((m) => m.id === id);
     if (!rule && !move) return fail(res, 404, "That item is no longer waiting for review.", "not_found");
-    if (action === "confirm") { cf.confirm(user, id); res.json({ ok: true }); return; }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (action === "confirm") {
+      // The person may change the wording first (Knowledge Library §9.5): their own write, then their confirmation.
+      if (rule && (body.text !== undefined || body.detail !== undefined)) {
+        try { cf.editProposal(user, id, { text: body.text, detail: body.detail }); }
+        catch (e) { return fail(res, 400, e instanceof CFError ? e.message : "Couldn't save that wording.", e instanceof CFError ? e.code : undefined); }
+      }
+      const ok = cf.confirm(user, id);
+      if (!ok) return fail(res, 403, "You can't confirm this one.", "forbidden_space");
+      res.json({ ok: true }); return;
+    }
+    // Rejected proposals are deleted; one from a document isn't offered again (Knowledge Library §9.4).
     if (action === "reject" && rule) {
-      const r = await cf.callTool({ ...conn(cf, user), trusted_for_rules: false, client: "review_ui" }, "forget", { ref: id, mode: "delete", reason: "rejected in review" });
-      if (r.isError) return fail(res, 400, "Couldn't delete it.");
+      if (!cf.reject(user, id)) return fail(res, 400, "Couldn't reject it.");
+      res.json({ ok: true }); return;
+    }
+    // Keep the confirmed memory it resembles, and add this proposal's citation to it (Knowledge Library §9.4).
+    if (action === "keep_existing" && rule) {
+      if (typeof body.existing !== "string" || !cf.keepExisting(user, id, body.existing)) return fail(res, 400, "Couldn't keep the existing memory.");
       res.json({ ok: true }); return;
     }
     if (action === "reject" && move) { cf.store.deletePendingMove(move.id); res.json({ ok: true }); return; }
@@ -265,7 +280,17 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       count(cf.store.db, "saving", "review_rule_to_preference");
       res.json({ ok: true, id: sc.created?.[0]?.id ?? null }); return;
     }
-    fail(res, 400, "action is confirm, reject or as_preference");
+    fail(res, 400, "action is confirm, reject, keep_existing or as_preference");
+  });
+  // Every proposal drafted from one document at once (Knowledge Library §9.5): confirm (rules excluded: one by one) or
+  // reject, except the memory ids in `except`, which stay waiting.
+  router.post("/review/documents/:doc", json, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (b.action !== "confirm" && b.action !== "reject") return fail(res, 400, "action is confirm or reject");
+    const ex = Array.isArray(b.except) ? b.except.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
+    const n = cf.decideDocument(me(res), String(req.params.doc), b.action, ex);
+    if (!n) return fail(res, 404, "Nothing from that document is waiting for you.", "not_found");
+    res.json({ ok: true, count: n });
   });
 
   // Many items at once (spec §5.4.4.1): move to a space and/or file under more people or projects. Same rules as an

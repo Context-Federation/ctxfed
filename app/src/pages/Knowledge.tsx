@@ -20,10 +20,13 @@ export function Knowledge({ me }: { me: Me }) {
   const [q, setQ] = useState("");
   const [data, setData] = useState<ListData | null>(null);
   const [notice, setNotice] = useState(""); const [error, setError] = useState<{ message: string; status?: number } | null>(null);
+  // Only the latest request's answer is shown: a slower, older one (the list after an upload) never replaces it.
+  const latest = useRef(0);
   const load = () => {
     const p = new URLSearchParams({ space, ...(q.trim() ? { q: q.trim() } : {}) });
-    api.get<ListData>(`/knowledge?${p}`).then((d) => { setData(d); setError(null); },
-      (e: ApiError) => { setData(null); setError({ message: e.message, status: e.status }); });
+    const n = ++latest.current;
+    api.get<ListData>(`/knowledge?${p}`).then((d) => { if (n === latest.current) { setData(d); setError(null); } },
+      (e: ApiError) => { if (n === latest.current) { setData(null); setError({ message: e.message, status: e.status }); } });
   };
   useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [space, q]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = (id: string) => navigate(`/knowledge/${id}?space=${encodeURIComponent(space)}`);

@@ -59,7 +59,7 @@ The result checked for a tool step is the `CallToolResult`: `{ isError, structur
 
 ### Variables
 
-Any string `"$name"` (whole string) or `$name` inside a path filter is replaced by a seed id from `ids`, or by a value captured earlier in the same fixture.
+Any string `"$name"` (whole string) or `$name` inside a path filter is replaced by a seed id from `ids`, or by a value captured earlier in the same fixture. A capture holds a string or a number (for example a count).
 
 ### Paths
 

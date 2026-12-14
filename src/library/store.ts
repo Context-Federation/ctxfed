@@ -1,7 +1,9 @@
 // The session library store (the session library spec): devices and their keys, idempotent sync, listing with
 // access by space, transcripts, native archives on disk, deletion and usage for plan limits.
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { basename, dirname, join } from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { ulid } from "ulid";
@@ -18,6 +20,8 @@ const sha = (s: string) => createHash("sha256").update(s).digest("base64url");
 const MAX_SESSIONS_PER_SYNC = 50;
 export const MAX_SYNC_BYTES = 10 * 1024 * 1024;
 export const MAX_TRANSCRIPT_BYTES = 20 * 1024 * 1024;
+/** Largest original file accepted in one upload. */
+export const MAX_ARCHIVE_BYTES = 60 * 1024 * 1024;
 
 export class LibraryError extends Error { constructor(message: string, readonly status = 400) { super(message); } }
 
@@ -251,19 +255,60 @@ export class Library {
     { bytes: number; sha256: string; media_type: string; file_name: string; uploaded_at: string } | undefined; }
 
   saveArchive(device: Device, id: string, data: Buffer, mediaType: string, fileName: string) {
+    const { file, room } = this.archiveTarget(device, id);
+    if (data.length > room) throw tooBig(room);
+    writeFileSync(file, data, { mode: 0o600 });
+    this.recordArchive(id, data.length, createHash("sha256").update(data).digest("hex"), mediaType, fileName);
+  }
+
+  /**
+   * Like saveArchive, for an upload as it arrives: written to a temporary file and checked against the size limit
+   * chunk by chunk, so a large upload is never held in memory. A declared size past the limit is refused before
+   * anything is read. The archive is replaced only once the whole file is in.
+   */
+  async saveArchiveStream(device: Device, id: string, body: AsyncIterable<Uint8Array>, mediaType: string, fileName: string,
+                          opts: { declaredBytes?: number; maxBytes?: number } = {}) {
+    const { file, room: planRoom } = this.archiveTarget(device, id);
+    const room = Math.min(planRoom, opts.maxBytes ?? Infinity);
+    if (opts.declaredBytes !== undefined && opts.declaredBytes > room) throw tooBig(room, planRoom);
+    const part = `${file}.${randomBytes(6).toString("hex")}.part`;
+    const hash = createHash("sha256");
+    let bytes = 0;
+    const meter = new Transform({
+      transform(chunk: Buffer, _enc, done) {
+        bytes += chunk.length;
+        if (bytes > room) { done(tooBig(room, planRoom)); return; }
+        hash.update(chunk); done(null, chunk);
+      },
+    });
+    try {
+      await pipeline(body, meter, createWriteStream(part, { mode: 0o600 }));
+      renameSync(part, file);
+    } catch (e) {
+      rmSync(part, { force: true });
+      throw e;
+    }
+    this.recordArchive(id, bytes, hash.digest("hex"), mediaType, fileName);
+  }
+
+  /** Checks an upload may be stored; returns the file to write and how many bytes it may have. */
+  private archiveTarget(device: Device, id: string): { file: string; room: number } {
     const file = this.archivePath(id);
     if (!file) throw new LibraryError("This server doesn't keep original session files.", 404);
-    fileName = basename(fileName.replace(/\\/g, "/")).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "") || "session";
     const row = this.db.prepare("SELECT user FROM lib_sessions WHERE id = ?").get(id) as { user: string } | undefined;
     if (!row || row.user !== device.user) throw new LibraryError("No such session.", 404);
     const cap = this.opts.limits?.maxArchiveBytes?.(device.user);
     const prev = this.archiveInfo(id)?.bytes ?? 0;
-    if (cap !== undefined && this.usage(device.user).archive_bytes - prev + data.length > cap) throw new LibraryError("Storage limit for original files reached for your plan.", 413);
+    const room = cap === undefined ? Infinity : cap - (this.usage(device.user).archive_bytes - prev);
     mkdirSync(this.opts.archiveDir!, { recursive: true });
     this.checkDisk();
-    writeFileSync(file, data, { mode: 0o600 });
+    return { file, room };
+  }
+
+  private recordArchive(id: string, bytes: number, sha256: string, mediaType: string, fileName: string) {
+    fileName = basename(fileName.replace(/\\/g, "/")).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "") || "session";
     this.db.prepare("INSERT OR REPLACE INTO lib_archives (session, bytes, sha256, media_type, file_name, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(id, data.length, createHash("sha256").update(data).digest("hex"), mediaType.slice(0, 80), fileName.slice(0, 200), nowIso());
+      .run(id, bytes, sha256, mediaType.slice(0, 80), fileName.slice(0, 200), nowIso());
     const s = JSON.parse((this.db.prepare("SELECT json FROM lib_sessions WHERE id = ?").get(id) as { json: string }).json) as IndexEntry;
     this.db.prepare("UPDATE lib_sessions SET json = ? WHERE id = ?").run(JSON.stringify({ ...s, levels: { transcript: s.levels?.transcript ?? false, native_archive: true } }), id);
   }
@@ -275,6 +320,11 @@ export class Library {
     if (!s || !info || !file || !existsSync(file)) return undefined;
     return { data: readFileSync(file), media_type: info.media_type, file_name: info.file_name };
   }
+}
+
+/** The plan's storage is the limit when it is the tighter one; otherwise the per-file maximum. */
+function tooBig(room: number, planRoom = room) {
+  return new LibraryError(planRoom <= room ? "Storage limit for original files reached for your plan." : `Original files are limited to ${Math.round(room / 1024 / 1024)} MB.`, 413);
 }
 
 const SAFE_TOOL = /^[a-z0-9][a-z0-9-]{0,39}$/;

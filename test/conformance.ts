@@ -29,7 +29,10 @@ export function loadFixtures(dir = FIXTURE_DIR): Fixture[] {
 function getDotted(v: Json, key: string): Json {
   return key.split(".").reduce<Json>((o, k) => (o && typeof o === "object" ? (o as Record<string, Json>)[k] : undefined), v);
 }
-export function evalPath(root: Json, path: string, vars: Record<string, string>): Json {
+/** Seed ids and captured values (strings, or numbers such as counts). */
+type Vars = Record<string, string | number>;
+
+export function evalPath(root: Json, path: string, vars: Vars): Json {
   if (path === "") return root;
   const tokens = path.match(/[^.[\]]+|\[[^\]]*\]/g) ?? [];
   let cur: Json[] = [root];
@@ -57,10 +60,10 @@ export function evalPath(root: Json, path: string, vars: Record<string, string>)
   return multi ? cur.filter((x) => x !== undefined) : cur[0];
 }
 
-function subst(v: string, vars: Record<string, string>): string {
-  return v.replace(/\$([a-z0-9_]+)/gi, (m, name) => vars[name] ?? m);
+function subst(v: string, vars: Vars): string {
+  return v.replace(/\$([a-z0-9_]+)/gi, (m, name) => (vars[name] === undefined ? m : String(vars[name])));
 }
-function substDeep<T>(v: T, vars: Record<string, string>): T {
+function substDeep<T>(v: T, vars: Vars): T {
   if (typeof v === "string") return (v.startsWith("$") && vars[v.slice(1)] !== undefined ? vars[v.slice(1)] : v) as T;
   if (Array.isArray(v)) return v.map((x) => substDeep(x, vars)) as T;
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, substDeep(x, vars)])) as T;
@@ -71,7 +74,7 @@ function substDeep<T>(v: T, vars: Record<string, string>): T {
 const asText = (v: Json) => (typeof v === "string" ? v : JSON.stringify(v) ?? "");
 const deepEq = (a: Json, b: Json) => JSON.stringify(a) === JSON.stringify(b);
 
-function check(result: Json, a: Assertion, vars: Record<string, string>): string | null {
+function check(result: Json, a: Assertion, vars: Vars): string | null {
   const v = evalPath(result, subst(a.path, vars), vars);
   const want = (k: string) => substDeep(a[k], vars);
   const show = (x: Json) => { const s = JSON.stringify(x); return s && s.length > 300 ? s.slice(0, 300) + "…" : s; };
@@ -120,7 +123,7 @@ export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome
                 entities: [...world.entities, ...((f.seed_extra?.entities as never[]) ?? [])] });
   const savedNow = clock.now;
   clock.now = () => new Date(world.now);
-  const vars: Record<string, string> = { ...world.ids };
+  const vars: Vars = { ...world.ids };
   const failures: string[] = [];
   try {
     for (const [i, step] of f.steps.entries()) {
@@ -151,7 +154,7 @@ export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome
       }
       for (const [name, path] of Object.entries(step.capture ?? {})) {
         const v = evalPath(result, path, vars);
-        if (typeof v === "string") vars[name] = v;
+        if (typeof v === "string" || typeof v === "number") vars[name] = v;
         else failures.push(`${where}: could not capture ${name} from ${path}`);
       }
     }

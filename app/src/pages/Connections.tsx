@@ -85,9 +85,10 @@ function ClaudeCode({ me, keys, act }: { me: Me; keys: HookKey[] | null; act: (f
     <div className="space-y-4">
       {created ? (
         <div className="rounded-md border border-iris bg-sheet p-4">
-          <p className="font-medium">Your new key. Copy the command now: the key won't be shown again.</p>
-          <p className="mt-1 text-sm text-graphite">Run it on the computer where you use Claude Code (Node 22.13 or later). Then, in Claude Code, run <code>/mcp</code> to sign in, and start a new session.</p>
+          <p className="font-medium">Your new key. Copy it now: it won't be shown again.</p>
+          <p className="mt-1 text-sm text-graphite">Run the command on the computer where you use Claude Code (Node 22.13 or later) and paste the key when it asks. Then, in Claude Code, run <code>/mcp</code> to sign in, and start a new session.</p>
           <CopyField id="cc-cmd" value={created.command} label="Setup command" multiline />
+          <CopyField id="cc-key" value={created.key} label="Key" />
           <Button className="mt-3" onClick={() => setCreated(null)}>Done</Button>
         </div>
       ) : (

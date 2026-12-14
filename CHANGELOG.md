@@ -11,6 +11,23 @@ All notable changes to this project are listed here. The format follows
   hosted connector), `mcpName` in package.json, and a workflow that publishes on each version tag with GitHub OIDC.
 - Every MCP tool has a title. `glama.json` lets the maintainers claim the Glama listing.
 
+### Security
+- Changing a password signs that person out of every browser session.
+- Original session files are streamed to disk as they upload, never held in memory; a declared size over the limit
+  is refused before the body is read.
+- `search` reports the same hidden count whatever the query (spec 0.2-draft, 14 Dec), so a connection limited to some
+  spaces can't probe the others by keyword.
+- Bundle import applies the checks `remember` does (lengths, kinds, states, slug and type characters); a record that
+  fails is skipped and reported.
+- Keys stay off the command line: `ctxfed sessions login` and `ctxfed connect claude-code --hosted` read the key from
+  `CF_KEY`, from stdin, or ask for it. `--key <value>` still works, with a warning. The app's setup commands no
+  longer contain the key.
+- The daily purge deletes dynamically registered (DCR) clients nothing has used for 7 days.
+
+### Fixed
+- `ctxfed sessions login --url <server>`, `--label`, `--tool`, `--every`, `--session` and `--cwd` now take a value
+  after a space, as the help shows.
+
 ## [0.1.0] - 2026-11-30
 
 First public release.

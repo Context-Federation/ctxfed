@@ -27,7 +27,8 @@ describe("Claude Code hooks against a hosted server", () => {
       headers: { cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const created = await (await api("/claude-code/keys", "POST", { label: "Work laptop" })).json() as { key: string; command: string };
     const key = created.key;
-    expect(created.command).toContain(`connect claude-code --hosted ${base} --key ${key}`);
+    expect(created.command).toContain(`connect claude-code --hosted ${base}`);
+    expect(created.command).not.toContain(key);                                  // pasted when asked, not in shell history
 
     const cfg = { url: base, key };
     const brief = await remoteHook("session-start", { source: "startup" }, cfg);

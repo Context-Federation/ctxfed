@@ -166,7 +166,8 @@ test.describe("chats", () => {
     await expect(app.getByText(/Deleted, with its transcript/)).toBeVisible();
     await app.getByLabel("Name it").fill("Home desktop");
     await app.getByRole("button", { name: "Create a key" }).click();
-    await expect(app.getByLabel("Command").first()).toHaveValue(/sessions login --url .* --key cfd_/);
+    await expect(app.getByLabel("Command").first()).toHaveValue(/sessions login --url /);
+    await expect(app.getByLabel("Key").first()).toHaveValue(/^cfd_/);
   });
 });
 

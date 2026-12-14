@@ -12,11 +12,60 @@ import { Access } from "./access.js";
 import type { CF } from "./cf.js";
 import { findSecret } from "./secrets.js";
 import type { Connection, Entity, Link, Memory, Role, Space } from "./types.js";
-import { SPEC_VERSION } from "./types.js";
+import { LIMITS, MEMORY_KINDS, SPEC_VERSION } from "./types.js";
 import { isCurrent, newId, normText, nowIso } from "./util.js";
 
 /** At most this many records per import: imports run inside one transaction on the request path. */
 export const MAX_RECORDS = 50_000;
+
+// The checks `remember` applies to what it writes (spec §11.1: import is a write). A record that fails is skipped.
+const SPACE_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const ENTITY_SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+const TYPE = /^[a-z0-9][a-z0-9_]{0,59}$/;
+const str = (v: unknown, max: number) => typeof v === "string" && v.length <= max;
+const optStr = (v: unknown, max: number) => v === undefined || v === null || str(v, max);
+const ids = (v: unknown) => v === undefined || (Array.isArray(v) && v.length <= 100 && v.every((x) => typeof x === "string"));
+const when = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.length <= 40);
+
+function spaceProblem(s: Bundle["spaces"][number], path: string): string | undefined {
+  const segs = path.split("/");
+  if (segs.length > LIMITS.max_space_depth) return "space is nested too deeply";
+  if (!segs.every((seg, i) => (i === 0 && seg === "~") || SPACE_SLUG.test(seg))) return "space path has characters a space slug can't";
+  if (path !== "~" && (typeof s.slug !== "string" || s.slug !== segs[segs.length - 1])) return "space slug doesn't match its path";
+  if (!optStr(s.name, 300) || !optStr(s.description, LIMITS.max_text_chars)) return "space name (300) or description (2000 characters) is too long";
+  return undefined;
+}
+
+function entityProblem(e: Entity): string | undefined {
+  if (typeof e.type !== "string" || !TYPE.test(e.type)) return "type must be lowercase letters, digits and _";
+  if (typeof e.label !== "string" || !e.label.trim() || e.label.length > 300) return "label is missing or longer than 300 characters";
+  if (e.slug !== undefined && e.slug !== null && (typeof e.slug !== "string" || !ENTITY_SLUG.test(e.slug))) return "slug must be lowercase letters, digits, dots, dashes or _";
+  if (e.aliases !== undefined && (!Array.isArray(e.aliases) || e.aliases.length > 50 || !e.aliases.every((a) => str(a, 300)))) return "at most 50 aliases of 300 characters";
+  if (!optStr(e.description, LIMITS.max_text_chars)) return `description is longer than ${LIMITS.max_text_chars} characters`;
+  if (e.attributes !== undefined && (typeof e.attributes !== "object" || e.attributes === null || Array.isArray(e.attributes) || JSON.stringify(e.attributes).length > 4000)) return "attributes must be an object under 4000 characters";
+  if (!ids(e.scope) || !when(e.valid_to)) return "scope or valid_to is malformed";
+  return undefined;
+}
+
+function memoryProblem(m: Memory): string | undefined {
+  if (!MEMORY_KINDS.includes(m.kind)) return `kind must be one of ${MEMORY_KINDS.join(", ")}`;
+  if (typeof m.text !== "string" || !m.text.trim()) return "text is missing";
+  if (m.text.length > LIMITS.max_text_chars) return `text is longer than ${LIMITS.max_text_chars} characters`;
+  if (!optStr(m.detail, LIMITS.max_detail_chars)) return `detail is longer than ${LIMITS.max_detail_chars} characters`;
+  if (!optStr(m.key, 200)) return "key is longer than 200 characters";
+  if (m.state !== "proposed" && m.state !== "confirmed") return "state must be proposed or confirmed";
+  if (!ids(m.about) || !ids(m.scope) || !optStr(m.supersedes, 100)) return "about, scope or supersedes is malformed";
+  if (!when(m.valid_from) || !when(m.valid_to)) return "valid_from or valid_to is malformed";
+  return undefined;
+}
+
+function linkProblem(l: Link): string | undefined {
+  if (typeof l.type !== "string" || !TYPE.test(l.type)) return "type must be lowercase letters, digits and _";
+  if (typeof l.from !== "string" || typeof l.to !== "string") return "from and to are required";
+  if (!optStr(l.label, 300)) return "label is longer than 300 characters";
+  if (!when(l.valid_from) || !when(l.valid_to)) return "valid_from or valid_to is malformed";
+  return undefined;
+}
 
 /** All text a record carries (nested values included), for the secrets guard. */
 const textOf = (r: unknown): string => JSON.stringify(r, (k, v) => (k === "id" || k === "space" || k === "provenance" || k === "about" || k === "scope" || k === "from" || k === "to" || k === "supersedes" ? undefined : v));
@@ -102,6 +151,8 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
     const sorted = [...bundle.spaces].sort((a, b) => paths.get(a.id)!.split("/").length - paths.get(b.id)!.split("/").length);
     for (const s of sorted) {
       const path = paths.get(s.id)!;
+      const bad = spaceProblem(s, path);
+      if (bad) { unwritable.add(s.id); report.skipped.push({ id: s.id, reason: bad }); continue; }
       let local = localByPath().get(path);
       if (!local && path.startsWith("~/")) {
         const parentPath = path.slice(0, path.lastIndexOf("/"));
@@ -148,6 +199,8 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       if (matches.length === 1) { entityMap.set(e.id, matches[0].id); report.merged.entities++; continue; }
       const space = target(e.space);
       if (!space) { report.skipped.push({ id: e.id, reason: "space not imported" }); continue; }
+      const bad = entityProblem(e);
+      if (bad) { report.skipped.push({ id: e.id, reason: bad }); continue; }
       const secret = findSecret(textOf(e));
       if (secret) { report.skipped.push({ id: e.id, reason: `looks like a secret (${secret})` }); continue; }
       const id = state === "taken" ? newId("ent") : e.id;
@@ -176,9 +229,10 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       if (state === "here") { memoryMap.set(m.id, m.id); report.merged.memories++; continue; }
       const space = target(m.space);
       if (!space) { report.skipped.push({ id: m.id, reason: "space not imported" }); continue; }
+      const bad = memoryProblem(m);
+      if (bad) { report.skipped.push({ id: m.id, reason: bad }); continue; }
       const about = mapRefs(m.about), scope = mapRefs(m.scope);
       if (about.includes(undefined) || scope.includes(undefined)) { report.skipped.push({ id: m.id, reason: "refers to an entity that wasn't imported" }); continue; }
-      if (typeof m.text !== "string") { report.skipped.push({ id: m.id, reason: "text is missing" }); continue; }
       const secret = findSecret(textOf(m));
       if (secret) { report.skipped.push({ id: m.id, reason: `looks like a secret (${secret})` }); continue; }
       const rec: Memory = { ...m, id: state === "taken" ? newId("mem") : m.id, space, about: about as string[], scope: scope as string[],
@@ -200,6 +254,8 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       const state = idState(l.id);
       if (state === "here") { report.merged.links++; continue; }
       const space = target(l.space);
+      const bad = linkProblem(l);
+      if (bad) { report.skipped.push({ id: l.id, reason: bad }); continue; }
       const from = mapRefs([l.from])[0], to = mapRefs([l.to])[0];
       if (!space || !from || !to) { report.skipped.push({ id: l.id, reason: !space ? "space not imported" : "endpoint not imported" }); continue; }
       if (isCurrent(l) && currentLinks.has(linkKey({ from, to, type: l.type }))) { report.merged.links++; continue; }

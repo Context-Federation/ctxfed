@@ -113,7 +113,7 @@ export class CF {
             // Ids in the text too: some clients (claude.ai) only show the model the text, and forget / supersede need ids.
             ? s.results.map((r) => { const x = r as { rendered: string; space: string; record: { id: string } }; return `- ${x.rendered} [${x.space} · ${x.record.id}]`; }).join("\n")
             : "No results.";
-          if (s.hidden.count) text += `\n_${s.hidden.count} matching items hidden from this connection._`;
+          if (s.hidden.count) text += `\n_${s.hidden.count} items are in spaces not granted to this connection, so they weren't searched._`;
           break;
         }
         case "get_entity": {

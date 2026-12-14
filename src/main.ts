@@ -12,8 +12,8 @@ const HELP = `ctxfed: curated context in spaces, for every AI tool
 Usage:
   ctxfed connect claude-code [--name "Your name"] [--no-hooks] [--dry-run]
                                         Add the MCP server and hooks to Claude Code (local store)
-  ctxfed connect claude-code --hosted <https://server> --key <cfk_…>
-                                        Same, for a hosted server (key from its Claude Code page)
+  ctxfed connect claude-code --hosted <https://server>
+                                        Same, for a hosted server; asks for the key from its Claude Code page
   ctxfed doctor                         Check the setup and show recent usage
   ctxfed review                         List proposed rules and moves waiting for you
   ctxfed confirm <id>...                Confirm proposed items (you, a human, at the terminal)
@@ -29,7 +29,7 @@ Usage:
   ctxfed hook session-start|prompt      Claude Code hook handlers (read JSON on stdin)
 
 Session library (your AI sessions from Claude Code, Codex and Gemini CLI, kept and resumable):
-  ctxfed sessions login --url <server> --key cfd_…   Connect this computer (key from the app: Settings, Chat library)
+  ctxfed sessions login --url <server>               Connect this computer; asks for the key from the app (Settings, Chat library)
   ctxfed sessions sources                            What's on this computer, and what's sent
   ctxfed sessions enable <tool> [--archives]         Start sending a tool's sessions (--archives: keep the original
                                                      files too, to resume them on another computer)
@@ -53,6 +53,8 @@ Hosted / self-hosted mode (OAuth, multiple users, shared spaces):
   ctxfed revoke <connection-id>
 
 Options:
+  --key -       Read a key from stdin (piped), as when no terminal is attached; CF_KEY works too.
+                A key typed after --key would stay in your shell history.
   --as <user>   With export/import on a hosted store: whose data (default: the local user)
   --db <path>   Store location (default: $CF_DB or ~/.context-federation/cf.db)
 
@@ -71,7 +73,7 @@ function parse(argv: string[]) {
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
+      else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description", "url", "label", "every", "tool", "session", "cwd"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
       else flags[k] = true;
     } else pos.push(a);
   }
@@ -99,6 +101,22 @@ async function readSecret(prompt: string): Promise<string> {
   });
 }
 
+/**
+ * A key for a hosted server, kept off the command line (and so out of shell history): from CF_KEY, from stdin when
+ * piped (or with `--key -`), else asked for without echo. `--key <value>` still works, with a warning.
+ */
+async function keyFrom(flags: Record<string, string | true>, prefix: string, what: string, where: string): Promise<string> {
+  let key: string;
+  if (typeof flags.key === "string" && flags.key !== "-") {
+    console.error("ctxfed: a key typed on the command line stays in your shell history. Next time leave out --key and paste it when asked (or set CF_KEY).");
+    key = flags.key;
+  } else if (process.env.CF_KEY && flags.key !== "-") key = process.env.CF_KEY;
+  else key = await readSecret(`Paste the ${what} (it won't be shown): `);
+  key = key.trim();
+  if (!key.startsWith(prefix)) throw new Error(`That's not a ${what} (they start with ${prefix}). ${where}`);
+  return key;
+}
+
 async function main() {
   const { pos, flags } = parse(process.argv.slice(2));
   const db = typeof flags.db === "string" ? flags.db : defaultDbPath();
@@ -109,14 +127,14 @@ async function main() {
     case "connect": {
       if (rest[0] !== "claude-code") throw new Error("Only `ctxfed connect claude-code` is supported so far.");
       if (typeof flags.hosted === "string") {
-        if (typeof flags.key !== "string" || !flags.key.startsWith("cfk_")) throw new Error("--hosted needs --key cfk_… (create one on the server's Claude Code page)");
-        const probe = await remoteHook("session-start", {}, { url: flags.hosted, key: flags.key }, 10_000);
-        const check = await fetch(new URL("/hooks/session-start", flags.hosted), { method: "POST", headers: { authorization: `Bearer ${flags.key}`, "content-type": "application/json" }, body: "{}" })
+        const key = await keyFrom(flags, "cfk_", "Claude Code key", "Create one on the server's Claude Code page.");
+        const probe = await remoteHook("session-start", {}, { url: flags.hosted, key }, 10_000);
+        const check = await fetch(new URL("/hooks/session-start", flags.hosted), { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: "{}" })
           .then((r) => r.status).catch(() => 0);
         if (check === 401) throw new Error("The server doesn't accept that key. Create a new one on its Claude Code page.");
         if (check === 0) throw new Error(`Can't reach ${flags.hosted}.`);
         console.log(`✓ Key works${probe ? " (your brief came back)" : ""}`);
-        connectClaudeCode({ db, hooks: !flags["no-hooks"], dryRun: !!flags["dry-run"], hosted: { url: flags.hosted, key: flags.key } });
+        connectClaudeCode({ db, hooks: !flags["no-hooks"], dryRun: !!flags["dry-run"], hosted: { url: flags.hosted, key } });
         return;
       }
       if (typeof flags.name === "string") setName(db, flags.name);
@@ -268,7 +286,12 @@ async function main() {
       }
       if (rest[0] === "delete" && rest[1]) { const r = acc.deleteUser(cf, rest[1]); console.log(`✓ Deleted ${rest[1]} (spaces: ${r.deletedSpaces.join(", ") || "none"})`); return; }
       if (rest[0] === "invite" && rest[1] && typeof flags.email === "string") { acc.inviteEmail(cf, rest[1], flags.email); console.log(`✓ ${flags.email} can now sign in as ${rest[1]}`); return; }
-      if (rest[0] === "password" && rest[1]) { acc.setPassword(cf, rest[1], await readSecret("Password (12+ characters): ")); console.log("✓ Password set"); return; }
+      if (rest[0] === "password" && rest[1]) {
+        const { endedSessions } = acc.setPassword(cf, rest[1], await readSecret("Password (12+ characters): "));
+        console.log(`✓ Password set${endedSessions ? `; signed out of ${endedSessions} browser session${endedSessions === 1 ? "" : "s"}` : ""}.` +
+                    ` Connected AI tools stay connected: see ctxfed connections ${rest[1]}`);
+        return;
+      }
       throw new Error("Usage: ctxfed user add <id> --name \"Name\" [--email a@b.com] | ctxfed user invite <id> --email a@b.com | ctxfed user password <id>");
     }
     case "space": {
@@ -285,8 +308,9 @@ async function main() {
       const lib = await import("./library/collector.js");
       const sub = rest[0];
       if (sub === "login") {
-        if (typeof flags.url !== "string" || typeof flags.key !== "string") throw new Error("Usage: ctxfed sessions login --url <server> --key cfd_…");
-        await lib.login(flags.url, flags.key, typeof flags.label === "string" ? flags.label : undefined); return;
+        if (typeof flags.url !== "string") throw new Error("Usage: ctxfed sessions login --url <server> (then paste the key from the app)");
+        const key = await keyFrom(flags, "cfd_", "device key", "Create one in the app: Settings, Chat library.");
+        await lib.login(flags.url, key, typeof flags.label === "string" ? flags.label : undefined); return;
       }
       if (sub === "sources" || !sub) { console.log(lib.sourcesReport()); return; }
       if (sub === "enable" || sub === "disable") { if (!rest[1]) throw new Error(`Usage: ctxfed sessions ${sub} <${lib.SOURCES.join("|")}>`); lib.setSource(rest[1], sub === "enable", flags.archives ? true : undefined); return; }

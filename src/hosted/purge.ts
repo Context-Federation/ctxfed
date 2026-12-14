@@ -12,6 +12,8 @@ export interface PurgeOptions {
   revokedConnectionDays?: number;
   /** Connections that never got a working token (sign-in abandoned after consent). Default 1 day. */
   unusedConnectionDays?: number;
+  /** Dynamically registered clients (DCR) that no connection or sign-in in progress refers to. Default 7 days after registration. */
+  unusedClientDays?: number;
 }
 
 /** Deletes expired and old rows; returns how many per table. Safe to run at any time, and repeatedly. */
@@ -37,6 +39,13 @@ export function purge(db: DatabaseSync, opts: PurgeOptions = {}, now = Date.now(
         AND id NOT IN (SELECT connection FROM oauth_tokens) AND id NOT IN (SELECT connection FROM oauth_codes)`,
       new Date(now).toISOString(), iso(opts.unusedConnectionDays ?? 1));
     run("connections_deleted", "DELETE FROM oauth_connections WHERE revoked_at IS NOT NULL AND revoked_at < ?", iso(opts.revokedConnectionDays ?? 90));
+    // Anyone can register a client (DCR), so unused registrations would pile up. Keep a client while a connection
+    // (revoked ones included, until they are deleted above), a code, a token or a sign-in in progress refers to it.
+    run("dcr_clients", `DELETE FROM oauth_clients WHERE created_at < ?
+        AND client_id NOT IN (SELECT json_extract(json, '$.client_id') FROM oauth_connections WHERE json_extract(json, '$.client_id') IS NOT NULL)
+        AND client_id NOT IN (SELECT json_extract(json, '$.client_id') FROM oauth_txns WHERE json_extract(json, '$.client_id') IS NOT NULL)
+        AND client_id NOT IN (SELECT client_id FROM oauth_codes) AND client_id NOT IN (SELECT client_id FROM oauth_tokens)`,
+      iso(opts.unusedClientDays ?? 7));
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");

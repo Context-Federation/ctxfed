@@ -66,7 +66,7 @@ Settings (export, import, delete account) and, for admins (`CF_ADMIN_EMAILS`), A
 - **Tokens:** opaque, stored hashed, bound to this server's `/mcp` resource, 1 hour; refresh tokens rotate (30 days)
   with reuse detection. `iss` is returned on redirect (RFC 9207).
 - **Claude Code against a hosted server:** Connections creates a read-only key, then
-  `ctxfed connect claude-code --hosted https://cf.example.com --key cfk_…` installs hooks that fetch the brief from
+  `ctxfed connect claude-code --hosted https://cf.example.com` (it asks for the `cfk_…` key) installs hooks that fetch the brief from
   it. Only the repository's git remote is sent, never paths or files.
 
 ### Sign-in
@@ -94,7 +94,7 @@ provider-verified emails are ever used.
 Connect a computer on the Chats page (it creates a key), then on that computer:
 
 ```bash
-ctxfed sessions login --url https://cf.example.com --key cfd_…
+ctxfed sessions login --url https://cf.example.com     # paste the cfd_… key when asked
 ctxfed sessions enable claude-code        # also codex, gemini-cli; --archives keeps the original files
 ctxfed sessions watch                     # or `sessions sync` once
 ctxfed sessions resume <ses_id> --run     # continue a session here, in its own tool

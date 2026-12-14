@@ -67,7 +67,6 @@ export function search(ctx: Ctx, args: {
 
   type Hit = { score: number; space: string; result: Record<string, unknown>; text: string; updated: string };
   const hits: Hit[] = [];
-  let hidden = 0;
 
   const scoreEntity = (e: Entity) => {
     let s = overlap([e.label, e.slug ?? "", ...e.aliases, e.description ?? ""].join(" "));
@@ -91,14 +90,14 @@ export function search(ctx: Ctx, args: {
 
   // Memories
   if (!args.entity_types?.length) {
-    for (const m of store.memories([...spaces, ...access.ungranted])) {
+    for (const m of store.memories([...spaces])) {
       if (!includePast && !isCurrent(m)) continue;
       if (args.kinds?.length && !args.kinds.includes(m.kind)) continue;
       // Records scoped to other projects are excluded unless the query names them (§6.2).
       if (focusEnt && m.scope.length && !m.scope.includes(focusEnt.id) && !m.scope.some((id) => overlap(labelOf.get(id)?.label ?? ""))) continue;
       const s = scoreMemory(m);
       if (s <= 0) continue;
-      if (!spaces.has(m.space)) { if (access.ungranted.has(m.space)) hidden++; continue; }
+      if (!spaces.has(m.space)) continue;
       const detail = m.detail ? ` (why: ${oneLine(m.detail)})` : "";
       const rendered = `${KIND_LABEL[m.kind]}: ${oneLine(m.text)}${detail}${m.state === "proposed" ? " (proposed)" : ""}${m.valid_to && !isCurrent(m) ? ` (ended ${m.valid_to.slice(0, 10)})` : ""}`;
       const subject = labelOf.get(m.about[0]);
@@ -119,7 +118,7 @@ export function search(ctx: Ctx, args: {
       if (args.entity_types?.length && !args.entity_types.includes(e.type)) continue;
       const s = scoreEntity(e);
       if (s <= 0) continue;
-      if (!spaces.has(e.space)) { if (access.ungranted.has(e.space)) hidden++; continue; }
+      if (!spaces.has(e.space)) continue;
       const rendered = `${oneLine(e.label)} (${e.type})${e.description ? `: ${oneLine(e.description)}` : ""}`;
       hits.push({
         score: s + boost(e.space, [e.id]), space: e.space, text: rendered, updated: e.updated_at,
@@ -150,5 +149,9 @@ export function search(ctx: Ctx, args: {
     used += cost;
     results.push({ ...h.result, score: Math.round(h.score * 100) / 100 });
   }
+  // The hidden count must not depend on the query (§4.7.3): a per-query count would let a connection limited to some
+  // spaces learn, keyword by keyword, what the user's other spaces contain. It is the brief's figure: current memories
+  // in spaces the user can read but this connection isn't granted.
+  const hidden = store.memories(access.ungranted).filter((m) => isCurrent(m)).length;
   return { results, truncated, hidden: { count: hidden } };
 }

@@ -6,7 +6,7 @@ import { rateLimit } from "express-rate-limit";
 import type { CF } from "../cf.js";
 import { handoff } from "../library/handoff.js";
 import { ImportError, parseExport } from "../library/imports.js";
-import { type Device, Library, LibraryError, MAX_SYNC_BYTES } from "../library/store.js";
+import { type Device, Library, LibraryError, MAX_ARCHIVE_BYTES, MAX_SYNC_BYTES } from "../library/store.js";
 import { count } from "../metrics.js";
 
 const fail = (res: Response, e: unknown) => {
@@ -51,7 +51,7 @@ export function mountLibraryApi(router: Router, cf: CF, lib: Library, me: (res: 
     const spaces = Array.isArray(b.spaces) ? b.spaces.filter((x): x is string => typeof x === "string").slice(0, 20) : ["~"];
     try {
       const { id, key } = lib.createDevice(me(res), String(b.label ?? ""), spaces.length ? spaces : ["~"]);
-      res.json({ id, key, command: `npx -y ctxfed sessions login --url ${baseUrl.origin} --key ${key}` });
+      res.json({ id, key, command: `npx -y ctxfed sessions login --url ${baseUrl.origin}` });   // asks for the key: kept out of shell history
     } catch (e) { fail(res, e); }
   });
   router.delete("/devices/:id", (req, res) => {
@@ -94,11 +94,17 @@ export function mountLibraryDeviceApi(app: Express, cf: CF, lib: Library, baseUr
   router.post("/sync", express.json({ limit: MAX_SYNC_BYTES }), (req, res) => {
     try { const results = lib.sync(device(res), req.body ?? {}); count(cf.store.db, "saving", "session_sync"); res.json({ results }); } catch (e) { fail(res, e); }
   });
-  router.put("/sessions/:id/archive", express.raw({ type: () => true, limit: "60mb" }), (req, res) => {
+  // Streamed to disk as it arrives (never held in memory); a declared size past the limit is refused before reading.
+  router.put("/sessions/:id/archive", async (req, res) => {
+    const declared = req.headers["content-length"] === undefined ? undefined : Number(req.headers["content-length"]);
     try {
-      lib.saveArchive(device(res), String(req.params.id), req.body as Buffer, String(req.headers["content-type"] ?? "application/octet-stream"), String(req.headers["x-file-name"] ?? "session"));
+      await lib.saveArchiveStream(device(res), String(req.params.id), req, String(req.headers["content-type"] ?? "application/octet-stream"),
+        String(req.headers["x-file-name"] ?? "session"), { declaredBytes: Number.isFinite(declared) ? declared : undefined, maxBytes: MAX_ARCHIVE_BYTES });
       res.json({ ok: true });
-    } catch (e) { fail(res, e); }
+    } catch (e) {
+      if (!req.complete) res.set("Connection", "close");                 // don't read the rest of a refused upload
+      fail(res, e);
+    }
   });
   router.get("/sessions/:id/archive", (req, res) => {
     const a = lib.readArchive(device(res).user, String(req.params.id), device(res).spaces);

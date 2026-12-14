@@ -255,7 +255,7 @@ describe("over HTTP, and the collector end to end", () => {
       expect(me.features).toContain("library");
       const web = (path: string, init: RequestInit = {}) => fetch(`${base}/api/v1${path}`, { ...init, headers: { cookie, "x-csrf-token": me.csrf, "content-type": "application/json", ...(init.headers ?? {}) } });
       const { key, command } = await (await web("/devices", { method: "POST", body: JSON.stringify({ label: "Laptop" }) })).json() as { key: string; command: string };
-      expect(command).toContain(key);
+      expect(command).not.toContain(key);
       expect((await fetch(`${base}/library/v1/whoami`, { headers: { authorization: "Bearer cfd_wrong" } })).status).toBe(401);
 
       // Computer A: fake home with a Claude Code project.

@@ -82,18 +82,19 @@ export function Chats({ me }: { me: Me }) {
 
 function AddComputer({ me, onDone, first = false }: { me: Me; onDone: () => void; first?: boolean }) {
   const [label, setLabel] = useState(""); const [space, setSpace] = useState("~");
-  const [made, setMade] = useState<{ command: string } | null>(null); const [error, setError] = useState("");
+  const [made, setMade] = useState<{ command: string; key: string } | null>(null); const [error, setError] = useState("");
   const writable = me.spaces.filter((s) => s.writable);
   const create = async () => {
     setError("");
-    try { const r = await api.post<{ command: string }>("/devices", { label: label || "My computer", spaces: [space] }); setMade(r); onDone(); } catch (e) { setError((e as Error).message); }
+    try { const r = await api.post<{ command: string; key: string }>("/devices", { label: label || "My computer", spaces: [space] }); setMade(r); onDone(); } catch (e) { setError((e as Error).message); }
   };
   return (
     <div className={`rounded-md border border-rule bg-sheet p-4 ${first ? "mt-6" : ""}`}>
       {first ? <><p className="font-medium">Add your first computer</p><p className="mt-1 text-sm text-graphite">Claude Code, Codex and Gemini CLI keep sessions on your computer and delete them after about 30 days. Connect it once and they're kept here.</p></> : <p className="font-medium">Add a computer</p>}
       {made ? <div className="mt-3 text-sm">
-        <p>Run this in a terminal on that computer (it needs Node.js 22 or later):</p>
+        <p>Run this in a terminal on that computer (it needs Node.js 22 or later), and paste the key when it asks:</p>
         <CopyField id="dev-cmd" value={made.command} label="Command" multiline />
+        <CopyField id="dev-key" value={made.key} label="Key" />
         <p className="mt-3">Then turn on the tools you use, and keep it sending:</p>
         <CopyField id="dev-next" value={"npx -y ctxfed sessions enable claude-code --archives\nnpx -y ctxfed sessions watch"} label="Next" multiline />
         <p className="mt-2 text-[13px] text-graphite">--archives also keeps the original files, so you can resume a session on another computer. The key is shown once.</p>

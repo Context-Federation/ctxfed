@@ -38,13 +38,23 @@ export function addUser(cf: CF, id: string, label: string) {
   });
 }
 
-export function setPassword(cf: CF, user: string, password: string) {
+/**
+ * Sets a person's password. Changing an existing one ends all their web sessions, so whoever knew the old password
+ * is signed out everywhere. Connected AI tools keep working (see `ctxfed connections` and `ctxfed revoke`).
+ */
+export function setPassword(cf: CF, user: string, password: string): { endedSessions: number } {
   if (!cf.store.user(user)) throw new Error(`No user "${user}"`);
   if (password.length < 12) throw new Error("Use at least 12 characters");
   const salt = randomBytes(16);
   const hash = scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 });
-  cf.store.db.prepare("INSERT OR REPLACE INTO credentials (user, hash, updated_at) VALUES (?, ?, ?)")
-    .run(user, `scrypt$${salt.toString("base64")}$${hash.toString("base64")}`, nowIso());
+  const db = cf.store.db;
+  return cf.store.tx(() => {
+    const changing = !!db.prepare("SELECT 1 FROM credentials WHERE user = ?").get(user);
+    db.prepare("INSERT OR REPLACE INTO credentials (user, hash, updated_at) VALUES (?, ?, ?)")
+      .run(user, `scrypt$${salt.toString("base64")}$${hash.toString("base64")}`, nowIso());
+    const endedSessions = changing ? Number(db.prepare("DELETE FROM web_sessions WHERE user = ?").run(user).changes) : 0;
+    return { endedSessions };
+  });
 }
 
 /** Constant-time password check. Unknown users cost the same as wrong passwords. */

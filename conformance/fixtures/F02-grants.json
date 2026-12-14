@@ -48,6 +48,22 @@
           "path": "",
           "text_not_contains": "Anniversary"
         }
+      ],
+      "capture": {
+        "hidden_count": "structuredContent.hidden.count"
+      }
+    },
+    {
+      "tool": "search",
+      "as": "work_only",
+      "args": {
+        "query": "zeppelin hovercraft"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.hidden.count",
+          "equals": "$hidden_count"
+        }
       ]
     },
     {

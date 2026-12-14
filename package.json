@@ -45,19 +45,19 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.4",
-    "fflate": "^0.8.3",
+    "express-rate-limit": "^8.7.6",
+    "fflate": "^0.8.4",
     "ulid": "^3.0.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@playwright/test": "^1.63.0",
+    "@playwright/test": "^1.66.0",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   },
   "bin": {
     "ctxfed": "dist/cli.js"

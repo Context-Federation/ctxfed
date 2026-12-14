@@ -1,4 +1,4 @@
-import { BookOpen, CheckCheck, CreditCard, History, House, MessagesSquare, Network, Plug, Settings as Cog, Shield, Users, UsersRound } from "lucide-react";
+import { BookOpen, CheckCheck, CreditCard, History, House, MessagesSquare, Network, Plug, ScrollText, Settings as Cog, Shield, Users, UsersRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import type { Me } from "../api";
@@ -12,6 +12,7 @@ const MAIN = [
 ];
 const MORE = [
   { to: "/chats", label: "Chats", icon: MessagesSquare, feature: "library" },
+  { to: "/skills", label: "Skills", icon: ScrollText, feature: "skills" },
   { to: "/connections", label: "Connections", icon: Plug },
   { to: "/spaces", label: "Spaces", icon: Users },
   { to: "/team", label: "Team", icon: UsersRound, feature: "team" },
@@ -22,7 +23,8 @@ const MORE = [
 export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const full = useLocation().pathname.startsWith("/map");
   const waiting = me.counts.review + me.counts.duplicates;
-  const more = MORE.filter((m) => !("feature" in m) || me.features.includes(m.feature as string));
+  // Skills shows once there is one in your spaces (the empty state explains how to share one).
+  const more = MORE.filter((m) => !("feature" in m) || me.features.includes(m.feature as string) || (m.feature === "skills" && (me.counts.skills ?? 0) > 0));
   const item = ({ isActive }: { isActive: boolean }) =>
     `flex min-h-9 items-center gap-3 rounded-md px-3 py-2 text-[14px] ${isActive ? "bg-sheet text-ink font-semibold shadow-[0_0_0_1px_var(--color-rule)]" : "text-graphite hover:text-ink"}`;
   const badge = (to: string) => to === "/review" && waiting > 0

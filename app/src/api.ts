@@ -1,6 +1,6 @@
 // Talks to core's /api/v1 with the session cookie; changes carry the CSRF token from /me.
 export type Kind = "rule" | "preference" | "fact" | "decision" | "status" | "handoff";
-export interface Me { user: string; label: string; email: string | null; csrf: string; counts: { memories: number; review: number; duplicates: number; setup?: number };
+export interface Me { user: string; label: string; email: string | null; csrf: string; counts: { memories: number; review: number; duplicates: number; setup?: number; skills?: number };
   onboarding?: { connected: number; setup_done: number; saved_from_tools: number; devices: number | null };
   spaces: { path: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean }
 export interface MemoryItem { id: string; kind: Kind; text: string; detail: string | null; space: string; state: "proposed" | "confirmed";
@@ -11,6 +11,19 @@ export interface Duplicate { reason: string; items: { id: string; label: string;
 export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string }
 export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number> }; review_group?: string }
 export interface ReviewItem { id: string; kind: string; text: string; space: string; by: string; at: string }
+export interface SkillWaiting { skill: string; name: string; version: number; space: string; by: string; warnings: string[]; note: string | null; at: string }
+export interface SkillListItem { id: string; name: string; description: string; space: string; writable: boolean; can_confirm: boolean;
+  confirmed: { version: number; by: string; at: string } | null; pending: { version: number; at: string; by: string; warnings: string[] }[]; updated_at: string }
+export interface SkillDetail { skill: { id: string; name: string; description: string; space: string; writable: boolean; can_confirm: boolean };
+  shown: { version: number; state: string }; files: { path: string; bytes: number; media_type: string; executable?: boolean; text: string | null }[];
+  versions: { version: number; state: string; hash: string; at: string; by: string; note: string | null; warnings: string[]; confirmed_by: { by: string; at: string } | null }[] }
+export interface SkillReview { skill: { id: string; name: string; description: string; space: string };
+  version: { version: number; state: string; hash: string; note: string | null; created_at: string; base_version: number | null; by: string };
+  against: { version: number; hash: string } | null; stale_base: boolean; can_confirm: boolean;
+  files: { path: string; status: "added" | "removed" | "changed" | "unchanged"; binary: boolean; executable?: boolean; too_large?: boolean;
+           old?: { bytes: number; sha256: string }; new?: { bytes: number; sha256: string }; hunks?: { old_start: number; new_start: number; lines: { op: " " | "-" | "+"; text: string }[] }[] }[];
+  frontmatter: { key: string; old: string | null; new: string | null; permission: boolean }[];
+  warnings: { code: string; path?: string; line?: number; message: string }[] }
 export interface GraphData { nodes: { id: string; label: string; type: string; space: string; me: boolean; memories: { id: string; kind: string; text: string; proposed: boolean }[] }[];
   edges: { id: string; source: string; target: string; type: string; implicit?: boolean }[]; spaces: string[]; truncated: boolean }
 
@@ -61,9 +74,12 @@ export const api = {
   edit: (id: string, b: { text?: string; kind?: Kind; about?: string[] }) => call<{ id: string }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
   end: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
   remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  review: () => call<{ proposed: ReviewItem[]; moves: MoveItem[] }>("/review"),
+  review: () => call<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[] }>("/review"),
   decide: (id: string, action: "confirm" | "reject" | "as_preference", except?: string[]) =>
     call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action, ...(except?.length ? { except } : {}) } }),
+  skills: () => call<{ skills: SkillListItem[] }>("/skills"),
+  skill: (id: string) => call<SkillDetail>(`/skills/${encodeURIComponent(id)}`),
+  skillVersion: (id: string, v: number) => call<SkillReview>(`/skills/${encodeURIComponent(id)}/versions/${v}`),
   duplicates: () => call<{ suggestions: Duplicate[]; memories: MemoryDuplicate[] }>("/duplicates"),
   keepMemory: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "keep_memory", keep, drop } }),
   merge: (keep: string, drop: string) => call<{ moved: number }>("/duplicates", { method: "POST", body: { action: "merge", keep, drop } }),

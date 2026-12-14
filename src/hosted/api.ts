@@ -16,6 +16,8 @@ import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountCoreAdminApi } from "./admin.js";
+import { mountSkillsApi, skillsForReview } from "./api-skills.js";
+import { skillRecords } from "../skills/store.js";
 import { fold, oneEdit, tokens } from "../text.js";
 
 /**
@@ -82,9 +84,11 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const access = new Access(cf.store, conn(cf, user));
     const items = cf.store.memories(access.readable).filter((m) => isCurrent(m)).length;
     const pending = pendingFor(cf, user);
+    const skillsWaiting = skillsForReview(cf, user).length;
     res.json({
       user, label: u.label, email: primaryEmail(cf, user) ?? null, csrf: (res.locals.session as WebSession).csrf,
-      counts: { memories: items, review: pending.proposed.length + pending.moves.length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
+      counts: { memories: items, review: pending.proposed.length + pending.moves.length + skillsWaiting,
+                skills: skillRecords(cf.store, access.readable).filter((s) => isCurrent(s)).length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
                 setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.setup_done_at).length },
       // First-run checklist on Home: connect a tool, add the line, save something from a tool, a second tool, the library.
       onboarding: (() => {
@@ -220,7 +224,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
 
   router.get("/review", (_req, res) => {
     const p = pendingFor(cf, me(res));
-    res.json({ proposed: p.proposed, moves: p.moves });
+    res.json({ proposed: p.proposed, moves: p.moves, skills: skillsForReview(cf, me(res)) });
   });
   router.post("/review/:id", json, async (req, res) => {
     const user = me(res);
@@ -310,6 +314,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (!opts.isAdmin?.(me(res))) return fail(res, 404, "No such API.", "not_found");
     res.json({ ...health(cf.store.db, 48), schema: schemaVersions(cf.store.db), uptime_s: Math.round(process.uptime()), node: process.version });
   });
+  mountSkillsApi(router, cf, me);
   if (opts.provider && opts.baseUrl) mountSettingsApi(router, cf, sessions, opts as SettingsApiOptions);
   if (opts.library && opts.baseUrl) mountLibraryApi(router, cf, opts.library, me, opts.baseUrl);
   if (opts.isAdmin && opts.coreAdmin !== false) mountCoreAdminApi(router, cf, { me, isAdmin: opts.isAdmin, provider: opts.provider });

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, kindName, type Duplicate, type MemoryDuplicate, type MoveItem, type ReviewItem } from "../api";
+import { api, kindName, type Duplicate, type MemoryDuplicate, type MoveItem, type ReviewItem, type SkillWaiting } from "../api";
+import { WARNING_TEXT } from "./Skills";
 import { Link } from "react-router-dom";
 import { Button, Confirm, KindMark, Notice, spaceName } from "../components/ui";
 
 export function Review({ onChange }: { onChange: () => void }) {
-  const [items, setItems] = useState<{ proposed: ReviewItem[]; moves: MoveItem[] } | null>(null);
+  const [items, setItems] = useState<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[] } | null>(null);
   const [dups, setDups] = useState<Duplicate[] | null>(null);
   const [memDups, setMemDups] = useState<MemoryDuplicate[]>([]);
   const [notice, setNotice] = useState("");
@@ -22,7 +23,8 @@ export function Review({ onChange }: { onChange: () => void }) {
     setError("");
     try { await f(); setNotice(msg); await load(); onChange(); } catch (e) { setError((e as Error).message); }
   };
-  const empty = items && dups && !items.proposed.length && !items.moves.length && !dups.length && !memDups.length;
+  const skills = items?.skills ?? [];
+  const empty = items && dups && !items.proposed.length && !items.moves.length && !skills.length && !dups.length && !memDups.length;
 
   return (
     <div>
@@ -45,6 +47,15 @@ export function Review({ onChange }: { onChange: () => void }) {
               trigger={<Button>Reject…</Button>} />
           </div>
         </li>))}</ul> : null}
+      {skills.length ? <section className="mt-10" aria-labelledby="skills-h">
+        <h2 id="skills-h" className="text-[17px] font-semibold">Skills waiting for you</h2>
+        <p className="mt-1 max-w-[60ch] text-sm text-graphite">A skill is instructions your AI tools follow. Check the changes before everyone in the space gets them.</p>
+        <ul className="mt-3 divide-y divide-rule rounded-md border border-rule bg-sheet">{skills.map((s) => (
+          <li key={`${s.skill}-${s.version}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <span className="min-w-0"><span className="font-mono text-[15px] font-semibold">{s.name}</span> <span className="text-graphite">v{s.version}</span>
+              <span className="block text-[13px] text-graphite">From {s.by}, in {spaceName(s.space)}{s.warnings.length ? ` · ${[...new Set(s.warnings)].map((w) => WARNING_TEXT[w] ?? w).join(", ")}` : ""}</span></span>
+            <Link to={`/skills/${s.skill}/versions/${s.version}`} className="inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Review changes</Link>
+          </li>))}</ul></section> : null}
       {dups?.length ? <section className="mt-10" aria-labelledby="dup-h">
         <h2 id="dup-h" className="text-[17px] font-semibold">Possible duplicates</h2>
         <p className="mt-1 max-w-[60ch] text-sm text-graphite">Merging moves everything onto the first one and keeps the other name as an alias, so your AI tools still recognise it.</p>

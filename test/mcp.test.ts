@@ -3,7 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it } from "vitest";
 import { openLocal } from "../src/local.js";
-import { buildServer, INSTRUCTIONS } from "../src/mcp.js";
+import { buildServer, INSTRUCTIONS, SKILLS_INSTRUCTIONS } from "../src/mcp.js";
 
 async function connect(opts: { elicitPick?: string; defaultSpace?: string } = {}) {
   const { cf, connection } = openLocal(":memory:");
@@ -17,13 +17,14 @@ async function connect(opts: { elicitPick?: string; defaultSpace?: string } = {}
 }
 
 describe("MCP surface", () => {
-  it("sends instructions under 4,000 characters and the six tools with annotations", async () => {
-    expect(INSTRUCTIONS.length).toBeLessThan(4000);
+  it("sends instructions under 4,000 characters and the six tools plus the skills tools, with annotations", async () => {
     const c = await connect();
-    expect(c.getInstructions()).toBe(INSTRUCTIONS);
+    expect(c.getInstructions()).toBe(`${INSTRUCTIONS}\n\n${SKILLS_INSTRUCTIONS}`);
+    expect(c.getInstructions()!.length).toBeLessThan(4000);
     const { tools } = await c.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["forget", "get_context_brief", "get_dossier", "get_entity", "remember", "search"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["forget", "get_context_brief", "get_dossier", "get_entity", "get_skill", "list_skills", "remember", "save_skill", "search"]);
     expect(tools.find((t) => t.name === "get_dossier")!.annotations?.readOnlyHint).toBe(true);
+    expect(tools.find((t) => t.name === "get_skill")!.annotations?.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === "forget")!.annotations?.destructiveHint).toBe(true);
     expect(tools.every((t) => t.outputSchema)).toBe(true);
     expect(c.getServerCapabilities()?.experimental?.["dev.contextfederation/context"]).toMatchObject({

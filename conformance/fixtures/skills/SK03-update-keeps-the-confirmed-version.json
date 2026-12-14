@@ -1,0 +1,126 @@
+{
+  "id": "SK3",
+  "title": "Update keeps the confirmed version",
+  "required": true,
+  "spec": [
+    "Skills 4.1",
+    "Skills 5.2"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "personal": {
+      "user": "sarah",
+      "granted": [
+        "~"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "save_skill",
+      "as": "sarah",
+      "args": {
+        "space": "novapay/engineering",
+        "files": [
+          {
+            "path": "SKILL.md",
+            "text": "---\nname: release-checklist\ndescription: Steps to cut and verify a release of the Expense API. Use before tagging a release.\n---\n\n# Release checklist\n\n1. Run the full test suite on main.\n2. Check the staging smoke test is green.\n3. Tag the release and watch the deploy.\n"
+          }
+        ]
+      },
+      "expect": [],
+      "capture": {
+        "skill": "structuredContent.skill.id"
+      }
+    },
+    {
+      "confirm": "$skill",
+      "version": 1,
+      "by": "sarah",
+      "expect_ok": true
+    },
+    {
+      "tool": "save_skill",
+      "as": "sarah",
+      "args": {
+        "space": "novapay/engineering",
+        "files": [
+          {
+            "path": "SKILL.md",
+            "text": "---\nname: release-checklist\ndescription: Steps to cut and verify a release of the Expense API. Use before tagging a release.\n---\n\n# Release checklist\n\n1. Run the full test suite on main.\n2. Check the staging smoke test is green.\n3. Tag the release and watch the deploy.\n4. Post the release notes in the team channel.\n"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.state",
+          "equals": "proposed"
+        },
+        {
+          "path": "structuredContent.version",
+          "equals": 2
+        },
+        {
+          "path": "structuredContent.diff_summary.changed",
+          "contains": "SKILL.md"
+        }
+      ]
+    },
+    {
+      "tool": "get_skill",
+      "as": "sarah",
+      "args": {
+        "ref": "release-checklist"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skill.version",
+          "equals": 1
+        },
+        {
+          "path": "structuredContent.file.text",
+          "text_not_contains": "release notes"
+        }
+      ]
+    },
+    {
+      "confirm": "$skill",
+      "version": 2,
+      "by": "sarah",
+      "expect_ok": true
+    },
+    {
+      "tool": "get_skill",
+      "as": "sarah",
+      "args": {
+        "ref": "release-checklist"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skill.version",
+          "equals": 2
+        },
+        {
+          "path": "structuredContent.file.text",
+          "text_contains": "release notes"
+        }
+      ]
+    }
+  ],
+  "requires": {
+    "capability": "skills"
+  }
+}

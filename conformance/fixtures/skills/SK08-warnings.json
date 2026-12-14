@@ -1,0 +1,67 @@
+{
+  "id": "SK8",
+  "title": "Warnings",
+  "required": true,
+  "spec": [
+    "Skills 8.2"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "personal": {
+      "user": "sarah",
+      "granted": [
+        "~"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "save_skill",
+      "as": "sarah",
+      "args": {
+        "space": "novapay/engineering",
+        "files": [
+          {
+            "path": "SKILL.md",
+            "text": "---\nname: release-checklist\ndescription: Steps to cut and verify a release of the Expense API. Use before tagging a release.\nallowed-tools: Bash(git:*)\n---\n\n# Release checklist\n\n1. Run the full test suite on main.\n2. Check the staging smoke test is green.\n3. Tag the release and watch the deploy.\n"
+          },
+          {
+            "path": "scripts/check.sh",
+            "text": "#!/bin/sh\ngit status --short\n",
+            "executable": true
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.state",
+          "equals": "proposed"
+        },
+        {
+          "path": "structuredContent.warnings[*].code",
+          "contains": "contains_scripts"
+        },
+        {
+          "path": "structuredContent.warnings[*].code",
+          "contains": "permission_change"
+        }
+      ]
+    }
+  ],
+  "requires": {
+    "capability": "skills"
+  }
+}

@@ -46,8 +46,11 @@ export class Library {
   // ---- devices --------------------------------------------------------------------------------------------
   createDevice(user: string, label: string, spaces: string[] = ["~"], os: string | null = null): { id: string; key: string } {
     const access = new Access(this.cf.store, conn(user, spaces));
-    const bad = spaces.filter((p) => { const id = access.byPath(p)?.id; return !id || !access.writable.has(id); });
-    if (bad.length) throw new LibraryError(`You can't save to ${bad.join(", ")}.`);
+    // Sessions go only to spaces the person can write; a key may also name spaces they can only read, to sync
+    // their shared skills (the Shared Skills spec §7.5).
+    const bad = spaces.filter((p) => { const id = access.byPath(p)?.id; return !id || !access.readable.has(id); });
+    if (bad.length) throw new LibraryError(`You can't use ${bad.join(", ")}.`);
+    if (!spaces.some((p) => access.writable.has(access.byPath(p)!.id))) throw new LibraryError("You can't save to any of these spaces: add one you can save to (a key may also name spaces you can only read, for skills).");
     const id = `dev_${ulid()}`;
     const key = `cfd_${randomBytes(24).toString("base64url")}`;
     this.db.prepare("INSERT INTO lib_devices (id, user, label, os, key_hash, spaces, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")

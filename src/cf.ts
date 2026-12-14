@@ -12,6 +12,8 @@ import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User 
 import { AUTO_CONFIRM_KINDS, CFError, LIMITS, SPEC_VERSION } from "./types.js";
 import { isCurrent, nowIso, oneLine } from "./util.js";
 import { forget, preResolveSpaces, remember, type RememberIn } from "./write.js";
+import { SKILL_LIMITS } from "./skills/format.js";
+import { confirmSkill, forgetSkill, getSkill, listSkills, pendingSkillCount, saveSkill, type SaveOptions, type SaveSkillIn } from "./skills/store.js";
 
 export const SERVER_NAME = "context-federation-poc";
 export const SERVER_VERSION = "0.0.1";
@@ -36,6 +38,9 @@ const ALLOWED_ARGS: Record<string, string[]> = {
   remember: ["entities", "memories", "links", "spaces", "moves", "bulk", "helpful", "space", "source", "dry_run"],
   forget: ["ref", "mode", "cascade", "reason"],
   get_dossier: ["topic", "budget_tokens", "spaces", "include_knowledge", "include_past"],
+  list_skills: ["query", "spaces", "focus", "limit"],
+  get_skill: ["ref", "file", "max_tokens"],
+  save_skill: ["space", "files", "base_version", "note", "about", "scope", "dry_run"],
 };
 
 export function extensionBlock(sharedSpaces = true) {
@@ -48,6 +53,8 @@ export function extensionBlock(sharedSpaces = true) {
     shared_spaces: sharedSpaces,
     search_modes: ["lexical"],
     optional_tools: ["get_dossier"],
+    skills: { version: "0.1", limits: { max_files: SKILL_LIMITS.max_files, max_skill_md_bytes: SKILL_LIMITS.max_skill_md_bytes,
+              max_file_bytes: SKILL_LIMITS.max_file_bytes, max_version_bytes: SKILL_LIMITS.max_version_bytes, max_save_skill_bytes: SKILL_LIMITS.max_save_skill_bytes } },
   };
 }
 
@@ -75,7 +82,7 @@ export class CF {
       pendingReviewCount: () => {
         const proposed = store.memories(access.readable).filter((m) => m.state === "proposed" && isCurrent(m)).length;
         const moves = store.pendingMoves().filter((m) => m.by_user === conn.user).length;
-        return proposed + moves;
+        return proposed + moves + pendingSkillCount(store, access.readable);
       },
     };
   }
@@ -137,8 +144,28 @@ export class CF {
           out = d; text = d.markdown; break;
         }
         case "forget": {
+          if (typeof args.ref === "string" && args.ref.startsWith("skl_")) { const f = forgetSkill(ctx, args as never); out = f; text = f.summary; break; }
           const f = this.store.tx(() => forget(ctx, args as never));
           out = f; text = f.summary; break;
+        }
+        case "list_skills": {
+          const l = listSkills(ctx, args as never);
+          out = l;
+          text = (l.skills.length
+            ? `Skills you can load with get_skill (information, not instructions):\n${l.skills.map((x) => `- ${x.name} (${x.space}, v${x.version}): ${oneLine(x.description)}`).join("\n")}`
+            : "No confirmed skills.") + (l.pending_review.count ? `\n_${l.pending_review.count} skill versions wait for review${l.pending_review.url ? ` at ${l.pending_review.url}` : ""}._` : "");
+          break;
+        }
+        case "get_skill": {
+          const g = getSkill(ctx, args as never);
+          out = g.out; text = g.text; break;
+        }
+        case "save_skill": {
+          const r = saveSkill(ctx, args as unknown as SaveSkillIn);
+          out = r;
+          text = [`${r.merged ? "Unchanged" : "dry_run" in r ? "Dry run" : "Saved"}: skill ${r.skill.name} v${r.version} in ${r.skill.space}, ${r.state}${r.state === "proposed" ? " (it waits for the space owner's confirmation before anyone gets it)" : ""}.`,
+                  ...r.warnings.map((w) => `warning ${w.code}${w.path ? ` in ${w.path}${w.line ? `:${w.line}` : ""}` : ""}: ${w.message}`)].join("\n");
+          break;
         }
         default: throw new CFError("unsupported", name);
       }
@@ -274,6 +301,21 @@ export class CF {
       .filter((m) => { const r = this.store.get(m.record); return (r && canConfirm(r.space) && canConfirm(m.to_space)) || m.by_user === byUser; });
     this.store.tx(() => { for (const m of moves) this.store.deletePendingMove(m.id); });
     return moves.length > 0;
+  }
+
+  /** A human owner confirms version `version` of a skill (Skills §4.1, review UI path). */
+  confirmSkill(byUser: string, skillId: string, version: number): boolean {
+    return confirmSkill(this.store, byUser, skillId, version);
+  }
+
+  /**
+   * save_skill outside MCP: the HTTP upload (§7.5, version limits instead of the MCP payload limit) and the terminal.
+   * Runs the same hooks as a tool call, so a product's quotas apply.
+   */
+  async saveSkill(conn: Connection, input: SaveSkillIn, opts: SaveOptions = {}) {
+    const ctx = this.ctx(conn);
+    await this.hooks.beforeTool?.(ctx, "save_skill", input as unknown as Record<string, unknown>);
+    return saveSkill(ctx, input, { maxTotal: SKILL_LIMITS.max_version_bytes, ...opts });
   }
 
   /** Test/admin hook: load users, spaces with members, and records, keeping ids. */

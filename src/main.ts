@@ -46,6 +46,20 @@ Session library (your AI sessions from Claude Code, Codex and Gemini CLI, kept a
   ctxfed sessions resume <ses_id> [--run]            Resume in its own tool (restores it here if needed)
   ctxfed sessions handoff <ses_id>                   Print a handoff to paste into any other AI tool
 
+Shared skills (SKILL.md folders confirmed in your spaces, synced into your AI tools' skill folders):
+  ctxfed skills sync [--target <dir>,…] [--project <repo>] [--prefer <space>] [--dry-run] [--quiet]
+                                        Install and update confirmed skills in ~/.agents/skills and ~/.claude/skills.
+                                        Never touches a folder it didn't write or one you changed; never runs anything
+        --propose-local <name>          Share your local changes to a synced skill as a proposed new version
+        --discard-local <name>          Replace your local changes with the confirmed version
+        --keep-exec <name|space>        Keep executable bits for that skill's scripts (off by default)
+  ctxfed skills push <folder> --space <space> [--note "…"] [--confirm]
+                                        Propose a skill folder (--confirm: confirm it too, as an owner, local store only)
+  ctxfed skills list                    Confirmed skills shared with you
+  ctxfed skills login --url <server>    Use a hosted server (asks for a device key; ctxfed sessions login works too)
+  ctxfed skills review | confirm <name> <version> | reject <name> <version>
+                                        Review proposed versions with their diff (local store)
+
 Hosted / self-hosted mode (OAuth, multiple users, shared spaces):
   ctxfed hosted serve --base-url <https://host> [--port 8787]
   ctxfed user add <id> --name "Full name" [--email a@b.com]
@@ -79,7 +93,8 @@ function parse(argv: string[]) {
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description", "url", "label", "every", "tool", "session", "cwd", "budget", "to", "with"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
+      else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description", "url", "label", "every", "tool", "session", "cwd", "budget", "to", "with",
+                   "target", "project", "prefer", "propose-local", "discard-local", "space", "note", "keep-exec"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
       else flags[k] = true;
     } else pos.push(a);
   }
@@ -359,6 +374,12 @@ async function main() {
       if (sub === "resume") { if (!rest[1]) throw new Error("Usage: ctxfed sessions resume <ses_id> [--run]"); await lib.resume(rest[1], { run: !!flags.run, cwd: typeof flags.cwd === "string" ? flags.cwd : undefined }); return; }
       if (sub === "handoff") { if (!rest[1]) throw new Error("Usage: ctxfed sessions handoff <ses_id>"); await lib.printHandoff(rest[1]); return; }
       throw new Error("Unknown sessions command. See ctxfed help.");
+    }
+    case "skills": {
+      const { skillsCommand } = await import("./skills/cli.js");
+      if (rest[0] === "login") flags.key = await keyFrom(flags, "cfd_", "device key", "Create one in the app: Settings, Chat library.");
+      await skillsCommand(rest, flags, () => openLocal(db));
+      return;
     }
     case "connections":
     case "revoke": {

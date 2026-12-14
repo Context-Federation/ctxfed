@@ -15,6 +15,9 @@ Code, Codex and friends.
 - ✋ **You're the boss.** Rules an AI wants to add wait for your OK. Secrets get bounced at the door.
 - 💬 **A chat library.** Your sessions from Claude Code, Codex, Gemini CLI, ChatGPT and Claude, searchable and
   resumable anywhere. (Secrets scrubbed before they leave your laptop.)
+- 🧩 **Shared skills.** Keep `SKILL.md` skills in a space, review every change as a diff, and sync the confirmed ones
+  into Claude Code, Codex, Gemini CLI, Copilot, Cursor and OpenCode with `ctxfed skills sync`. Your own local skills
+  are never overwritten, and nothing is ever run.
 - 📦 **No lock-in.** It's an [open spec](https://github.com/Context-Federation/specs) and an open file format.
   Export everything, import it anywhere, including into a server you run in a cupboard.
 

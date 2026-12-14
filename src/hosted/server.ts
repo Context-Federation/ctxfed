@@ -20,6 +20,7 @@ import { safeReturn, Sessions } from "./sessions.js";
 import { mountClaudeCodeHooks } from "./claudecode.js";
 import { mountApi } from "./api.js";
 import { mountLibraryDeviceApi } from "./api-library.js";
+import { mountSkillsDeviceApi } from "./api-skills.js";
 import { Library, type LibraryLimits } from "../library/store.js";
 import type { ImportReport } from "../bundle.js";
 import { type Identity, linkIdentity, type OidcProviderConfig, OidcSignIn, SignInError, type SignupPolicy, signupAllowed, newUserId,
@@ -87,7 +88,7 @@ class SignupCapped extends Error {}
 
 /** A path with ids and other variable parts masked, so logs and counters group by route. */
 export function routeName(path: string): string {
-  return path.split("/").map((seg) => (/^(mem|ent|lnk|con|hk|usr|spc|ses|dev|p)_[A-Za-z0-9_-]+$/.test(seg) || /^[0-9a-f-]{16,}$/i.test(seg) || seg.includes("@") || /%40/.test(seg) ? ":id" : seg))
+  return path.split("/").map((seg) => (/^(mem|ent|lnk|con|hk|usr|spc|ses|dev|skl|p)_[A-Za-z0-9_-]+$/.test(seg) || /^[0-9a-f-]{16,}$/i.test(seg) || seg.includes("@") || /%40/.test(seg) ? ":id" : seg))
     .join("/").replace(/^\/app\/assets\/.*/, "/app/assets/*").replace(/^\/assets\/fonts\/.*/, "/assets/fonts/*").slice(0, 120) || "/";
 }
 
@@ -375,7 +376,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   for (const [from, to] of Object.entries(moved)) app.get(from, (_req, res) => { res.redirect(302, to); });
   mountClaudeCodeHooks(app, cf);
   const library = opts.library === false ? undefined : new Library(cf, opts.library || {});
-  if (library) mountLibraryDeviceApi(app, cf, library, opts.baseUrl);
+  if (library) { mountLibraryDeviceApi(app, cf, library, opts.baseUrl); mountSkillsDeviceApi(app, cf, library, opts.baseUrl); }
   mountApi(app, cf, sessions, { library, provider, baseUrl: opts.baseUrl, beforeCreateSpace: opts.beforeCreateSpace, beforeImport: opts.beforeImport,
     beforeDeleteUser: opts.beforeDeleteUser, onDeleteUser: opts.onDeleteUser, features: opts.appFeatures, extend: opts.appApi, linksFor: opts.appLinksFor, isAdmin: opts.appIsAdmin, coreAdmin: opts.coreAdmin });
   // The web app: a built single-page app in assets/app (from app/ in the source). Hashed files cache for a year.

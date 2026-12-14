@@ -17,9 +17,10 @@ database from newer code, so a rollback after a migration needs the backup, not 
 
 | Table | What | Notes |
 |---|---|---|
-| `records` | Entities, memories, links: JSON documents | `type`, `space` pulled out for filtering. History: a memory replaced by a new version keeps `valid_to` and the new one points back with `supersedes` |
+| `records` | Entities, memories, links and skills: JSON documents | `type`, `space` pulled out for filtering. History: a memory replaced by a new version keeps `valid_to` and the new one points back with `supersedes` |
 | `spaces`, `members` | Personal and shared spaces, roles | |
 | `users` | People (JSON) | `me` points at their own entity |
+| `skill_versions`, `skill_blobs` | Every version of a skill (state, hash, file list, warnings) and its file contents, content-addressed per skill | deleted with the skill's record (a trigger) |
 | `pending_moves` | Moves into wider spaces waiting for review | |
 | `usage` | Tool calls (event, client, time) | no content |
 | `oauth_*` | Connected tools: clients, transactions, connections, codes and tokens (hashed) | |

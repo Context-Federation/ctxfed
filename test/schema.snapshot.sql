@@ -38,8 +38,11 @@ CREATE TABLE pending_moves (id TEXT PRIMARY KEY, record TEXT NOT NULL, to_space 
 CREATE TABLE records (id TEXT PRIMARY KEY, type TEXT NOT NULL, space TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE schema_migrations (namespace TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, applied_at TEXT NOT NULL, PRIMARY KEY (namespace, id));
 CREATE TABLE signin_states (state TEXT PRIMARY KEY, json TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE skill_blobs (skill TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (skill, sha256));
+CREATE TABLE skill_versions (skill TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL, hash TEXT NOT NULL, json TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (skill, version));
 CREATE TABLE space_invites (email TEXT NOT NULL, space TEXT NOT NULL, role TEXT NOT NULL, invited_by TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (email, space));
 CREATE TABLE spaces (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE usage (at TEXT NOT NULL, event TEXT NOT NULL, client TEXT NOT NULL, detail TEXT);
 CREATE TABLE users (id TEXT PRIMARY KEY, json TEXT NOT NULL);
 CREATE TABLE web_sessions (hash TEXT PRIMARY KEY, user TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TRIGGER skill_record_deleted AFTER DELETE ON records WHEN OLD.type = 'skill' BEGIN DELETE FROM skill_versions WHERE skill = OLD.id; DELETE FROM skill_blobs WHERE skill = OLD.id; END;

@@ -104,6 +104,52 @@ ctxfed sessions handoff <ses_id>          # a summary to paste into any other AI
 Secrets are replaced on your computer before anything is sent, and again on the server. ChatGPT and Claude exports
 can be uploaded on the Chats page. Format: [the session library spec](https://github.com/Context-Federation/specs).
 
+## Shared skills
+
+A skill is a folder with a `SKILL.md` (frontmatter with `name` and `description`, then instructions) and any other
+files, in the open [Agent Skills](https://agentskills.io/specification) format. ctxfed keeps skills in spaces, so a
+team shares one copy, and follows [the Shared Skills spec](https://github.com/Context-Federation/specs/blob/main/skills.md).
+
+**How a skill gets shared.** An AI tool calls `save_skill`, or a person runs `ctxfed skills push <folder> --space
+<space>`. Either way the version is *proposed*: nobody gets it yet. An owner of the space opens Review (or the
+Skills page) and sees the diff: permission changes (`allowed-tools` and similar) first, then warnings (scripts, hidden
+characters, `curl … | sh`, long encoded text, binary files), then every file line by line. Confirming makes it the
+version that is served and synced; the previous one keeps being served until then. Editors can propose, only owners
+confirm, and an AI tool can't end or delete a confirmed skill.
+
+**How AI tools get it.**
+
+- Over MCP, in any tool: the brief names the skills that apply (names only), `list_skills` lists them, and
+  `get_skill` loads one (only the confirmed version, framed with who confirmed it). Scripts come back as text.
+- In tools that read skill folders, `ctxfed skills sync` writes the confirmed skills into `~/.agents/skills` (Codex,
+  Gemini CLI, Copilot, Cursor, OpenCode) and `~/.claude/skills` (Claude Code, when it's installed):
+
+```bash
+ctxfed sessions login --url https://cf.example.com   # or: CF_KEY=cfd_… ctxfed skills login --url …
+ctxfed skills sync                                   # install and update; prints what it did per folder
+ctxfed skills sync --quiet                           # for a session-start hook: prints only changes
+ctxfed skills sync --project ~/code/app              # also .claude/skills and .agents/skills in that repo,
+                                                     # for skills about it (they show in git status)
+ctxfed skills list
+```
+
+The device key comes from the app (Settings, Chat library); give it the spaces whose skills you want. It may name
+spaces you can only read. Without a server login, `ctxfed skills …` uses your local store (`--local` forces that),
+where `ctxfed skills review`, `confirm <name> <version>` and `reject` do the review at the terminal, and
+`ctxfed skills push <folder> --confirm` confirms your own skill in the same step after showing the diff.
+
+**Your own skills are safe.** Each folder sync writes gets a `.cf-skill.json` manifest with the file hashes. Sync
+only updates or removes a folder that has its manifest and is unchanged. A folder of the same name without one (your
+own skill, or a copy committed in a repo) is skipped as a name conflict; a synced folder you edited is kept and
+reported as modified locally: run `--propose-local <name>` to share your edit as a proposed version, or
+`--discard-local <name>` to take the confirmed one. A symlink at a target is never followed. Files are written
+without the executable bit unless you turn it on with `--keep-exec <name or space>`, and sync never runs anything.
+When the server can't be reached, what's installed stays as it is.
+
+**Limits.** 100 files, `SKILL.md` up to 64 KiB, 1 MiB per file, 5 MiB per version (512 KiB through `save_skill`
+over MCP; `ctxfed skills push` uploads over HTTP), 50 versions kept. A skill counts as one item, and its storage is
+its distinct file contents. Secrets are refused like everywhere else.
+
 ## Code layout
 
 
@@ -119,6 +165,7 @@ can be uploaded on the Chats page. Format: [the session library spec](https://gi
 | `src/mcp.ts` | MCP server: tools, resources, prompts, elicitation |
 | `src/store.ts`, `src/migrations.ts` | SQLite store and versioned migrations |
 | `src/cli.ts`, `src/main.ts`, `src/hooks.ts`, `src/setup.ts` | The `ctxfed` CLI, Claude Code hooks, `connect`, `doctor` |
+| `src/skills/` | Shared skills: file rules, hashes, warnings and diffs; the store and review; the sync client and `ctxfed skills` |
 | `src/library/` | Chat library: readers, redaction, store, imports, handoffs, the collector |
 | `src/hosted/` | Hosted mode: OAuth provider, OpenID Connect sign-in, accounts, JSON API, Express app |
 | `app/` | The web app (React, Vite, Tailwind), built into `assets/app` |

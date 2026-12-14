@@ -21,6 +21,18 @@ All notable changes to this project are listed here. The format follows
   `ctxfed dossier <topic>` and `GET /api/v1/dossier`. Knowledge passages come with the knowledge library.
 - Conformance fixtures F22 to F25 and F27; the runner understands `requires` and skips F26 (semantic search).
 - `selectBulk` for products that need to check a bulk item before it runs (plan limits).
+- Shared skills (the Shared Skills spec 0.1-draft, fixtures SK1 to SK8): `SKILL.md` skills as versioned records in
+  spaces, with every file, a content hash, who wrote and who confirmed each version. Agents and editors propose; an
+  owner of the space confirms after a diff that shows permission changes and warnings first (Review, and a new Skills
+  page). MCP tools `list_skills`, `get_skill` (confirmed versions only) and `save_skill`; skill names in the brief;
+  the `skills` capability in the extension block.
+- `ctxfed skills sync` writes confirmed skills into `~/.agents/skills` and `~/.claude/skills` (and, with
+  `--project`, a repo's own folders), with a `.cf-skill.json` manifest so it never overwrites a skill you made or
+  edited; `--propose-local` and `--discard-local` for synced skills you changed. Also `ctxfed skills push`, `list`,
+  `login`, and `review` / `confirm` / `reject` for a local store. Nothing is executed; executable bits are off unless
+  you turn them on.
+- HTTP API for sync clients under `/skills/v1` (device keys): the index, files of confirmed versions, and uploads as
+  JSON or ZIP (always proposed). Device keys may now also name spaces you can only read, for their skills.
 - Listed in the official MCP Registry as `io.github.Context-Federation/ctxfed`: `server.json` (the npm package and the
   hosted connector), `mcpName` in package.json, and a workflow that publishes on each version tag with GitHub OIDC.
 - Every MCP tool has a title. `glama.json` lets the maintainers claim the Glama listing.

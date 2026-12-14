@@ -19,3 +19,5 @@ export { pendingFor } from "./hosted/review.js";
 export { type BulkIn, type BulkSelect, selectBulk } from "./write.js";
 export { type Bundle, exportBundle, type ImportReport, importBundle } from "./bundle.js";
 export { diskUse, Library, type LibraryLimits } from "./library/store.js";
+export { SKILL_LIMITS } from "./skills/format.js";
+export { skillRecords, skillStorageBytes } from "./skills/store.js";

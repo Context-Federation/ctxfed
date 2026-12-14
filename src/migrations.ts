@@ -140,6 +140,19 @@ export const CORE_MIGRATIONS: Migration[] = [
       db.exec("CREATE INDEX IF NOT EXISTS pending_moves_group ON pending_moves (review_group)");
     },
   },
+  {
+    // Shared skills (the Shared Skills spec §3): the skill itself is a record (type "skill"); its versions and file
+    // contents live here, content-addressed per skill. Deleting the record deletes them.
+    id: 9, name: "shared skills",
+    up: (db) => db.exec(`
+      CREATE TABLE IF NOT EXISTS skill_versions (skill TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL, hash TEXT NOT NULL,
+                                                 json TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (skill, version));
+      CREATE TABLE IF NOT EXISTS skill_blobs (skill TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, data BLOB NOT NULL,
+                                              PRIMARY KEY (skill, sha256));
+      CREATE TRIGGER IF NOT EXISTS skill_record_deleted AFTER DELETE ON records WHEN OLD.type = 'skill'
+        BEGIN DELETE FROM skill_versions WHERE skill = OLD.id; DELETE FROM skill_blobs WHERE skill = OLD.id; END;
+    `),
+  },
 ];
 
 function ensureTable(db: DatabaseSync) {

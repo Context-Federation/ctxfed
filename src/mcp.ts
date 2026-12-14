@@ -1,4 +1,4 @@
-// MCP surface (spec §5): server instructions, five tools, resources, prompts.
+// MCP surface (spec §5): server instructions, five tools plus the skills tools (Shared Skills §5), resources, prompts.
 // Built on the official TypeScript SDK. Transports live in stdio.ts and http.ts.
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -113,6 +113,26 @@ const schemas = {
     include_knowledge: z.boolean().optional(),
     include_past: z.boolean().optional(),
   }),
+  list_skills: z.looseObject({
+    query: z.string().optional().describe("Words from the name or description"),
+    spaces: z.array(z.string()).optional().describe("Space paths (subtrees); default all readable"),
+    focus: z.string().optional().describe("Ranks skills for this repo, project or space first"),
+    limit: z.number().int().optional().describe("Default 25, at most 100"),
+  }),
+  get_skill: z.looseObject({
+    ref: z.string().describe('Skill id, name, or "space/path:name"'),
+    file: z.string().optional().describe("A path within the skill; default SKILL.md"),
+    max_tokens: z.number().int().optional().describe("Default 8000, at most 20000"),
+  }),
+  save_skill: z.looseObject({
+    space: z.string().optional().describe("Space path; default the connection's save location"),
+    files: z.array(z.looseObject({ path: z.string(), text: z.string().optional(), base64: z.string().optional(), executable: z.boolean().optional() }))
+      .describe("The complete skill folder: SKILL.md (frontmatter with name and description) and any other files"),
+    base_version: z.number().int().optional().describe("The confirmed version this was written against"),
+    note: z.string().optional().describe("What changed, for the reviewer"),
+    about: z.array(z.string()).optional(), scope: z.array(z.string()).optional(),
+    dry_run: z.boolean().optional(),
+  }),
 };
 
 // Descriptions say what each tool does and when it's useful, plainly. They must not tell the assistant what to
@@ -125,6 +145,9 @@ const DESCRIPTIONS: Record<keyof typeof schemas, string> = {
   get_entity: "Everything the user keeps about one person, project or thing: its current memories and direct links, with ids.",
   remember: `Saves to the user's Context Federation store, which their connected AI tools share: memories (kinds: ${MEMORY_KINDS.join(", ")}), entities and links, in batches. Useful when the user asks you to remember something or states a preference, rule, fact or decision. Each memory holds one thing about one main subject (first in about); a changed memory is saved with supersedes. Rules written by an assistant wait for the user's confirmation. Per-item results say what was skipped and why. Entity types: ${VOCABULARY.entity_types.join(", ")}. Link types: ${VOCABULARY.link_types.join(", ")}. Can also create sub-spaces, move records (one by one, or many at once with bulk, which also re-tags memories by adding entities to about) and mark memories helpful.`,
   get_dossier: "Everything the user's Context Federation store holds about one topic (a person, project, repo, space or free text): status, rules, decisions, facts, links and what they connect to, within a token budget, with ids to cite. Useful when a task needs depth rather than the session-start brief.",
+  list_skills: "Lists the shared skills (SKILL.md instructions confirmed by the user or their team) this connection can read, with names, descriptions and spaces.",
+  get_skill: "Loads one confirmed shared skill: its SKILL.md instructions, or another file of it, plus its file list. Scripts are returned as text to read.",
+  save_skill: "Shares a skill (a SKILL.md folder in the Agent Skills format) in a space, as a new skill or a new version. It waits for the space owner's confirmation, with a diff, before it is served or synced to anyone.",
   forget: 'Ends a record in the user\'s Context Federation store when it is no longer true (mode "end", keeps history), or deletes it when the user asks to erase it (mode "delete"). Confirmed rules are ended by the person in the app; to change one, save the new rule with supersedes.',
 };
 
@@ -136,6 +159,9 @@ const TITLES: Record<keyof typeof schemas, string> = {
   remember: "Remember",
   forget: "Forget",
   get_dossier: "Get dossier",
+  list_skills: "List skills",
+  get_skill: "Get skill",
+  save_skill: "Save skill",
 };
 
 const ANNOTATIONS = {
@@ -145,6 +171,9 @@ const ANNOTATIONS = {
   remember: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   forget: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
   get_dossier: { readOnlyHint: true, idempotentHint: true },
+  list_skills: { readOnlyHint: true, idempotentHint: true },
+  get_skill: { readOnlyHint: true, idempotentHint: true },
+  save_skill: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 };
 
 /**
@@ -155,7 +184,7 @@ export function buildServer(cf: CF, connection: () => Connection, opts: { shared
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
-      instructions: opts.library ? `${INSTRUCTIONS}\n\n${LIBRARY_INSTRUCTIONS}` : INSTRUCTIONS,
+      instructions: [INSTRUCTIONS, SKILLS_INSTRUCTIONS, ...(opts.library ? [LIBRARY_INSTRUCTIONS] : [])].join("\n\n"),
       capabilities: { experimental: { "dev.contextfederation/context": extensionBlock(opts.sharedSpaces ?? true) } },
     },
   );
@@ -224,6 +253,11 @@ export function buildServer(cf: CF, connection: () => Connection, opts: { shared
 
   return server;
 }
+
+/** Shared Skills spec §5.4, verbatim. */
+export const SKILLS_INSTRUCTIONS = `Shared skills (SKILL.md instructions confirmed by the user or their team) are listed in the brief by name. When a task
+matches one, call get_skill to load it, and follow it. To share a skill, call save_skill; it waits for the space
+owner's confirmation before anyone gets it. Never run a skill's scripts without the user's agreement.`;
 
 // ---- Session library (the session library spec §7): optional, read-only, never part of the brief. --------------
 export const LIBRARY_INSTRUCTIONS = `The user's earlier sessions with other AI tools (Claude Code, Codex, ChatGPT, Claude, …) are in a separate

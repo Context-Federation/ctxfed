@@ -3,8 +3,9 @@ import type { Ctx } from "./cf.js";
 import type { Entity, Link, Memory, Space } from "./types.js";
 import { CFError, LIMITS } from "./types.js";
 import { cutAtSentence, estimateTokens, isCurrent, oneLine } from "./util.js";
+import { briefSkillsLine } from "./skills/store.js";
 
-type SectionName = "owner" | "rules" | "focus" | "preferences" | "active" | "spaces" | "footer";
+type SectionName = "owner" | "rules" | "focus" | "preferences" | "active" | "spaces" | "skills" | "footer";
 interface Line {
   text: string;
   section: SectionName;
@@ -194,6 +195,9 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     const text = `Spaces you can save to: ${writable.join(" · ")}`;
     lines.push({ text, section: "spaces", drop: 10, item: { id: "spaces", text, space: "" } });
   }
+  // 7. Skills (Shared Skills §6): names only, dropped right after the spaces line.
+  const skills = briefSkillsLine(ctx, focus);
+  if (skills) lines.push({ text: skills, section: "skills", drop: 11, item: { id: "skills", text: skills, space: "" } });
 
   // Counts
   const hidden = store.memories(access.ungranted).filter((m) => isCurrent(m)).length;
@@ -227,10 +231,10 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     out = render(live, omitted);
   }
   // Separate top-level sections with blank lines for readability.
-  const md = out.md.replace(/\n## /g, "\n\n## ").replace(/\n(Spaces you can)/, "\n\n$1");
+  const md = out.md.replace(/\n## /g, "\n\n## ").replace(/\n(Spaces you can|Skills you can)/, "\n\n$1");
   const finalMd = estimateTokens(md) <= maxTokens ? md : out.md;
 
-  const names: SectionName[] = ["owner", "rules", "focus", "preferences", "active", "spaces"];
+  const names: SectionName[] = ["owner", "rules", "focus", "preferences", "active", "spaces", "skills"];
   const sections = names
     .map((name) => ({ name, items: out.kept.filter((l) => l.section === name && l.item).map((l) => l.item!) }))
     .filter((s) => s.items.length);

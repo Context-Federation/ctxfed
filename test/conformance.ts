@@ -1,6 +1,6 @@
 // Runs the spec's conformance fixtures (specs/conformance) against this server.
 // The fixture format is documented in specs/conformance/README.md.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CF, extensionBlock } from "../src/cf.js";
 import type { Connection, ElicitResponse } from "../src/types.js";
@@ -11,7 +11,7 @@ export const FIXTURE_DIR = new URL("../conformance/fixtures/", import.meta.url).
 type Json = unknown;
 interface Assertion { path: string; [op: string]: Json }
 interface Step {
-  tool?: string; resource?: string; confirm?: string; as?: string; by?: string; expect_ok?: boolean;
+  tool?: string; resource?: string; confirm?: string; version?: number; as?: string; by?: string; expect_ok?: boolean;
   args?: Record<string, Json>; elicit_response?: ElicitResponse; capture?: Record<string, string>; expect?: Assertion[];
 }
 export interface Fixture {
@@ -32,9 +32,14 @@ export function unmetRequirement(f: Fixture): string | undefined {
   return undefined;
 }
 
+/** The core fixtures (F*.json), then the companion specs' fixtures in their folders (skills/SK*.json). */
 export function loadFixtures(dir = FIXTURE_DIR): Fixture[] {
-  return readdirSync(dir).filter((f) => /^F\d+.*\.json$/.test(f)).sort()
-    .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+  const read = (sub: string, re: RegExp) => {
+    const d = join(dir, sub);
+    if (!existsSync(d)) return [];
+    return readdirSync(d).filter((f) => re.test(f)).sort().map((f) => JSON.parse(readFileSync(join(d, f), "utf8")) as Fixture);
+  };
+  return [...read("", /^F\d+.*\.json$/), ...read("skills", /^SK\d+.*\.json$/)];
 }
 
 // ---- paths ----------------------------------------------------------------
@@ -144,7 +149,8 @@ export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome
     for (const [i, step] of f.steps.entries()) {
       const where = `step ${i + 1}`;
       if (step.confirm) {
-        const ok = cf.confirm(step.by!, subst(step.confirm, vars));
+        const id = subst(step.confirm, vars);
+        const ok = step.version !== undefined ? cf.confirmSkill(step.by!, id, step.version) : cf.confirm(step.by!, id);
         if (ok !== step.expect_ok) failures.push(`${where} (confirm by ${step.by}): expected ${step.expect_ok}, got ${ok}`);
         continue;
       }

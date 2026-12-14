@@ -1,7 +1,7 @@
 import { monotonicFactory } from "ulid";
 
 const ulid = monotonicFactory();
-export const newId = (prefix: "ent" | "mem" | "lnk" | "spc" | "mov" | "rvg") => `${prefix}_${ulid()}`;
+export const newId = (prefix: "ent" | "mem" | "lnk" | "spc" | "mov" | "rvg" | "skl") => `${prefix}_${ulid()}`;
 
 /** Injectable clock, so fixtures and tests can pin "now". */
 export const clock = { now: () => new Date() };

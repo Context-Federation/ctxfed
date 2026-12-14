@@ -13,6 +13,7 @@ import { Connections } from "./pages/Connections";
 import { Settings } from "./pages/Settings";
 import { Spaces } from "./pages/Spaces";
 import { Admin } from "./pages/Admin";
+import { SkillPage, SkillReviewPage, Skills } from "./pages/Skills";
 
 // The map pulls in the graph library: load it only when opened.
 const MapPage = lazy(() => import("./pages/Map").then((m) => ({ default: m.MapPage })));
@@ -41,6 +42,9 @@ export function App() {
           {me.features.includes("team") ? <Route path="/team" element={<Team />} /> : null}
           {me.features.includes("library") ? <><Route path="/chats" element={<Chats me={me} />} /><Route path="/sessions/:id" element={<Chats me={me} />} /></> : null}
           <Route path="/review" element={<Review onChange={refresh} />} />
+          <Route path="/skills" element={<Skills />} />
+          <Route path="/skills/:id" element={<SkillPage />} />
+          <Route path="/skills/:id/versions/:version" element={<SkillReviewPage onChange={refresh} />} />
           <Route path="/connections" element={<Connections me={me} onChange={refresh} />} />
           <Route path="/spaces" element={<Spaces onChange={refresh} />} />
           <Route path="/settings" element={<Settings me={me} onChange={refresh} />} />

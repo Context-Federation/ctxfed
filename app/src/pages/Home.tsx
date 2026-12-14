@@ -15,7 +15,7 @@ export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
   const focus = params.get("focus") ?? "";
   const focusSpace = focus.startsWith("space:") ? focus.slice(6) : "";
   // The brief as the AI reads it, minus the plumbing meant only for tools (save targets, ids, review URLs).
-  const loadBrief = () => api.brief(focus || undefined).then((b) => setBrief(b.markdown.split("\n")
+  const loadBrief = () => api.brief(focus || undefined).then((b) => typeof b.markdown === "string" && setBrief(b.markdown.split("\n")
     .filter((l) => !/^Spaces you can save to:/.test(l.trim()) && !/^_.*_$/.test(l.trim())).join("\n")), (e: Error) => setError(e.message));
   useEffect(() => { setBrief(null); void loadBrief(); }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
   const firstName = me.label.split(" ")[0];

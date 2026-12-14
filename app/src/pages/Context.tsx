@@ -1,4 +1,4 @@
-import { ChevronRight, Plus, Search } from "lucide-react";
+import { ChevronRight, ListChecks, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem } from "../api";
@@ -16,6 +16,9 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<MemoryItem | "new" | null>(params.get("add") ? "new" : null);
   const [search, setSearch] = useState(q);
+  // Selecting many items to move or tag at once (spec §5.4.4.1).
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const load = useCallback(() => { api.context({ q, kind, space, about }).then(setData, (e: Error) => setError(e.message)); }, [q, kind, space, about]);
   useEffect(load, [load]);
@@ -31,6 +34,8 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
     if (next.toString() !== now.toString()) setParams(next, { replace: true });
   }
   const done = (msg: string) => { setNotice(msg); setEditing(null); load(); onChange(); };
+  const toggle = (id: string) => setSelected((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
 
   // Group by subject: you first, then the things with most memories.
   const groups = useMemo(() => {
@@ -55,7 +60,11 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
             ? <>{TYPE[focus.type] ?? focus.type}, {spaceName(focus.space)}. <button className="text-iris hover:underline" onClick={() => set("about", "")}>Show everything</button></>
             : "Everything your AI tools know, grouped by who or what it's about."}</p>
         </div>
-        <Button variant="primary" onClick={() => setEditing("new")}><Plus size={16} aria-hidden />Add</Button>
+        <div className="flex gap-2">
+          {data?.memories.some((m) => m.writable) ? <Button onClick={() => (selecting ? stopSelecting() : setSelecting(true))} aria-pressed={selecting}>
+            <ListChecks size={16} aria-hidden />{selecting ? "Done" : "Select"}</Button> : null}
+          <Button variant="primary" onClick={() => setEditing("new")}><Plus size={16} aria-hidden />Add</Button>
+        </div>
       </div>
 
       <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -103,6 +112,15 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
               <ul className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">
                 {g.items.map((m) => (
                   <li key={m.id}>
+                    {selecting ? (
+                      <label className={`grid w-full grid-cols-[24px_1fr] gap-3 px-4 py-4 sm:grid-cols-[24px_116px_1fr] sm:gap-4 ${m.writable ? "cursor-pointer hover:bg-paper/60" : "opacity-60"}`}>
+                        <input type="checkbox" checked={selected.has(m.id)} disabled={!m.writable} onChange={() => toggle(m.id)}
+                          aria-label={`Select: ${m.text}`} className="mt-1 h-5 w-5 accent-[var(--color-iris)]" />
+                        <span className="hidden pt-1 sm:block"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
+                        <span><span className="font-serif text-[17px] leading-snug">{m.text}</span>
+                          <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-graphite"><span className="sm:hidden">{kindName(m.kind)}</span>
+                            <span>{spaceName(m.space)}</span>{!m.writable ? <span>read only</span> : null}</span></span>
+                      </label>) : (
                     <button onClick={() => setEditing(m)} className="group grid w-full grid-cols-[1fr_20px] gap-1 px-4 py-4 text-left hover:bg-paper/60 sm:grid-cols-[116px_1fr_20px] sm:gap-4">
                       <span className="pt-1 col-start-1"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
                       <span>
@@ -114,14 +132,69 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                         </span>
                       </span>
                       <ChevronRight size={18} aria-hidden className="row-start-1 col-start-2 self-center text-graphite group-hover:text-iris sm:col-start-3" />
-                    </button>
+                    </button>)}
                   </li>))}
               </ul>
             </section>);
         })}
       </div>
 
+      {selecting && data ? <BulkBar me={me} entities={data.entities} ids={[...selected]}
+        all={data.memories.filter((m) => m.writable).map((m) => m.id)} onSelect={(ids) => setSelected(new Set(ids))}
+        onDone={(msg) => { setNotice(msg); stopSelecting(); load(); onChange(); }} onError={setError} /> : null}
+
       <Editor me={me} item={editing} entities={data?.entities ?? []} defaultAbout={about} onClose={() => setEditing(null)} onDone={done} />
+    </div>
+  );
+}
+
+/** The bar under a selection: move the selected items to a space, or file them under a person or project too. */
+function BulkBar({ me, entities, ids, all, onSelect, onDone, onError }: { me: Me; entities: EntityItem[]; ids: string[]; all: string[];
+  onSelect: (ids: string[]) => void; onDone: (msg: string) => void; onError: (msg: string) => void }) {
+  const [to, setTo] = useState("");
+  const [tag, setTag] = useState("");
+  const [busy, setBusy] = useState(false);
+  const n = ids.length;
+  const run = async (body: { move_to?: string; add_about?: string[] }, what: string) => {
+    onError(""); setBusy(true);
+    try {
+      const r = await api.bulk({ ids, ...body });
+      const parts = [
+        r.moved.done ? `Moved ${r.moved.done} to ${spaceName(body.move_to ?? "")}.` : "",
+        r.moved.proposed ? `${r.moved.proposed} ${r.moved.proposed === 1 ? "waits" : "wait"} for review in Review, because more people would see ${r.moved.proposed === 1 ? "it" : "them"}.` : "",
+        r.retagged ? `Filed ${r.retagged} under ${what}.` : "",
+        r.skipped.count ? `${r.skipped.count} left as ${r.skipped.count === 1 ? "it was" : "they were"}.` : "",
+      ].filter(Boolean);
+      onDone(parts.join(" ") || "Nothing needed changing.");
+    } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
+  };
+  const field = "min-h-11 rounded-md border border-rule bg-sheet px-3 py-1 text-ink sm:min-h-9";
+  return (
+    <div role="region" aria-label="Selected items" className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 mt-6 rounded-md border border-rule bg-sheet p-4 shadow-lg lg:bottom-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-medium" aria-live="polite">{n === 0 ? "Select items to move or tag" : `${n} selected`}</p>
+        <span className="flex gap-2">
+          <Button variant="plain" className="min-w-11" onClick={() => onSelect(all)}>Select all {all.length}</Button>
+          {n ? <Button variant="plain" className="min-w-11 text-graphite" onClick={() => onSelect([])}>Clear</Button> : null}
+        </span>
+      </div>
+      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (to) void run({ move_to: to }, ""); }}>
+          <label className="flex flex-col text-sm font-medium">Move to
+            <select value={to} onChange={(e) => setTo(e.target.value)} className={`mt-1 font-normal ${field}`}>
+              <option value="">Choose a space…</option>{me.spaces.filter((s) => s.writable).map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}
+            </select></label>
+          <Button type="submit" disabled={!n || !to || busy}>Move {n || ""}</Button>
+        </form>
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); const e2 = entities.find((x) => x.id === tag); if (e2) void run({ add_about: [tag] }, e2.label); }}>
+          <label className="flex flex-col text-sm font-medium">Also about
+            <select value={tag} onChange={(e) => setTag(e.target.value)} className={`mt-1 max-w-[16rem] font-normal ${field}`}>
+              <option value="">Choose a person or project…</option>{entities.filter((e) => e.type !== "you").map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
+            </select></label>
+          <Button type="submit" disabled={!n || !tag || busy}>Tag {n || ""}</Button>
+        </form>
+      </div>
+      <p className="mt-2 text-[12px] text-graphite">Moves that let more people see something wait for review first.</p>
     </div>
   );
 }

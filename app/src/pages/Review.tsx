@@ -1,20 +1,23 @@
 import { useEffect, useState } from "react";
-import { api, kindName, type Duplicate, type MemoryDuplicate, type ReviewItem } from "../api";
+import { api, kindName, type Duplicate, type MemoryDuplicate, type MoveItem, type ReviewItem } from "../api";
 import { Link } from "react-router-dom";
 import { Button, Confirm, KindMark, Notice, spaceName } from "../components/ui";
 
 export function Review({ onChange }: { onChange: () => void }) {
-  const [items, setItems] = useState<{ proposed: ReviewItem[]; moves: { id: string; label: string; from: string; to: string }[] } | null>(null);
+  const [items, setItems] = useState<{ proposed: ReviewItem[]; moves: MoveItem[] } | null>(null);
   const [dups, setDups] = useState<Duplicate[] | null>(null);
   const [memDups, setMemDups] = useState<MemoryDuplicate[]>([]);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const load = () => Promise.all([api.review().then(setItems), api.duplicates().then((d) => { setDups(d.suggestions); setMemDups(d.memories ?? []); })]).catch((e: Error) => setError(e.message));
   useEffect(() => { void load(); }, []);
-  const decide = async (id: string, action: "confirm" | "reject" | "as_preference", msg: string) => {
+  const decide = async (id: string, action: "confirm" | "reject" | "as_preference", msg: string, except?: string[]) => {
     setError("");
-    try { await api.decide(id, action); setNotice(msg); await load(); onChange(); } catch (e) { setError((e as Error).message); }
+    try { await api.decide(id, action, except); setNotice(msg); await load(); onChange(); } catch (e) { setError((e as Error).message); }
   };
+  // Moves from one bulk request are one review group: decided together, with the option to leave some out.
+  const single = items?.moves.filter((m) => !m.group) ?? [];
+  const groups = [...(items?.moves ?? []).filter((m) => m.group).reduce((acc, m) => acc.set(m.group!, [...(acc.get(m.group!) ?? []), m]), new Map<string, MoveItem[]>())];
   const act = async (f: () => Promise<unknown>, msg: string) => {
     setError("");
     try { await f(); setNotice(msg); await load(); onChange(); } catch (e) { setError((e as Error).message); }
@@ -81,10 +84,34 @@ export function Review({ onChange }: { onChange: () => void }) {
             </li>);
         })}</ul></section> : null}
       {items?.moves.length ? <section className="mt-10"><h2 className="text-[15px] font-semibold">Moves that widen who can see something</h2>
-        <ul className="mt-2 divide-y divide-rule border-y border-rule">{items.moves.map((m) => (
+        {groups.map(([g, ms]) => <MoveGroup key={g} id={g} moves={ms} decide={decide} />)}
+        {single.length ? <ul className="mt-2 divide-y divide-rule border-y border-rule">{single.map((m) => (
           <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><span><span className="font-serif text-[17px]">{m.label}</span>
             <span className="block text-[13px] text-graphite">from {m.from} to {m.to}</span></span>
-            <span className="flex gap-2"><Button variant="primary" onClick={() => decide(m.id, "confirm", "Moved.")}>Move it</Button><Button onClick={() => decide(m.id, "reject", "Kept where it was.")}>Keep it where it is</Button></span></li>))}</ul></section> : null}
+            <span className="flex gap-2"><Button variant="primary" onClick={() => decide(m.id, "confirm", "Moved.")}>Move it</Button><Button onClick={() => decide(m.id, "reject", "Kept where it was.")}>Keep it where it is</Button></span></li>))}</ul> : null}</section> : null}
+    </div>
+  );
+}
+
+function MoveGroup({ id, moves, decide }: { id: string; moves: MoveItem[];
+  decide: (id: string, action: "confirm" | "reject", msg: string, except?: string[]) => Promise<void> }) {
+  const [keep, setKeep] = useState<Set<string>>(new Set(moves.map((m) => m.id)));
+  const left = moves.filter((m) => !keep.has(m.id)).map((m) => m.id);
+  const froms = [...new Set(moves.map((m) => m.from))];
+  return (
+    <div className="mt-3 rounded-md border border-rule bg-sheet px-5 py-5">
+      <p className="font-medium">Move {moves.length} items from {froms.map(spaceName).join(", ")} to {spaceName(moves[0].to)}</p>
+      <p className="mt-1 text-[13px] text-graphite">Asked for together. Untick any that should stay where they are.</p>
+      <ul className="mt-3 space-y-1">{moves.map((m) => (
+        <li key={m.id}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-1 sm:min-h-0">
+          <input type="checkbox" checked={keep.has(m.id)} className="mt-1 h-5 w-5 shrink-0 accent-[var(--color-iris)]"
+            onChange={() => setKeep((k) => { const n = new Set(k); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })} />
+          <span className="font-serif text-[16px] leading-snug">{m.label}</span></label></li>))}</ul>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="primary" disabled={!keep.size} onClick={() => decide(id, "confirm", `Moved ${keep.size}.${left.length ? ` Kept ${left.length} where ${left.length === 1 ? "it was" : "they were"}.` : ""}`, left)}>
+          Move {keep.size === moves.length ? `all ${moves.length}` : keep.size}</Button>
+        <Button onClick={() => decide(id, "reject", "Kept them where they were.")}>Keep them where they are</Button>
+      </div>
     </div>
   );
 }

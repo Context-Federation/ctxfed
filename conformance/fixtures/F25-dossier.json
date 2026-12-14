@@ -1,0 +1,114 @@
+{
+  "id": "F25",
+  "title": "Dossier",
+  "required": true,
+  "spec": [
+    "5.4.6"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_dossier",
+      "as": "sarah",
+      "args": {
+        "topic": "payments-api",
+        "budget_tokens": 2000
+      },
+      "expect": [
+        {
+          "path": "structuredContent.topic_resolution",
+          "equals": "matched"
+        },
+        {
+          "path": "structuredContent.topic.id",
+          "equals": "$payments_api"
+        },
+        {
+          "path": "structuredContent.sections[name=memories].items[*].id",
+          "contains": "$decision_pg"
+        },
+        {
+          "path": "structuredContent.sections[name=memories].items[*].id",
+          "contains": "$fact_pg_version"
+        },
+        {
+          "path": "structuredContent.sections[name=links].items[*].id",
+          "contains": "$ledger"
+        },
+        {
+          "path": "structuredContent.sections[name=second_hop].items[*].id",
+          "contains": "$edge_router"
+        },
+        {
+          "path": "structuredContent.citations[*].ref",
+          "contains": "$decision_pg"
+        },
+        {
+          "path": "structuredContent.markdown",
+          "tokens_lte": 2000
+        }
+      ]
+    },
+    {
+      "tool": "get_dossier",
+      "as": "sarah",
+      "args": {
+        "topic": "Alex"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.topic_resolution",
+          "equals": "ambiguous"
+        },
+        {
+          "path": "structuredContent.candidates",
+          "length": 2
+        }
+      ]
+    }
+  ],
+  "seed_extra": {
+    "links": [
+      {
+        "id": "lnk_000000000000000000000X0001",
+        "type": "depends_on",
+        "from": "ent_000000000000000000000E0012",
+        "to": "ent_000000000000000000000E0011",
+        "label": null,
+        "valid_from": null,
+        "valid_to": null,
+        "space": "spc_000000000000000000000S0010",
+        "provenance": {
+          "actor": {
+            "kind": "human",
+            "client": "seed",
+            "name": "seed"
+          },
+          "sources": [],
+          "confirmed_by": null
+        },
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      }
+    ],
+    "ids": {
+      "ledger_dep_router": "lnk_000000000000000000000X0001"
+    }
+  },
+  "requires": {
+    "optional_tools": "get_dossier"
+  }
+}

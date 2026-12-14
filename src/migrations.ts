@@ -132,6 +132,14 @@ export const CORE_MIGRATIONS: Migration[] = [
     id: 7, name: "compressed session entries",
     up: (db) => addColumn(db, "lib_entries", "data", "BLOB"),
   },
+  {
+    // Moves from one bulk operation form a review group, confirmed or rejected together (spec §5.4.4.1).
+    id: 8, name: "review groups for bulk moves",
+    up: (db) => {
+      addColumn(db, "pending_moves", "review_group", "TEXT");
+      db.exec("CREATE INDEX IF NOT EXISTS pending_moves_group ON pending_moves (review_group)");
+    },
+  },
 ];
 
 function ensureTable(db: DatabaseSync) {

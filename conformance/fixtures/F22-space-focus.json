@@ -1,0 +1,113 @@
+{
+  "id": "F22",
+  "title": "Space focus",
+  "required": true,
+  "spec": [
+    "6.1",
+    "4.7.6"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "work_only": {
+      "user": "sarah",
+      "granted": [
+        "novapay"
+      ],
+      "default_write_space": "novapay",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "novapay/engineering"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "matched"
+        },
+        {
+          "path": "structuredContent.focus.type",
+          "equals": "space"
+        },
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$novapay_eng"
+        },
+        {
+          "path": "structuredContent.sections[name=rules].items[*].id",
+          "contains": "$rule_eng"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "contains": "$decision_pg"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "contains": "$mobile_status"
+        },
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$rule_scoped"
+        },
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$lisbon_status"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "space:novapay"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "matched"
+        },
+        {
+          "path": "structuredContent.focus.type",
+          "equals": "space"
+        },
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$novapay"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "work_only",
+      "args": {
+        "focus": "space:~/relationship"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "not_found"
+        },
+        {
+          "path": "",
+          "text_not_contains": "Anniversary"
+        }
+      ]
+    }
+  ],
+  "notes": "The scoped rule applies only inside its project, so a brief about the whole space leaves it out. Statuses come from sub-spaces too (novapay/engineering/mobile)."
+}

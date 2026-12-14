@@ -16,5 +16,6 @@ export { identitiesForUser, linkIdentity, type Identity, type OidcProviderConfig
 export { escapeHtml, renderMessage, renderPage } from "./hosted/pages.js";
 export { safeReturn, Sessions, type WebSession } from "./hosted/sessions.js";
 export { pendingFor } from "./hosted/review.js";
+export { type BulkIn, type BulkSelect, selectBulk } from "./write.js";
 export { type Bundle, exportBundle, type ImportReport, importBundle } from "./bundle.js";
 export { diskUse, Library, type LibraryLimits } from "./library/store.js";

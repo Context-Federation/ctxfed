@@ -50,7 +50,7 @@ const loose = z.looseObject({});
 // Unknown parameters are passed through so the core can reject them with invalid_input (§13).
 const schemas = {
   get_context_brief: z.looseObject({
-    focus: z.string().optional().describe("Any ref: repo URL, project, person, trip…; omit for an overview"),
+    focus: z.string().optional().describe("Any ref: repo URL, project, person, trip…, or a space (\"space:novapay/engineering\"); omit for an overview"),
     max_tokens: z.number().int().optional().describe("Upper bound, default 700"),
     include_past_status: z.boolean().optional(),
   }),
@@ -86,6 +86,18 @@ const schemas = {
       description: z.string().optional(), inherit_members: z.boolean().optional(),
     })).optional(),
     moves: z.array(z.object({ ref: z.string(), space: z.string() })).optional(),
+    bulk: z.array(z.looseObject({
+      select: z.looseObject({
+        ids: z.array(z.string()).optional(), space: z.string().optional().describe("Space path; that space only unless include_sub_spaces"),
+        include_sub_spaces: z.boolean().optional(), kinds: z.array(kind).optional(),
+        record_types: z.array(z.enum(["memory", "entity", "link"])).optional(), about: z.string().optional().describe("Entity ref: memories about it"),
+        query: z.string().optional().describe("Selects every record search would return"),
+      }).describe("Needs ids, space or query; all given filters must match"),
+      move_to: z.string().optional().describe("Space path; moves that let more people see a record wait for the person's review"),
+      add_about: z.array(z.string()).optional().describe("Entity refs to file the selected memories under too (tags are entities)"),
+      remove_about: z.array(z.string()).optional().describe("Entity refs to remove; never the main subject (about[0])"),
+      max: z.number().int().optional().describe("Refuse if more records match; default 100, at most 500"),
+    })).optional().describe("Move or re-tag many records at once; try dry_run first to see the count"),
     helpful: z.array(z.string()).optional(),
     space: z.string().optional(),
     source: source.optional(),
@@ -93,6 +105,13 @@ const schemas = {
   }),
   forget: z.looseObject({
     ref: z.string(), mode: z.enum(["end", "delete"]).optional(), cascade: z.boolean().optional(), reason: z.string().optional(),
+  }),
+  get_dossier: z.looseObject({
+    topic: z.string().describe("A person, project, repo or other ref, a space (\"space:novapay\"), or free text"),
+    budget_tokens: z.number().int().optional().describe("Upper bound, default 4000, at most 16000"),
+    spaces: z.array(z.string()).optional().describe("Space paths (subtrees); default all readable"),
+    include_knowledge: z.boolean().optional(),
+    include_past: z.boolean().optional(),
   }),
 };
 
@@ -104,7 +123,8 @@ const DESCRIPTIONS: Record<keyof typeof schemas, string> = {
   get_context_brief: "The user's context brief from Context Federation, the context store their AI tools share: their rules, preferences, people, projects, decisions and current status. Useful at the start of a conversation. Pass focus when the topic is clear.",
   search: "Searches the user's Context Federation store for facts, preferences, decisions, people and projects, for example when they ask what you know or refer to something from earlier. Results include their space and id.",
   get_entity: "Everything the user keeps about one person, project or thing: its current memories and direct links, with ids.",
-  remember: `Saves to the user's Context Federation store, which their connected AI tools share: memories (kinds: ${MEMORY_KINDS.join(", ")}), entities and links, in batches. Useful when the user asks you to remember something or states a preference, rule, fact or decision. Each memory holds one thing about one main subject (first in about); a changed memory is saved with supersedes. Rules written by an assistant wait for the user's confirmation. Per-item results say what was skipped and why. Entity types: ${VOCABULARY.entity_types.join(", ")}. Link types: ${VOCABULARY.link_types.join(", ")}. Can also create sub-spaces, move records and mark memories helpful.`,
+  remember: `Saves to the user's Context Federation store, which their connected AI tools share: memories (kinds: ${MEMORY_KINDS.join(", ")}), entities and links, in batches. Useful when the user asks you to remember something or states a preference, rule, fact or decision. Each memory holds one thing about one main subject (first in about); a changed memory is saved with supersedes. Rules written by an assistant wait for the user's confirmation. Per-item results say what was skipped and why. Entity types: ${VOCABULARY.entity_types.join(", ")}. Link types: ${VOCABULARY.link_types.join(", ")}. Can also create sub-spaces, move records (one by one, or many at once with bulk, which also re-tags memories by adding entities to about) and mark memories helpful.`,
+  get_dossier: "Everything the user's Context Federation store holds about one topic (a person, project, repo, space or free text): status, rules, decisions, facts, links and what they connect to, within a token budget, with ids to cite. Useful when a task needs depth rather than the session-start brief.",
   forget: 'Ends a record in the user\'s Context Federation store when it is no longer true (mode "end", keeps history), or deletes it when the user asks to erase it (mode "delete"). Confirmed rules are ended by the person in the app; to change one, save the new rule with supersedes.',
 };
 
@@ -115,6 +135,7 @@ const TITLES: Record<keyof typeof schemas, string> = {
   get_entity: "Get entity",
   remember: "Remember",
   forget: "Forget",
+  get_dossier: "Get dossier",
 };
 
 const ANNOTATIONS = {
@@ -123,6 +144,7 @@ const ANNOTATIONS = {
   get_entity: { readOnlyHint: true, idempotentHint: true },
   remember: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   forget: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+  get_dossier: { readOnlyHint: true, idempotentHint: true },
 };
 
 /**

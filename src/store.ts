@@ -87,13 +87,15 @@ export class Store {
     return this.db.prepare("SELECT event, client, COUNT(*) AS n FROM usage WHERE at >= ? GROUP BY event, client ORDER BY n DESC").all(since) as never;
   }
 
-  addPendingMove(m: { id: string; record: string; to_space: string; by_user: string; created_at: string }) {
+  /** A move that widens who can see a record, waiting for a person (spec §4.7.4). Moves from one bulk item share a
+   *  review group (§5.4.4.1), so they can be confirmed or rejected together. */
+  addPendingMove(m: { id: string; record: string; to_space: string; by_user: string; created_at: string; review_group?: string | null }) {
     this.db
-      .prepare("INSERT INTO pending_moves (id, record, to_space, by_user, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(m.id, m.record, m.to_space, m.by_user, m.created_at);
+      .prepare("INSERT INTO pending_moves (id, record, to_space, by_user, created_at, review_group) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(m.id, m.record, m.to_space, m.by_user, m.created_at, m.review_group ?? null);
   }
-  pendingMoves(): { id: string; record: string; to_space: string; by_user: string }[] {
-    return this.db.prepare("SELECT id, record, to_space, by_user FROM pending_moves").all() as never;
+  pendingMoves(): { id: string; record: string; to_space: string; by_user: string; review_group: string | null; created_at: string }[] {
+    return this.db.prepare("SELECT id, record, to_space, by_user, review_group, created_at FROM pending_moves ORDER BY created_at, id").all() as never;
   }
   deletePendingMove(id: string) {
     this.db.prepare("DELETE FROM pending_moves WHERE id = ?").run(id);

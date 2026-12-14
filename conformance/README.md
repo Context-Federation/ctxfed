@@ -1,4 +1,4 @@
-# Conformance fixtures (spec v0.2, §12)
+# Conformance fixtures (spec v0.2, §12, and the companion specs)
 
 A conforming server passes every fixture marked `"required": true`. Fixtures test behaviour, not formulas: they never fix a ranking algorithm, rendering wording or token count beyond what the spec says.
 
@@ -13,7 +13,9 @@ python3 conformance/generate.py conformance/fixtures
 | File | Content |
 |---|---|
 | `fixtures/world.json` | The shared seed: users, spaces with members, entities, memories and links. Demo persona Sarah Chen / NovaPay. |
-| `fixtures/Fnn-*.json` | One fixture each, F1–F21 (files `F01`–`F21`), matching the table in spec §12. |
+| `fixtures/Fnn-*.json` | One fixture each, F1–F27 (files `F01`–`F27`), matching the table in spec §12. |
+| `fixtures/knowledge/Knn-*.json` | K1–K10, the [Knowledge Library](../knowledge-library.md) §13. |
+| `fixtures/skills/SKnn-*.json` | SK1–SK8, [Shared Skills](../skills.md) §10. |
 
 ## The seed (`world.json`)
 
@@ -32,7 +34,8 @@ Runners load the seed through a test-only hook, not through MCP, and MUST keep t
 {
   "id": "F1", "title": "…", "required": true, "spec": ["4.6", "6.1"],
   "seed": "world",
-  "seed_extra": { "memories": [ … ] },           // optional, added on top of the seed
+  "seed_extra": { "memories": [ … ], "ids": { … } },   // optional, added on top of the seed
+  "requires": { "capability": "knowledge" },     // optional: applies only to servers that advertise this
   "connections": {
     "sarah": { "user": "sarah", "granted": ["~", "novapay"], "default_write_space": "~",
                "elicitation": false, "trusted_for_rules": false }
@@ -43,6 +46,8 @@ Runners load the seed through a test-only hook, not through MCP, and MUST keep t
 ```
 
 - Each fixture runs on a **fresh** store loaded with the seed.
+- `seed_extra` may hold `entities`, `memories` and `links` (records as in the seed), `sources` (Knowledge Library §3.1 records), and `ids`: symbolic names for the ids it adds, usable as `$name` like the seed's.
+- `requires` names what the server must advertise for the fixture to apply: `{ "capability": "knowledge" | "skills" }` (a companion capability, MCP Spec §5.2), `{ "optional_tools": "get_dossier" }` or `{ "search_modes": "semantic" }`. A server that doesn't advertise it skips the fixture; one that does must pass it when `required` is true.
 - `granted` and `default_write_space` are space paths as that user sees them. `default_write_space` may be `"ask"`.
 - `elicitation: true` means the client supports form elicitation; the step's `elicit_response` is the user's answer.
 - Connection actor: every write is by an `agent` actor, so agent-written rules start as `proposed` unless `trusted_for_rules` is true.
@@ -54,6 +59,8 @@ Runners load the seed through a test-only hook, not through MCP, and MUST keep t
 | `{ "tool": name, "as": conn, "args": {…}, "elicit_response"?: {…}, "capture"?: {var: path}, "expect": [ … ] }` | Call an MCP tool through that connection. |
 | `{ "resource": uri, "as": conn, "expect": [ … ] }` | Read a resource. The result checked is `{ "text": <contents text>, "json": <parsed, if JSON> }`. |
 | `{ "confirm": memId, "by": user, "expect_ok": bool }` | A human confirms a proposed memory through the review UI (§8.1). Test-only hook. |
+| `{ "confirm": skillId, "version": n, "by": user, "expect_ok": bool }` | A human confirms version `n` of a skill (Skills §4). Test-only hook. |
+| `{ "ingest": { "source": srcId, "items": [ … ], "full_listing": bool }, "by": user, "capture"?: {…}, "expect": [ … ] }` | Runs one sync of that source (Knowledge Library §7.2) against a fake upstream that returns `items` as the changes since the cursor, or as the complete listing when `full_listing` is true. An item is `{ item_id, title, mime, version, text }`, or `{ item_id, deleted: true }`. The result checked is the run report (Knowledge Library §7.3) itself, without a `structuredContent` wrapper. Test-only hook. |
 
 The result checked for a tool step is the `CallToolResult`: `{ isError, structuredContent, content }`.
 

@@ -8,6 +8,8 @@ export interface MemoryItem { id: string; kind: Kind; text: string; detail: stri
 export interface EntityItem { id: string; label: string; type: string; space: string; aliases: string[]; description: string | null; memories: number; writable: boolean }
 export interface MemoryDuplicate { similarity: number; items: { id: string; kind: string; text: string; space: string; about: string; updated_at: string }[] }
 export interface Duplicate { reason: string; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
+export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string }
+export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number> }; review_group?: string }
 export interface ReviewItem { id: string; kind: string; text: string; space: string; by: string; at: string }
 export interface GraphData { nodes: { id: string; label: string; type: string; space: string; me: boolean; memories: { id: string; kind: string; text: string; proposed: boolean }[] }[];
   edges: { id: string; source: string; target: string; type: string; implicit?: boolean }[]; spaces: string[]; truncated: boolean }
@@ -48,7 +50,8 @@ export interface LibDevice { id: string; label: string; os: string | null; space
 export const api = {
   upload,
   me: async () => { const m = await call<Me>("/me"); csrf = m.csrf; return m; },
-  brief: () => call<{ markdown: string }>("/brief"),
+  brief: (focus?: string) => call<{ markdown: string }>(`/brief${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`),
+  bulk: (b: { ids: string[]; move_to?: string; add_about?: string[]; remove_about?: string[] }) => call<BulkResult>("/bulk", { method: "POST", body: b }),
   context: (p: { q?: string; kind?: string; space?: string; about?: string } = {}) =>
     call<{ memories: MemoryItem[]; entities: EntityItem[] }>(`/context?${new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][])}`),
   graph: () => call<GraphData>("/graph"),
@@ -58,8 +61,9 @@ export const api = {
   edit: (id: string, b: { text?: string; kind?: Kind; about?: string[] }) => call<{ id: string }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
   end: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
   remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  review: () => call<{ proposed: ReviewItem[]; moves: { id: string; label: string; from: string; to: string }[] }>("/review"),
-  decide: (id: string, action: "confirm" | "reject" | "as_preference") => call<{ ok: true }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action } }),
+  review: () => call<{ proposed: ReviewItem[]; moves: MoveItem[] }>("/review"),
+  decide: (id: string, action: "confirm" | "reject" | "as_preference", except?: string[]) =>
+    call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action, ...(except?.length ? { except } : {}) } }),
   duplicates: () => call<{ suggestions: Duplicate[]; memories: MemoryDuplicate[] }>("/duplicates"),
   keepMemory: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "keep_memory", keep, drop } }),
   merge: (keep: string, drop: string) => call<{ moved: number }>("/duplicates", { method: "POST", body: { action: "merge", keep, drop } }),

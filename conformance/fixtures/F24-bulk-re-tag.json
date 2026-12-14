@@ -1,0 +1,107 @@
+{
+  "id": "F24",
+  "title": "Bulk re-tag",
+  "required": true,
+  "spec": [
+    "5.4.4",
+    "7.4"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "bulk": [
+          {
+            "select": {
+              "ids": [
+                "$router_note"
+              ]
+            },
+            "add_about": [
+              "payments-api"
+            ]
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.bulk[0].retagged",
+          "equals": 1
+        },
+        {
+          "path": "structuredContent.created",
+          "length": 0
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "payments-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.memories[*].id",
+          "contains": "$router_note"
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "edge-router"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.memories[*].id",
+          "contains": "$router_note"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "bulk": [
+          {
+            "select": {
+              "ids": [
+                "$router_note"
+              ]
+            },
+            "remove_about": [
+              "edge-router"
+            ]
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.bulk[0].retagged",
+          "equals": 0
+        },
+        {
+          "path": "structuredContent.bulk[0].skipped.by_code.invalid_input",
+          "equals": 1
+        }
+      ]
+    }
+  ],
+  "notes": "Re-tagging edits about in place, so the memory keeps its id; its main subject (about[0]) can't be removed."
+}

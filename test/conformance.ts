@@ -2,7 +2,7 @@
 // The fixture format is documented in specs/conformance/README.md.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CF } from "../src/cf.js";
+import { CF, extensionBlock } from "../src/cf.js";
 import type { Connection, ElicitResponse } from "../src/types.js";
 import { clock } from "../src/util.js";
 
@@ -15,10 +15,22 @@ interface Step {
   args?: Record<string, Json>; elicit_response?: ElicitResponse; capture?: Record<string, string>; expect?: Assertion[];
 }
 export interface Fixture {
-  id: string; title: string; required: boolean; seed: string; seed_extra?: Record<string, Json[]>;
+  id: string; title: string; required: boolean; seed: string; seed_extra?: Record<string, Json>;
+  requires?: { capability?: string; optional_tools?: string; search_modes?: string };
   connections: Record<string, Omit<Connection, "client">>; steps: Step[];
 }
-export interface Outcome { id: string; title: string; required: boolean; failures: string[] }
+export interface Outcome { id: string; title: string; required: boolean; failures: string[]; skipped?: string }
+
+/** Whether this server advertises what a fixture requires (conformance/README.md, `requires`). */
+export function unmetRequirement(f: Fixture): string | undefined {
+  const r = f.requires;
+  if (!r) return undefined;
+  const ext = extensionBlock() as Record<string, unknown>;
+  if (r.capability && !(r.capability in ext)) return `capability ${r.capability}`;
+  if (r.optional_tools && !((ext.optional_tools as string[] | undefined) ?? []).includes(r.optional_tools)) return `optional tool ${r.optional_tools}`;
+  if (r.search_modes && !((ext.search_modes as string[] | undefined) ?? []).includes(r.search_modes)) return `search mode ${r.search_modes}`;
+  return undefined;
+}
 
 export function loadFixtures(dir = FIXTURE_DIR): Fixture[] {
   return readdirSync(dir).filter((f) => /^F\d+.*\.json$/.test(f)).sort()
@@ -117,13 +129,16 @@ function check(result: Json, a: Assertion, vars: Vars): string | null {
 
 // ---- running --------------------------------------------------------------
 export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome> {
+  const unmet = unmetRequirement(f);
+  if (unmet) return { id: f.id, title: f.title, required: f.required, failures: [], skipped: `needs ${unmet}` };
   const world = JSON.parse(readFileSync(join(dir, `${f.seed}.json`), "utf8"));
   const cf = new CF();
-  cf.loadSeed({ ...world, memories: [...world.memories, ...((f.seed_extra?.memories as never[]) ?? [])],
-                entities: [...world.entities, ...((f.seed_extra?.entities as never[]) ?? [])] });
+  const extra = (k: string) => ((f.seed_extra?.[k] as never[] | undefined) ?? []);
+  cf.loadSeed({ ...world, memories: [...world.memories, ...extra("memories")], entities: [...world.entities, ...extra("entities")],
+                links: [...(world.links ?? []), ...extra("links")] });
   const savedNow = clock.now;
   clock.now = () => new Date(world.now);
-  const vars: Vars = { ...world.ids };
+  const vars: Vars = { ...world.ids, ...((f.seed_extra?.ids as Vars | undefined) ?? {}) };
   const failures: string[] = [];
   try {
     for (const [i, step] of f.steps.entries()) {

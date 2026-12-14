@@ -10,6 +10,7 @@ CREATE INDEX members_user ON members (user);
 CREATE INDEX oauth_codes_connection ON oauth_codes (connection);
 CREATE INDEX oauth_tokens_connection ON oauth_tokens (connection);
 CREATE INDEX oauth_tokens_expires ON oauth_tokens (expires);
+CREATE INDEX pending_moves_group ON pending_moves (review_group);
 CREATE INDEX records_space ON records (space);
 CREATE INDEX records_type_space ON records (type, space);
 CREATE INDEX usage_at ON usage (at);
@@ -33,7 +34,7 @@ CREATE TABLE oauth_codes (hash TEXT PRIMARY KEY, connection TEXT NOT NULL, clien
 CREATE TABLE oauth_connections (id TEXT PRIMARY KEY, json TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT);
 CREATE TABLE oauth_tokens (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, connection TEXT NOT NULL, client_id TEXT NOT NULL, resource TEXT, expires INTEGER NOT NULL, used_at INTEGER);
 CREATE TABLE oauth_txns (id TEXT PRIMARY KEY, json TEXT NOT NULL, expires INTEGER NOT NULL);
-CREATE TABLE pending_moves (id TEXT PRIMARY KEY, record TEXT NOT NULL, to_space TEXT NOT NULL, by_user TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE pending_moves (id TEXT PRIMARY KEY, record TEXT NOT NULL, to_space TEXT NOT NULL, by_user TEXT NOT NULL, created_at TEXT NOT NULL, review_group TEXT);
 CREATE TABLE records (id TEXT PRIMARY KEY, type TEXT NOT NULL, space TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE schema_migrations (namespace TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, applied_at TEXT NOT NULL, PRIMARY KEY (namespace, id));
 CREATE TABLE signin_states (state TEXT PRIMARY KEY, json TEXT NOT NULL, expires INTEGER NOT NULL);

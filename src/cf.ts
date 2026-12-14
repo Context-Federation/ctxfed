@@ -4,6 +4,7 @@ import { active, count } from "./metrics.js";
 import { errorFields, log } from "./log.js";
 import { Access } from "./access.js";
 import { contextBrief } from "./brief.js";
+import { dossier } from "./dossier.js";
 import { Resolver } from "./resolve.js";
 import { search } from "./search.js";
 import { Store } from "./store.js";
@@ -32,8 +33,9 @@ const ALLOWED_ARGS: Record<string, string[]> = {
   get_context_brief: ["focus", "max_tokens", "include_past_status"],
   search: ["query", "focus", "spaces", "kinds", "entity_types", "include_past", "limit", "max_tokens"],
   get_entity: ["ref", "include_past", "max_tokens"],
-  remember: ["entities", "memories", "links", "spaces", "moves", "helpful", "space", "source", "dry_run"],
+  remember: ["entities", "memories", "links", "spaces", "moves", "bulk", "helpful", "space", "source", "dry_run"],
   forget: ["ref", "mode", "cascade", "reason"],
+  get_dossier: ["topic", "budget_tokens", "spaces", "include_knowledge", "include_past"],
 };
 
 export function extensionBlock(sharedSpaces = true) {
@@ -44,6 +46,8 @@ export function extensionBlock(sharedSpaces = true) {
     auto_confirm_kinds: AUTO_CONFIRM_KINDS,
     confirmation: ["review_ui"],
     shared_spaces: sharedSpaces,
+    search_modes: ["lexical"],
+    optional_tools: ["get_dossier"],
   };
 }
 
@@ -128,6 +132,10 @@ export class CF {
           text = [r.summary, ...r.skipped.map((s) => `skipped ${s.path}: ${s.code}: ${s.message}`)].join("\n");
           break;
         }
+        case "get_dossier": {
+          const d = dossier(ctx, args as never);
+          out = d; text = d.markdown; break;
+        }
         case "forget": {
           const f = this.store.tx(() => forget(ctx, args as never));
           out = f; text = f.summary; break;
@@ -207,11 +215,30 @@ export class CF {
    * A human confirms a proposed memory or a pending move (spec §8.1, review UI path).
    * Moves need an editor or owner of both spaces. Rules need an owner (§8.1): a confirmed rule in a shared space reaches
    * every member's AI tools, so an editor can propose one but not confirm it.
+   * A review group id (rvg_…, from a bulk move, §5.4.4.1) confirms every move in it this person may confirm, except
+   * the move or record ids in `except`, which are rejected (kept where they are). True when at least one moved.
    */
-  confirm(byUser: string, id: string): boolean {
+  confirm(byUser: string, id: string, except: string[] = []): boolean {
     const conn: Connection = { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" };
     const access = new Access(this.store, conn);
     const canConfirm = (spaceId: string) => ["editor", "owner"].includes(access.role(byUser, spaceId) ?? "");
+    if (id.startsWith("rvg_")) {
+      const moves = this.store.pendingMoves().filter((m) => m.review_group === id);
+      const allowed = moves.filter((m) => { const r = this.store.get(m.record); return r && canConfirm(r.space) && canConfirm(m.to_space); });
+      if (!allowed.length) return false;
+      let moved = 0;
+      this.store.tx(() => {
+        for (const m of allowed) {
+          if (except.includes(m.id) || except.includes(m.record)) { this.store.deletePendingMove(m.id); continue; }
+          const rec = this.store.get(m.record)!;
+          const type = rec.id.startsWith("ent_") ? "entity" : rec.id.startsWith("mem_") ? "memory" : "link";
+          this.store.put(type, { ...rec, space: m.to_space, updated_at: nowIso() });
+          this.store.deletePendingMove(m.id);
+          moved++;
+        }
+      });
+      return moved > 0;
+    }
     const move = this.store.pendingMoves().find((m) => m.id === id || m.record === id);
     const rec = this.store.get(move ? move.record : id);
     if (!rec) return false;
@@ -235,6 +262,18 @@ export class CF {
       if (old && isCurrent(old) && canConfirm(old.space)) this.store.put("memory", { ...old, valid_to: nowIso(), updated_at: nowIso() });
     });
     return true;
+  }
+
+  /** A person rejects a waiting move, or a whole review group: the records stay where they are. True when any was waiting
+   *  and this person could have confirmed it. */
+  rejectMove(byUser: string, id: string): boolean {
+    const conn: Connection = { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" };
+    const access = new Access(this.store, conn);
+    const canConfirm = (spaceId: string) => ["editor", "owner"].includes(access.role(byUser, spaceId) ?? "");
+    const moves = this.store.pendingMoves().filter((m) => m.id === id || m.record === id || (id.startsWith("rvg_") && m.review_group === id))
+      .filter((m) => { const r = this.store.get(m.record); return (r && canConfirm(r.space) && canConfirm(m.to_space)) || m.by_user === byUser; });
+    this.store.tx(() => { for (const m of moves) this.store.deletePendingMove(m.id); });
+    return moves.length > 0;
   }
 
   /** Test/admin hook: load users, spaces with members, and records, keeping ids. */

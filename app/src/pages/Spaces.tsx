@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, type SpaceInfo } from "../api";
 import { Button, Confirm, inputCls, Notice, Section, spaceName, TypedConfirm } from "../components/ui";
 
@@ -41,6 +42,7 @@ export function Spaces({ onChange }: { onChange: () => void }) {
                 <p className="text-[13px] text-graphite">{s.personal ? "Only you" : `You're ${s.inherited ? "an inherited " : "an "}${s.role}`}</p>
               </div>
               {s.description ? <p className="text-sm text-graphite">{s.description}</p> : null}
+              <p className="mt-1 text-sm"><Link to={`/?focus=${enc(`space:${s.path}`)}`} className="text-iris underline">See its brief</Link></p>
               {s.members ? <Members s={s} act={act} /> : null}
               {s.members && s.role === "owner" && !s.inherited ? (
                 <TypedConfirm word={s.path} title={`Delete ${s.path}?`} action={`Delete ${s.path}`}

@@ -227,6 +227,16 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const id = String(req.params.id);
     const action = (req.body as Record<string, unknown> | undefined)?.action;
     const { proposed, moves } = pendingFor(cf, user);
+    // A review group (one bulk move, spec §5.4.4.1): confirmed or rejected as a whole; `except` lists the moves the
+    // person deselected, which stay where they are.
+    if (id.startsWith("rvg_")) {
+      if (!moves.some((m) => m.group === id)) return fail(res, 404, "Those moves are no longer waiting for review.", "not_found");
+      const except = (req.body as { except?: unknown }).except;
+      const ex = Array.isArray(except) ? except.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
+      if (action === "confirm") { const ok = cf.confirm(user, id, ex); res.json({ ok }); return; }
+      if (action === "reject") { cf.rejectMove(user, id); res.json({ ok: true }); return; }
+      return fail(res, 400, "action is confirm or reject");
+    }
     const rule = proposed.find((p) => p.id === id);
     const move = moves.find((m) => m.id === id);
     if (!rule && !move) return fail(res, 404, "That item is no longer waiting for review.", "not_found");
@@ -250,6 +260,34 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       res.json({ ok: true, id: sc.created?.[0]?.id ?? null }); return;
     }
     fail(res, 400, "action is confirm, reject or as_preference");
+  });
+
+  // Many items at once (spec §5.4.4.1): move to a space and/or file under more people or projects. Same rules as an
+  // AI tool's bulk call: moves that let more people see something wait for review.
+  router.post("/bulk", json, async (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === "string") : [];
+    if (!ids.length) return fail(res, 400, "Select something first.");
+    if (ids.length > 500) return fail(res, 400, "At most 500 at a time.");
+    const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 20) : []);
+    const item: Record<string, unknown> = { select: { ids }, max: ids.length };
+    if (typeof b.move_to === "string" && b.move_to) item.move_to = b.move_to;
+    if (strs(b.add_about).length) item.add_about = strs(b.add_about);
+    if (strs(b.remove_about).length) item.remove_about = strs(b.remove_about);
+    const r = await tool(res, "remember", { bulk: [item], ...(b.dry_run === true ? { dry_run: true } : {}) });
+    const sc = (r.structuredContent ?? {}) as { bulk?: Record<string, unknown>[]; skipped?: { message: string }[] };
+    if (r.isError) return fail(res, 400, String(r.content?.[0]?.text ?? "Couldn't do that.").replace(/^[a-z_]+: /, ""));
+    if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
+    res.json(sc.bulk?.[0] ?? {});
+  });
+
+  router.get("/dossier", async (req, res) => {
+    const topic = typeof req.query.topic === "string" ? req.query.topic.trim().slice(0, 500) : "";
+    if (!topic) return fail(res, 400, "Say what it's about.");
+    const budget = Number(req.query.budget ?? 4000);
+    const r = await tool(res, "get_dossier", { topic, budget_tokens: Number.isInteger(budget) ? budget : 4000 });
+    if (r.isError) return fail(res, 400, String(r.content?.[0]?.text ?? "Couldn't do that.").replace(/^[a-z_]+: /, ""));
+    res.json(r.structuredContent);
   });
 
   router.get("/timeline", (req, res) => {

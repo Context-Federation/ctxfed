@@ -194,4 +194,32 @@ describe("security review", () => {
     expect(cf.store.members().filter((m) => m.user !== "sarah")).toEqual([]);
     server.close();
   });
+
+  it("moves and tags in bulk; a move others would see waits as one group, confirmed with some kept back", async () => {
+    const { cf, sarah, rob, api, close } = await setup();
+    createSharedSpace(cf, { path: "team", owner: "sarah" });
+    const { addMember } = await import("../src/hosted/accounts.js");
+    addMember(cf, "team", "rob", "reader");
+    const ctx = (await api(sarah, "/context")).body;
+    const ids = ctx.memories.filter((m: { kind: string }) => m.kind !== "rule").map((m: { id: string }) => m.id);
+    const apollo = ctx.entities.find((e: { label: string }) => e.label === "Apollo").id;
+    const tag = await api(sarah, "/bulk", { method: "POST", body: { ids, add_about: [apollo] } });
+    expect(tag.body).toMatchObject({ matched: 2, retagged: 1 });   // the status is already about Apollo
+    expect((await api(sarah, "/bulk", { method: "POST", body: { ids: [] } })).status).toBe(400);
+    expect((await api(rob, "/bulk", { method: "POST", body: { ids, move_to: "~" } })).body).toMatchObject({ matched: 0, skipped: { by_code: { not_found: 2 } } });
+    const move = await api(sarah, "/bulk", { method: "POST", body: { ids, move_to: "team" } });
+    expect(move.body).toMatchObject({ matched: 2, moved: { done: 0, proposed: 2 } });
+    const group = move.body.review_group as string;
+    const review = (await api(sarah, "/review")).body;
+    expect(review.moves.filter((m: { group?: string }) => m.group === group)).toHaveLength(2);
+    expect((await api(rob, `/review/${group}`, { method: "POST", body: { action: "confirm" } })).status).toBe(404);
+    expect((await api(sarah, `/review/${group}`, { method: "POST", body: { action: "confirm", except: [review.moves[0].id] } })).body).toEqual({ ok: true });
+    const after = (await api(sarah, "/context")).body.memories.filter((m: { id: string }) => ids.includes(m.id)).map((m: { space: string }) => m.space).sort();
+    expect(after).toEqual(["team", "~"]);
+    const dossier = await api(sarah, `/dossier?topic=${encodeURIComponent("space:team")}`);
+    expect(dossier.body.topic).toMatchObject({ kind: "space", space: "team" });
+    const brief = await api(sarah, `/brief?focus=${encodeURIComponent("space:team")}`);
+    expect(brief.body.markdown).toContain("## Focus: team");
+    close();
+  });
 });

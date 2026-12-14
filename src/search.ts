@@ -18,28 +18,57 @@ const KIND_LABEL: Record<MemoryKind, string> = {
   rule: "Rule", preference: "Preference", fact: "Fact", decision: "Decision", status: "Status", handoff: "Next",
 };
 
-export function search(ctx: Ctx, args: {
+export interface SearchArgs {
   query: string; focus?: string; spaces?: string[]; kinds?: MemoryKind[]; entity_types?: string[];
   include_past?: boolean; limit?: number; max_tokens?: number;
-}) {
-  const { access, store, resolver } = ctx;
-  if (typeof args.query !== "string" || !args.query.trim()) throw new CFError("invalid_input", "query is required");
+}
+export type SearchHit = { score: number; space: string; result: Record<string, unknown>; text: string; updated: string };
+
+/** Readable spaces, narrowed to the given subtrees (a `spaces` filter, as in search). */
+export function spaceFilter(ctx: Ctx, paths?: string[]): Set<string> {
+  const { access } = ctx;
+  if (!paths?.length) return new Set(access.readable);
+  const spaces = new Set<string>();
+  for (const p of paths) {
+    const s = typeof p === "string" ? access.byPath(p) : undefined;
+    if (!s || !access.readable.has(s.id)) throw new CFError("forbidden_space", `Space "${p}" is not readable through this connection`);
+    for (const id of access.readable) if (access.isDescendantOrSelf(id, s.id)) spaces.add(id);
+  }
+  return spaces;
+}
+
+export function search(ctx: Ctx, args: SearchArgs) {
   const limit = Math.min(Math.max(args.limit ?? 8, 1), 25);
   const maxTokens = args.max_tokens ?? 1500;
+  const hits = searchHits(ctx, args);
+  const results: Record<string, unknown>[] = [];
+  let used = 0, truncated = hits.length > limit;
+  for (const h of hits.slice(0, limit)) {
+    const cost = estimateTokens(h.text) + 8;
+    if (used + cost > maxTokens) { truncated = true; break; }
+    used += cost;
+    results.push({ ...h.result, score: Math.round(h.score * 100) / 100 });
+  }
+  // The hidden count must not depend on the query (§4.7.3): a per-query count would let a connection limited to some
+  // spaces learn, keyword by keyword, what the user's other spaces contain. It is the brief's figure: current memories
+  // in spaces the user can read but this connection isn't granted.
+  const hidden = ctx.store.memories(ctx.access.ungranted).filter((m) => isCurrent(m)).length;
+  return { results, truncated, hidden: { count: hidden } };
+}
+
+/** Every record search would return for the query, best first, without the limit or token budget (a bulk `query`
+ *  selection uses this too, spec §5.4.4.1). */
+export function searchHits(ctx: Ctx, args: SearchArgs): SearchHit[] {
+  const { access, store, resolver } = ctx;
+  if (typeof args.query !== "string" || !args.query.trim()) throw new CFError("invalid_input", "query is required");
   if (args.kinds?.some((k) => !MEMORY_KINDS.includes(k))) throw new CFError("invalid_input", "unknown kind in kinds");
 
-  let spaces = new Set(access.readable);
-  if (args.spaces?.length) {
-    spaces = new Set();
-    for (const p of args.spaces) {
-      const s = access.byPath(p);
-      if (!s || !access.readable.has(s.id)) throw new CFError("forbidden_space", `Space "${p}" is not readable through this connection`);
-      for (const id of access.readable) if (access.isDescendantOrSelf(id, s.id)) spaces.add(id);
-    }
-  }
-  const focus = args.focus ? resolver.entity(args.focus) : undefined;
+  const spaces = spaceFilter(ctx, args.spaces);
+  // The focus may be an entity or a whole space (§6.1); a space boosts records in its subtree and its parents.
+  const focus = args.focus ? resolver.focus(args.focus) : undefined;
   const focusEnt = focus?.ok ? focus.entity : undefined;
-  const focusChain = focusEnt ? access.chain(focusEnt.space) : [];
+  const focusSpace = focus?.ok ? focus.space : undefined;
+  const focusChain = focusEnt ? access.chain(focusEnt.space) : focusSpace ? access.chain(focusSpace.id) : [];
 
   const raw = fold(args.query);
   const qTokens = [...new Set(tokens(raw))];
@@ -65,8 +94,7 @@ export function search(ctx: Ctx, args: {
     return score;
   };
 
-  type Hit = { score: number; space: string; result: Record<string, unknown>; text: string; updated: string };
-  const hits: Hit[] = [];
+  const hits: SearchHit[] = [];
 
   const scoreEntity = (e: Entity) => {
     let s = overlap([e.label, e.slug ?? "", ...e.aliases, e.description ?? ""].join(" "));
@@ -83,6 +111,7 @@ export function search(ctx: Ctx, args: {
     return s;
   };
   const boost = (space: string, about: string[] = [], scope: string[] = []) => {
+    if (focusSpace) return access.isDescendantOrSelf(space, focusSpace.id) ? 2 : focusChain.includes(space) ? 1 : 0;
     if (!focusEnt) return 0;
     if (about.includes(focusEnt.id) || scope.includes(focusEnt.id)) return 2;
     return focusChain.includes(space) ? 1 : 0;
@@ -141,17 +170,5 @@ export function search(ctx: Ctx, args: {
 
   // Best match first; among equals, the most recently updated (newer information tends to be the one that's true now).
   hits.sort((x, y) => y.score - x.score || y.updated.localeCompare(x.updated) || String((x.result.record as { id: string }).id).localeCompare(String((y.result.record as { id: string }).id)));
-  const results: Record<string, unknown>[] = [];
-  let used = 0, truncated = hits.length > limit;
-  for (const h of hits.slice(0, limit)) {
-    const cost = estimateTokens(h.text) + 8;
-    if (used + cost > maxTokens) { truncated = true; break; }
-    used += cost;
-    results.push({ ...h.result, score: Math.round(h.score * 100) / 100 });
-  }
-  // The hidden count must not depend on the query (§4.7.3): a per-query count would let a connection limited to some
-  // spaces learn, keyword by keyword, what the user's other spaces contain. It is the brief's figure: current memories
-  // in spaces the user can read but this connection isn't granted.
-  const hidden = store.memories(access.ungranted).filter((m) => isCurrent(m)).length;
-  return { results, truncated, hidden: { count: hidden } };
+  return hits;
 }

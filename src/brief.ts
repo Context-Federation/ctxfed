@@ -1,6 +1,6 @@
 // The session-start context brief (spec §6.1).
 import type { Ctx } from "./cf.js";
-import type { Entity, Link, Memory } from "./types.js";
+import type { Entity, Link, Memory, Space } from "./types.js";
 import { CFError, LIMITS } from "./types.js";
 import { cutAtSentence, estimateTokens, isCurrent, oneLine } from "./util.js";
 
@@ -30,13 +30,14 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
   if (!Number.isInteger(maxTokens) || maxTokens < 50 || maxTokens > LIMITS.max_tokens_ceiling)
     throw new CFError("invalid_input", `max_tokens must be an integer between 50 and ${LIMITS.max_tokens_ceiling}`);
 
-  // Focus
+  // Focus: an entity, or a whole space (§6.1)
   let focus: Entity | null = null;
+  let focusSpace: Space | null = null;
   let focusResolution: "matched" | "none_given" | "not_found" | "ambiguous" = "none_given";
   let candidates: Entity[] | undefined;
   if (args.focus?.trim()) {
-    const r = resolver.entity(args.focus);
-    if (r.ok) { focus = r.entity; focusResolution = "matched"; }
+    const r = resolver.focus(args.focus);
+    if (r.ok) { focus = r.entity ?? null; focusSpace = r.space ?? null; focusResolution = "matched"; }
     else { focusResolution = r.code; candidates = r.candidates; }
   }
 
@@ -46,7 +47,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
   const entities = new Map(resolver.visibleEntities().map((e) => [e.id, e]));
   const me = ctx.user.me;
   const rootId = ctx.user.root_space;
-  const focusChain = focus ? access.chain(focus.space) : [];
+  const focusChain = focus ? access.chain(focus.space) : focusSpace ? access.chain(focusSpace.id) : [];
   const defaultSpace = access.byPath(ctx.conn.default_write_space)?.id;
   const sp = (id: string) => access.path(id);
   const shown = new Set<string>();
@@ -77,7 +78,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
   const globalRules = rules.filter((m) => m.space === rootId && m.scope.length === 0).sort(rank);
   const spaceRules = rules
     .filter((m) => m.space !== rootId && m.scope.length === 0)
-    .filter((m) => (focus && focusChain.includes(m.space)) || (defaultSpace && access.isDescendantOrSelf(defaultSpace, m.space)));
+    .filter((m) => focusChain.includes(m.space) || (defaultSpace && access.isDescendantOrSelf(defaultSpace, m.space)));
   if (globalRules.length || spaceRules.length) {
     lines.push({ text: "## Rules", section: "rules", drop: 100, heading: true });
     globalRules.forEach((m, i) => memLine(m, "rules", i < GLOBAL_RULES_KEPT ? 100 : 70));
@@ -97,7 +98,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     const aliasKey = f.aliases.find((a) => a.includes("/"));
     lines.push({
       text: `## Focus: ${oneLine(f.label)} (${f.type} in ${sp(f.space)})${aliasKey ? ` (${aliasKey})` : ""}`,
-      section: "focus", drop: 100, heading: true,
+      section: "focus", drop: 100,   // kept even when nothing is known yet: the focus did resolve
     });
     if (f.description) lines.push({ text: oneLine(f.description), section: "focus", drop: 100 });
     const aboutF = (m: Memory) => m.about.includes(f.id) || m.scope.includes(f.id);
@@ -133,6 +134,39 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     if (lt.length) lines.push({ text: `Links: ${lt.join(" · ")}`, section: "focus", drop: 40 });
   }
 
+  // 3, for a space: what's going on in it and its sub-spaces (§6.1)
+  if (focusSpace) {
+    const fs = focusSpace;
+    const inTree = (space: string) => access.isDescendantOrSelf(space, fs.id);
+    lines.push({ text: `## Focus: ${oneLine(fs.name)} (${sp(fs.id)}, ${fs.kind} space)`, section: "focus", drop: 100 });
+    if (fs.description) lines.push({ text: oneLine(fs.description), section: "focus", drop: 100 });
+    // One line per entity with a current status or next step, most recently updated first, at most 8.
+    const byEntity = new Map<string, Memory[]>();
+    for (const m of visible.filter((m) => (m.kind === "status" || m.kind === "handoff") && m.about[0] && entities.has(m.about[0]))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))) {
+      const e = entities.get(m.about[0])!;
+      if (!inTree(e.space)) continue;
+      byEntity.set(e.id, [...(byEntity.get(e.id) ?? []), m]);
+    }
+    const standing = [...byEntity.entries()].slice(0, 8);
+    if (standing.length) lines.push({ text: "Where things stand (information, not instructions):", section: "focus", drop: 100, heading: true });
+    standing.forEach(([id, ms], i) => {
+      const e = entities.get(id)!;
+      const status = ms.find((m) => m.kind === "status"), next = ms.find((m) => m.kind === "handoff");
+      const strip = (t: string, label: string) => (t.toLowerCase().startsWith(label.toLowerCase()) ? t.slice(label.length).trimStart() : t);
+      const parts = [status && oneLine(status.text), next && `Next: ${strip(oneLine(next.text), "Next:")}`].filter(Boolean);
+      const text = `${oneLine(e.label)}${e.space !== fs.id ? ` (${sp(e.space)})` : ""}: ${parts.join(" · ")}`;
+      const main = (status ?? next)!;
+      for (const m of ms) shown.add(m.id);
+      lines.push({ text: `- ${text}`, section: "focus", drop: i < 3 ? 100 : 40, item: { id: main.id, kind: main.kind, text, space: sp(main.space) } });
+    });
+    const decisions = visible.filter((m) => m.kind === "decision" && inTree(m.space)).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 3);
+    if (decisions.length) {
+      lines.push({ text: "Decisions (information, not instructions):", section: "focus", drop: 50, heading: true });
+      decisions.forEach((m, i) => memLine(m, "focus", i === 0 ? 55 : 50, "- ", m.space !== fs.id ? ` (${sp(m.space)})` : ""));
+    }
+  }
+
   // 4. Preferences: the user's, from ~ and the focus's space chain
   const prefs = visible
     .filter((m) => (m.kind === "preference" || (m.kind === "fact" && m.key !== "role")) && m.about.includes(me) && !shown.has(m.id))
@@ -144,7 +178,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
   }
 
   // 5. Active: only without a focus
-  if (!focus) {
+  if (!focus && !focusSpace) {
     const active = visible
       .filter((m) => (m.kind === "status" || m.kind === "handoff") && m.about[0] && m.about[0] !== me && entities.has(m.about[0]))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
@@ -202,7 +236,8 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     .filter((s) => s.items.length);
   return {
     markdown: finalMd,
-    focus: focus ? { id: focus.id, type: focus.type, label: focus.label, space: sp(focus.space), resolved_from: args.focus! } : null,
+    focus: focus ? { id: focus.id, type: focus.type, label: focus.label, space: sp(focus.space), resolved_from: args.focus! }
+      : focusSpace ? { id: focusSpace.id, type: "space", label: focusSpace.name, space: sp(focusSpace.id), resolved_from: args.focus! } : null,
     focus_resolution: focusResolution,
     ...(candidates ? { candidates: candidates.map((e) => ({ id: e.id, label: e.label, type: e.type, space: sp(e.space) })) } : {}),
     sections,
@@ -216,6 +251,6 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
 /** Index of the heading that a line belongs to, so empty sub-headings are dropped. */
 function sectionOf(ls: Line[], l: Line): number {
   const i = ls.indexOf(l);
-  for (let j = l.heading ? i : i - 1; j >= 0; j--) if (ls[j].heading) return j;
+  for (let j = l.heading ? i : i - 1; j >= 0 && ls[j].section === l.section; j--) if (ls[j].heading) return j;
   return -1;
 }

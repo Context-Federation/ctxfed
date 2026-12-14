@@ -42,7 +42,8 @@ export function pendingFor(cf: CF, user: string) {
     if (!rec || !canConfirm(rec.space) || !canConfirm(mv.to_space)) return [];
     const r = rec as { id: string; text?: string; label?: string };
     const label = r.text ?? r.label ?? r.id;
-    return [{ id: mv.id, record: rec.id, label, from: access.path(rec.space), to: access.path(mv.to_space), by: mv.by_user }];
+    return [{ id: mv.id, record: rec.id, label, from: access.path(rec.space), to: access.path(mv.to_space), by: mv.by_user,
+              ...(mv.review_group ? { group: mv.review_group } : {}) }];
   });
   return { proposed, moves, conn };
 }

@@ -86,6 +86,46 @@ test.describe("context", () => {
   });
 });
 
+test.describe("bulk and space focus", () => {
+  test("select several items, file them under a project, then move them to a shared space through one review", async ({ app, world }) => {
+    await nav(app, "Context");
+    await app.getByRole("button", { name: "Select" }).click();
+    await app.getByLabel("Select: Prefers Go for backend services.").check();
+    await app.getByLabel("Select: Vegetarian; doesn't eat fish either.").check();
+    const bar = app.getByRole("region", { name: "Selected items" });
+    await expect(bar.getByText("2 selected")).toBeVisible();
+    await bar.getByLabel("Also about").selectOption({ label: "Apollo" });
+    await bar.getByRole("button", { name: "Tag 2" }).click();
+    await expect(app.getByText("Filed 2 under Apollo.")).toBeVisible();
+    const veg = () => world.cf.store.get(world.ids.veg) as { about: string[]; space: string };
+    expect(veg().about).toContain(world.ids.apollo);
+
+    await app.getByRole("button", { name: "Select" }).click();
+    await app.getByLabel("Select: Prefers Go for backend services.").check();
+    await app.getByLabel("Select: Vegetarian; doesn't eat fish either.").check();
+    await bar.getByLabel("Move to").selectOption("novapay");
+    await bar.getByRole("button", { name: "Move 2" }).click();
+    await expect(app.getByText(/2 wait for review/)).toBeVisible();
+
+    await nav(app, "Review");
+    await expect(app.getByText("Move 2 items from Only you to novapay")).toBeVisible();
+    await app.getByRole("checkbox", { name: "Vegetarian; doesn't eat fish either." }).uncheck();
+    await app.getByRole("button", { name: "Move 1" }).click();
+    await expect(app.getByText("Moved 1. Kept 1 where it was.")).toBeVisible();
+    const spaceOf = (id: string) => world.cf.store.get(id)!.space;
+    expect(spaceOf(world.ids.go)).not.toBe(spaceOf(world.ids.veg));
+    expect(world.cf.store.pendingMoves()).toHaveLength(0);
+  });
+
+  test("Home shows the brief for one space", async ({ app }) => {
+    await app.getByLabel("Brief for").selectOption("novapay");
+    await expect(app.getByRole("heading", { name: "What your AI tools read about novapay" })).toBeVisible();
+    await expect(app.getByText(/Focus: novapay/)).toBeVisible();
+    await expect(app.getByText(/Deploys go out Tuesdays and Thursdays only/)).toBeVisible();
+    await expect(app).toHaveURL(/focus=space%3Anovapay/);
+  });
+});
+
 test.describe("review", () => {
   test("confirm a rule; it reaches the brief", async ({ app }) => {
     await nav(app, "Review");

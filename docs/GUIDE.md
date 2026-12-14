@@ -110,9 +110,10 @@ can be uploaded on the Chats page. Format: [the session library spec](https://gi
 | Path | What it does |
 |---|---|
 | `src/cf.ts` | Per-request context, tool dispatch, `get_entity`, resources, human confirmation |
-| `src/brief.ts` | `get_context_brief` (spec §6.1): sections, rule precedence, budget |
+| `src/brief.ts` | `get_context_brief` (spec §6.1): sections, rule precedence, a space as the focus, budget |
+| `src/dossier.ts` | `get_dossier` (§5.4.6): everything about one entity, space or text, within a budget, with citations |
 | `src/search.ts` | `search` (§6.2): lexical ranking with identifier, decision and focus boosts |
-| `src/write.ts` | `remember` and `forget` (§7): merges, slots, proposed rules, moves |
+| `src/write.ts` | `remember` and `forget` (§7): merges, slots, proposed rules, moves, bulk moves and re-tags (§5.4.4.1) |
 | `src/access.ts` | Spaces, roles with inheritance, restricted sub-spaces, grants (§4.7) |
 | `src/secrets.ts` | Secrets guard (§8.3) |
 | `src/mcp.ts` | MCP server: tools, resources, prompts, elicitation |

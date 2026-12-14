@@ -128,6 +128,8 @@ export const LIMITS = {
   max_detail_chars: 8000,
   max_tokens_ceiling: 4000,
   max_space_depth: 8,
+  max_bulk_records: 500,
+  max_dossier_tokens: 16000,
 };
 export const AUTO_CONFIRM_KINDS: MemoryKind[] = ["preference", "fact", "decision", "status", "handoff"];
 export const SPEC_VERSION = "0.2";

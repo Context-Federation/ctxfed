@@ -17,15 +17,17 @@ async function connect(opts: { elicitPick?: string; defaultSpace?: string } = {}
 }
 
 describe("MCP surface", () => {
-  it("sends instructions under 4,000 characters and the five tools with annotations", async () => {
+  it("sends instructions under 4,000 characters and the six tools with annotations", async () => {
     expect(INSTRUCTIONS.length).toBeLessThan(4000);
     const c = await connect();
     expect(c.getInstructions()).toBe(INSTRUCTIONS);
     const { tools } = await c.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["forget", "get_context_brief", "get_entity", "remember", "search"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["forget", "get_context_brief", "get_dossier", "get_entity", "remember", "search"]);
+    expect(tools.find((t) => t.name === "get_dossier")!.annotations?.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === "forget")!.annotations?.destructiveHint).toBe(true);
     expect(tools.every((t) => t.outputSchema)).toBe(true);
-    expect(c.getServerCapabilities()?.experimental?.["dev.contextfederation/context"]).toMatchObject({ spec_version: "0.2" });
+    expect(c.getServerCapabilities()?.experimental?.["dev.contextfederation/context"]).toMatchObject({
+      spec_version: "0.2", optional_tools: ["get_dossier"], search_modes: ["lexical"], limits: { max_bulk_records: 500, max_dossier_tokens: 16000 } });
   });
 
   it("remembers and briefs end to end", async () => {
@@ -47,6 +49,32 @@ describe("MCP surface", () => {
     expect(md).toContain("Prefers metric units.");
     expect(md).not.toContain("pressure-treated");
     expect(md).toContain("1 pending review");
+  });
+
+  it("moves and re-tags in bulk, and gathers a dossier, end to end", async () => {
+    const c = await connect();
+    await c.callTool({ name: "remember", arguments: {
+      spaces: [{ name: "Garden", parent: "~" }],
+      entities: [{ handle: "#p", type: "project", label: "Garden shed" }, { handle: "#w", type: "concept", label: "Woodwork" },
+                 { handle: "#s", type: "organization", label: "Timber yard" }, { handle: "#o", type: "person", label: "Olaf" }],
+      links: [{ type: "related_to", from: "#p", to: "#s" }, { type: "works_at", from: "#o", to: "#s" }],
+      memories: [{ kind: "decision", text: "Use larch cladding for the shed.", detail: "It lasts without treatment.", about: ["#p"] },
+                 { kind: "fact", text: "The shed door is 90 cm wide.", about: ["#p"] }] } });
+    const dry = await c.callTool({ name: "remember", arguments: { dry_run: true, bulk: [{ select: { about: "Garden shed", space: "~" }, move_to: "~/garden", add_about: ["Woodwork"] }] } });
+    expect((dry.structuredContent as { bulk: unknown[] }).bulk[0]).toMatchObject({ matched: 2, moved: { done: 2, proposed: 0 }, retagged: 2 });
+    const r = await c.callTool({ name: "remember", arguments: { bulk: [{ select: { about: "Garden shed", space: "~" }, move_to: "~/garden", add_about: ["Woodwork"] }] } });
+    expect(r.structuredContent).toMatchObject({ ok: true, bulk: [{ path: "/bulk/0", matched: 2, moved: { done: 2, proposed: 0 }, retagged: 2 }] });
+    const d = await c.callTool({ name: "get_dossier", arguments: { topic: "Garden shed", budget_tokens: 600 } });
+    const sc = d.structuredContent as { topic_resolution: string; sections: { name: string; items: { id: string }[] }[]; citations: unknown[]; estimated_tokens: number };
+    expect(sc.topic_resolution).toBe("matched");
+    expect(sc.sections.map((s) => s.name)).toEqual(["entity", "memories", "links", "second_hop"]);
+    expect(sc.citations).toHaveLength(2);
+    expect(sc.estimated_tokens).toBeLessThanOrEqual(600);
+    const md = (d.content as { text: string }[])[0].text;
+    expect(md).toContain("Use larch cladding for the shed. (why: It lasts without treatment.)");
+    expect(md).toContain("Olaf (person) via Timber yard (works_at)");
+    const space = await c.callTool({ name: "get_context_brief", arguments: { focus: "space:~/garden" } });
+    expect(space.structuredContent).toMatchObject({ focus_resolution: "matched", focus: { type: "space", space: "~/garden" } });
   });
 
   it("rejects unknown parameters with invalid_input as a tool error", async () => {

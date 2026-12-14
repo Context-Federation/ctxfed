@@ -19,8 +19,14 @@ Usage:
   ctxfed confirm <id>...                Confirm proposed items (you, a human, at the terminal)
   ctxfed reject <id>...                 Delete proposed items
   ctxfed end <id>...                    End items, confirmed rules included (they stay in history)
-  ctxfed brief [--focus <ref>]          Print the context brief
+  ctxfed brief [--focus <ref>]          Print the context brief (a focus can be a space: --focus space:~/travel)
   ctxfed search <query>                 Search your context
+  ctxfed dossier <topic> [--budget 4000]
+                                        Everything about one person, project, space ("space:~/travel") or text
+  ctxfed move <id>... --to <space> [--dry-run]
+                                        Move many items at once (moves others would see wait for review)
+  ctxfed tag <id>... --with <entity> [--remove] [--dry-run]
+                                        File memories under another person or project too (or no longer)
   ctxfed serve [--http]                 Run the MCP server (stdio, or HTTP on 127.0.0.1)
   ctxfed rules-file [--for claude|codex | --file <path>] [--check]
                                         Write confirmed rules into an agent instructions file (experimental, OQ-11)
@@ -73,7 +79,7 @@ function parse(argv: string[]) {
     if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
-      else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description", "url", "label", "every", "tool", "session", "cwd"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
+      else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description", "url", "label", "every", "tool", "session", "cwd", "budget", "to", "with"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
       else flags[k] = true;
     } else pos.push(a);
   }
@@ -171,7 +177,10 @@ async function main() {
       const moves = cf.store.pendingMoves();
       if (!proposed.length && !moves.length) { console.log("Nothing waiting for review."); return; }
       for (const m of proposed) console.log(`${m.id}  ${m.kind.padEnd(10)} ${ctx.access.path(m.space).padEnd(14)} ${m.text}`);
-      for (const m of moves) console.log(`${m.record}  move       → ${ctx.access.path(m.to_space)}`);
+      for (const m of moves.filter((m) => !m.review_group)) console.log(`${m.record}  move       → ${ctx.access.path(m.to_space)}`);
+      const groups = new Map<string, typeof moves>();
+      for (const m of moves.filter((m) => m.review_group)) groups.set(m.review_group!, [...(groups.get(m.review_group!) ?? []), m]);
+      for (const [g, ms] of groups) console.log(`${g}  move ${ms.length} items → ${ctx.access.path(ms[0].to_space)} (confirm or reject them together)`);
       console.log("\nConfirm with: ctxfed confirm <id>   Reject with: ctxfed reject <id>");
       return;
     }
@@ -183,6 +192,10 @@ async function main() {
     case "reject": {
       const { cf, connection } = openLocal(db);
       for (const id of rest) {
+        if (id.startsWith("rvg_") || id.startsWith("mov_") || cf.store.pendingMoves().some((m) => m.record === id)) {
+          console.log(`${cf.rejectMove("local", id) ? "✓ kept where it was" : "✗ not waiting"}  ${id}`);
+          continue;
+        }
         const r = await cf.callTool({ ...connection, client: "cli" }, "forget", { ref: id, mode: "delete" });
         console.log(`${r.isError ? "✗" : "✓ deleted"}  ${id}`);
       }
@@ -206,6 +219,32 @@ async function main() {
       const { cf, connection } = openLocal(db);
       const r = await cf.callTool({ ...connection, client: "cli" }, "search", { query: rest.join(" ") });
       console.log(r.content[0].text);
+      return;
+    }
+    case "dossier": {
+      const { cf, connection } = openLocal(db);
+      const r = await cf.callTool({ ...connection, client: "cli" }, "get_dossier",
+        { topic: rest.join(" "), ...(typeof flags.budget === "string" ? { budget_tokens: Number(flags.budget) } : {}) });
+      console.log(r.content[0].text);
+      if (r.isError) process.exitCode = 1;
+      return;
+    }
+    case "move":
+    case "tag": {
+      if (!rest.length) throw new Error(`Usage: ctxfed ${cmd} <id>... ${cmd === "move" ? "--to <space>" : "--with <entity> [--remove]"}`);
+      const item: Record<string, unknown> = { select: { ids: rest }, max: Math.min(Math.max(rest.length, 1), 500) };
+      if (cmd === "move") {
+        if (typeof flags.to !== "string") throw new Error("Say where: --to <space>, e.g. --to ~/travel");
+        item.move_to = flags.to;
+      } else {
+        if (typeof flags.with !== "string") throw new Error("Say what to file them under: --with <entity>");
+        item[flags.remove ? "remove_about" : "add_about"] = [flags.with];
+      }
+      const { cf, connection } = openLocal(db);
+      const r = await cf.callTool({ ...connection, client: "cli" }, "remember", { bulk: [item], ...(flags["dry-run"] ? { dry_run: true } : {}) });
+      console.log(r.content[0].text);
+      for (const w of (r.structuredContent as { warnings?: { message: string }[] }).warnings ?? []) console.log(w.message);
+      if (r.isError || (r.structuredContent as { ok?: boolean }).ok === false) process.exitCode = 1;
       return;
     }
     case "rules-file": {

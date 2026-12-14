@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, type Me } from "../api";
 import { Markdown } from "../components/Markdown";
-import { Notice } from "../components/ui";
+import { Notice, spaceName } from "../components/ui";
 import { Assistant } from "../components/Assistant";
 import { FirstRun } from "../components/FirstRun";
 
@@ -10,9 +10,14 @@ import { FirstRun } from "../components/FirstRun";
 export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
   const [brief, setBrief] = useState<string | null>(null);
   const [error, setError] = useState("");
+  // The brief for everything, or for one space ("what's going on in novapay?"): ?focus=space:<path>.
+  const [params, setParams] = useSearchParams();
+  const focus = params.get("focus") ?? "";
+  const focusSpace = focus.startsWith("space:") ? focus.slice(6) : "";
   // The brief as the AI reads it, minus the plumbing meant only for tools (save targets, ids, review URLs).
-  useEffect(() => { api.brief().then((b) => setBrief(b.markdown.split("\n")
-    .filter((l) => !/^Spaces you can save to:/.test(l.trim()) && !/^_.*_$/.test(l.trim())).join("\n")), (e: Error) => setError(e.message)); }, []);
+  const loadBrief = () => api.brief(focus || undefined).then((b) => setBrief(b.markdown.split("\n")
+    .filter((l) => !/^Spaces you can save to:/.test(l.trim()) && !/^_.*_$/.test(l.trim())).join("\n")), (e: Error) => setError(e.message));
+  useEffect(() => { setBrief(null); void loadBrief(); }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
   const firstName = me.label.split(" ")[0];
   const fresh = me.counts.memories < 3;
 
@@ -47,13 +52,19 @@ export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
         </Notice></div>
       ) : null}
 
-      <Assistant me={me} onChange={() => { onChange?.(); api.brief().then((b) => setBrief(b.markdown.split("\n").filter((l) => !/^Spaces you can save to:/.test(l.trim()) && !/^_.*_$/.test(l.trim())).join("\n")), () => undefined); }} />
+      <Assistant me={me} onChange={() => { onChange?.(); void loadBrief(); }} />
 
       <section aria-labelledby="brief-h" className="mt-10">
         <div className="flex items-baseline justify-between gap-4">
-          <h2 id="brief-h" className="text-[15px] font-semibold">What your AI tools read first</h2>
-          <span className="text-[13px] text-graphite">at the start of every conversation</span>
+          <h2 id="brief-h" className="text-[15px] font-semibold">{focusSpace ? `What your AI tools read about ${spaceName(focusSpace)}` : "What your AI tools read first"}</h2>
+          <span className="text-[13px] text-graphite">{focusSpace ? "when a conversation is about this space" : "at the start of every conversation"}</span>
         </div>
+        {me.spaces.length > 1 ? (
+          <label className="mt-3 flex flex-wrap items-center gap-2 text-sm font-medium">Brief for
+            <select value={focusSpace} onChange={(e) => { const next = new URLSearchParams(params); if (e.target.value) next.set("focus", `space:${e.target.value}`); else next.delete("focus"); setParams(next, { replace: true }); }}
+              className="min-h-11 rounded-md border border-rule bg-sheet px-3 py-1 font-normal text-ink sm:min-h-9">
+              <option value="">Everything</option>{me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}
+            </select></label>) : null}
         <article className="mt-3 rounded-sm border border-rule bg-sheet px-6 py-7 font-serif text-[18px] leading-[1.6] sm:px-10 sm:py-9
                             shadow-[0_1px_0_var(--color-rule),0_6px_0_-3px_var(--color-sheet),0_7px_0_-3px_var(--color-rule)]">
           {error ? <p className="font-sans text-sm text-danger">{error}</p>

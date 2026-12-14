@@ -7,6 +7,20 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- A space as the brief's focus (spec §6.1): `focus: "space:novapay/engineering"`, or the bare path when no entity
+  matches. The brief shows where things stand across the space and its sub-spaces, its recent decisions and the rules
+  that apply there. Home has a "Brief for" picker, and each space on Spaces links to its brief.
+- `remember.bulk` (spec §5.4.4.1): select records by ids, space (and sub-spaces), kinds, record types, subject or a
+  search query, then move them and/or file memories under more entities, in place. Moves that let more people see
+  something wait as one review group, confirmed or rejected together on Review, where single items can be left out.
+  `dry_run` returns the counts first. In the app: Select on Context, then Move to or Also about. In the terminal:
+  `ctxfed move <id>... --to <space>` and `ctxfed tag <id>... --with <entity>`. JSON API: `POST /api/v1/bulk`.
+- `get_dossier` (spec §5.4.6, optional tool, advertised in `optional_tools`): everything about one entity, space or
+  piece of text within a token budget (default 4000, at most 16000), measured with the brief's estimator: state,
+  scoped rules, decisions and facts, links with their status, and a bounded second hop, with every memory cited.
+  `ctxfed dossier <topic>` and `GET /api/v1/dossier`. Knowledge passages come with the knowledge library.
+- Conformance fixtures F22 to F25 and F27; the runner understands `requires` and skips F26 (semantic search).
+- `selectBulk` for products that need to check a bulk item before it runs (plan limits).
 - Listed in the official MCP Registry as `io.github.Context-Federation/ctxfed`: `server.json` (the npm package and the
   hosted connector), `mcpName` in package.json, and a workflow that publishes on each version tag with GitHub OIDC.
 - Every MCP tool has a title. `glama.json` lets the maintainers claim the Glama listing.

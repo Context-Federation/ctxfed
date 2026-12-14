@@ -2,10 +2,11 @@
 import type { Ctx } from "./cf.js";
 import { isId } from "./resolve.js";
 import { findSecret } from "./secrets.js";
-import type { Entity, ErrorCode, Link, Memory, MemoryKind, Provenance, Source, Space } from "./types.js";
+import type { AnyRecord, Entity, ErrorCode, Link, Memory, MemoryKind, Provenance, RecordType, Source, Space } from "./types.js";
 import { AUTO_CONFIRM_KINDS, CFError, isConfirmedRule, LIMITS, MEMORY_KINDS, PERSON_CLIENTS } from "./types.js";
 import type { DatabaseSync } from "node:sqlite";
 import { count } from "./metrics.js";
+import { searchHits } from "./search.js";
 import { similarity } from "./text.js";
 import { isCurrent, newId, normText, nowIso } from "./util.js";
 
@@ -43,9 +44,80 @@ interface MemoryIn {
 }
 interface LinkIn { type: string; from: string; to: string; label?: string; valid_from?: string; valid_to?: string; space?: string; source?: Source }
 interface SpaceIn { handle?: string; name: string; slug?: string; parent: string; description?: string; inherit_members?: boolean }
+export interface BulkSelect {
+  ids?: string[]; space?: string; include_sub_spaces?: boolean; kinds?: MemoryKind[];
+  record_types?: RecordType[]; about?: string; query?: string;
+}
+export interface BulkIn { select: BulkSelect; move_to?: string; add_about?: string[]; remove_about?: string[]; max?: number }
 export interface RememberIn {
   entities?: EntityIn[]; memories?: MemoryIn[]; links?: LinkIn[]; spaces?: SpaceIn[];
-  moves?: { ref: string; space: string }[]; helpful?: string[]; space?: string; source?: Source; dry_run?: boolean;
+  moves?: { ref: string; space: string }[]; bulk?: BulkIn[]; helpful?: string[]; space?: string; source?: Source; dry_run?: boolean;
+}
+
+const RECORD_TYPES: RecordType[] = ["memory", "entity", "link"];
+const typeOfId = (id: string): RecordType => (id.startsWith("ent_") ? "entity" : id.startsWith("mem_") ? "memory" : "link");
+
+/**
+ * The records a bulk item selects (spec §5.4.4.1): current records matching every given filter, in writable spaces.
+ * Readable records in other spaces are counted as forbidden_space, ids that match no readable record as not_found.
+ * Throws a CFError for a selection that can't run (bad filter, unreadable space, unknown entity). Read-only, so
+ * products can use it to check a bulk item before it runs (plan limits, for example).
+ */
+export function selectBulk(ctx: Ctx, sel: BulkSelect): { records: AnyRecord[]; skipped: Record<string, number> } {
+  const { access, store, resolver } = ctx;
+  if (!sel || typeof sel !== "object") throw new CFError("invalid_input", "select is required");
+  const known = ["ids", "space", "include_sub_spaces", "kinds", "record_types", "about", "query"];
+  const unknown = Object.keys(sel).filter((k) => !known.includes(k));
+  if (unknown.length) throw new CFError("invalid_input", `Unknown select fields: ${unknown.join(", ")}`, { unknown_parameters: unknown });
+  const hasIds = Array.isArray(sel.ids) && sel.ids.length > 0;
+  if (!hasIds && !sel.space && !sel.query) throw new CFError("invalid_input", "select needs ids, space or query");
+  if (sel.ids !== undefined && (!Array.isArray(sel.ids) || sel.ids.some((x) => typeof x !== "string") || sel.ids.length > LIMITS.max_bulk_records))
+    throw new CFError("invalid_input", `ids must be at most ${LIMITS.max_bulk_records} strings`);
+  if (sel.kinds?.some((k) => !MEMORY_KINDS.includes(k))) throw new CFError("invalid_input", "unknown kind in kinds");
+  if (sel.record_types?.some((t) => !RECORD_TYPES.includes(t))) throw new CFError("invalid_input", "record_types are memory, entity and link");
+  if (sel.query !== undefined && (typeof sel.query !== "string" || !sel.query.trim())) throw new CFError("invalid_input", "query must be text");
+
+  // kinds and about select memories only.
+  let types = new Set<RecordType>(sel.record_types?.length ? sel.record_types : RECORD_TYPES);
+  if (sel.kinds?.length || sel.about) types = new Set([...types].filter((t) => t === "memory"));
+  let spaces = new Set(access.readable);
+  if (sel.space) {
+    const s = access.byPath(sel.space);
+    if (!s || !access.readable.has(s.id)) throw new CFError("forbidden_space", `Space "${sel.space}" is not readable through this connection`);
+    spaces = new Set([...access.readable].filter((id) => (sel.include_sub_spaces ? access.isDescendantOrSelf(id, s.id) : id === s.id)));
+  }
+  const about = sel.about ? resolver.entityOrThrow(sel.about).id : undefined;
+  const skipped: Record<string, number> = {};
+  const skip = (code: string) => { skipped[code] = (skipped[code] ?? 0) + 1; };
+
+  let candidates: AnyRecord[];
+  if (hasIds) {
+    candidates = [];
+    for (const id of [...new Set(sel.ids)]) {
+      const r = store.get(id);
+      if (!r || !access.readable.has(r.space) || !isCurrent(r as Memory)) { skip("not_found"); continue; }
+      candidates.push(r);
+    }
+  } else {
+    candidates = [...types].flatMap((t) => store.list<AnyRecord>(t, spaces)).filter((r) => isCurrent(r as Memory));
+  }
+  const queryIds = sel.query
+    ? new Set(searchHits(ctx, { query: sel.query, ...(sel.kinds?.length ? { kinds: sel.kinds } : {}) }).map((h) => (h.result.record as { id: string }).id))
+    : undefined;
+  const records: AnyRecord[] = [];
+  for (const r of candidates) {
+    const type = typeOfId(r.id);
+    if (!types.has(type) || !spaces.has(r.space)) continue;
+    if (type === "memory") {
+      const m = r as Memory;
+      if (sel.kinds?.length && !sel.kinds.includes(m.kind)) continue;
+      if (about && !m.about.includes(about)) continue;
+    }
+    if (queryIds && !queryIds.has(r.id)) continue;
+    if (!access.writable.has(r.space)) { skip("forbidden_space"); continue; }
+    records.push(r);
+  }
+  return { records, skipped };
 }
 
 class Skip extends Error {
@@ -87,9 +159,9 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
   const report = {
     created: [] as Record<string, unknown>[], updated: [] as Record<string, unknown>[], merged: [] as Record<string, unknown>[],
     moved: [] as Record<string, unknown>[], ended: [] as Record<string, unknown>[], skipped: [] as Record<string, unknown>[],
-    warnings: [] as { path: string; message: string }[],
+    warnings: [] as { path: string; message: string }[], bulk: [] as Record<string, unknown>[],
   };
-  const total = ["entities", "memories", "links", "spaces", "moves"].reduce((n, k) => n + ((input as Record<string, unknown[]>)[k]?.length ?? 0), 0);
+  const total = ["entities", "memories", "links", "spaces", "moves", "bulk"].reduce((n, k) => n + ((input as Record<string, unknown[]>)[k]?.length ?? 0), 0);
   if (total > LIMITS.max_batch_items) throw new CFError("limit_exceeded", `At most ${LIMITS.max_batch_items} items per call`);
 
   const handles = new Map<string, string>();
@@ -129,6 +201,20 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     if (typeof v !== "string") return;
     const hit = findSecret(v);
     if (hit) throw new Skip("secret_detected", `Field "${field}" looks like a credential (${hit}); not saved`);
+  };
+  /** Moves a record (§4.7.4): at once, or proposed when more people would see it, then confirmed by a person (§8.1). */
+  const moveRecord = (rec: AnyRecord, to: Space, reviewGroup?: string): "done" | "proposed" => {
+    const users = ctx.allUsers();
+    const before = access.audience(rec.space, users), after = access.audience(to.id, users);
+    if ([...after].some((u) => !before.has(u))) {
+      // One waiting move per record and destination: asking again doesn't queue it twice.
+      const dup = store.pendingMoves().find((m) => m.record === rec.id && m.to_space === to.id && m.by_user === ctx.conn.user);
+      if (dup) store.deletePendingMove(dup.id);
+      store.addPendingMove({ id: newId("mov"), record: rec.id, to_space: to.id, by_user: ctx.conn.user, created_at: now, review_group: reviewGroup ?? null });
+      return "proposed";
+    }
+    store.put(typeOfId(rec.id), { ...rec, space: to.id, updated_at: now });
+    return "done";
   };
   const end = (m: Memory, reason: "slot_replaced" | "superseded") => {
     store.put("memory", { ...m, valid_to: now, updated_at: now });
@@ -312,17 +398,64 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     if (!access.writable.has(rec.space)) throw new Skip("forbidden_space", `Space "${access.path(rec.space)}" is not writable`);
     const to = targetSpace(path, it.space);
     const from = access.path(rec.space);
-    const users = ctx.allUsers();
-    const before = access.audience(rec.space, users), after = access.audience(to.id, users);
-    const widening = [...after].some((u) => !before.has(u));
-    if (widening) {
-      store.addPendingMove({ id: newId("mov"), record: rec.id, to_space: to.id, by_user: ctx.conn.user, created_at: now });
-      report.moved.push({ path, id: rec.id, from, to: access.path(to.id), state: "proposed" });
-    } else {
-      const type = rec.id.startsWith("ent_") ? "entity" : rec.id.startsWith("mem_") ? "memory" : "link";
-      store.put(type, { ...rec, space: to.id, updated_at: now });
-      report.moved.push({ path, id: rec.id, from, to: access.path(to.id), state: "done" });
+    const state = moveRecord(rec, to);
+    report.moved.push({ path, id: rec.id, from, to: access.path(to.id), state });
+  }));
+
+  // bulk (§5.4.4.1): one selection, then a move and/or a re-tag of every selected record
+  (input.bulk ?? []).forEach((it, i) => run(`/bulk/${i}`, undefined, () => {
+    const path = `/bulk/${i}`;
+    if (!it || typeof it !== "object") throw new Skip("invalid_input", "Each bulk item is an object with select");
+    const unknown = Object.keys(it).filter((k) => !["select", "move_to", "add_about", "remove_about", "max"].includes(k));
+    if (unknown.length) throw new Skip("invalid_input", `Unknown bulk fields: ${unknown.join(", ")}`);
+    const max = it.max ?? 100;
+    if (!Number.isInteger(max) || max < 1 || max > LIMITS.max_bulk_records) throw new Skip("invalid_input", `max must be between 1 and ${LIMITS.max_bulk_records}`);
+    const isRefs = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string") && v.length <= 20);
+    if (!isRefs(it.add_about) || !isRefs(it.remove_about)) throw new Skip("invalid_input", "add_about and remove_about are lists of at most 20 entity refs");
+    const retag = !!(it.add_about?.length || it.remove_about?.length);
+    if (!it.move_to && !retag) throw new Skip("invalid_input", "A bulk item needs move_to, add_about or remove_about");
+    const to = it.move_to ? targetSpace(path, it.move_to) : undefined;
+    const add = (it.add_about ?? []).map((r) => ref(r, to?.id ?? ctx.user.root_space, "add_about").id);
+    const remove = (it.remove_about ?? []).map((r) => ref(r, to?.id ?? ctx.user.root_space, "remove_about").id);
+    const { records, skipped } = selectBulk(ctx, it.select);
+    if (records.length > max)
+      throw new CFError("limit_exceeded", `${records.length} records match, more than max (${max}). Narrow the selection, or raise max up to ${LIMITS.max_bulk_records}.`, { details: { matched: records.length } });
+    const skip = (code: string) => { skipped[code] = (skipped[code] ?? 0) + 1; };
+    const entry = { path, matched: records.length, moved: { done: 0, proposed: 0 }, retagged: 0,
+                    skipped: { count: 0, by_code: skipped }, review_group: undefined as string | undefined,
+                    sample_ids: records.slice(0, 50).map((r) => r.id), truncated: false };
+    const group = newId("rvg");
+    let listed = 0;
+    const list = (arr: Record<string, unknown>[], x: Record<string, unknown>) => { if (listed < 50) { arr.push(x); listed++; } else entry.truncated = true; };
+    for (const rec0 of records) {
+      // Re-tag first (in place, §7.4), then move: a proposed move leaves the record where it is until confirmed.
+      let rec = rec0;
+      if (retag) {
+        if (!rec.id.startsWith("mem_")) { if (!to) skip("invalid_input"); }
+        else {
+          const m = rec as Memory;
+          if (remove.includes(m.about[0])) { skip("invalid_input"); continue; }   // the main subject stays
+          const about = [...m.about.filter((a) => !remove.includes(a)), ...add.filter((a) => !m.about.includes(a))];
+          const uniq = [...new Set(about)];
+          if (JSON.stringify(uniq) !== JSON.stringify(m.about)) {
+            rec = { ...m, about: uniq, updated_at: now };
+            store.put("memory", rec);
+            entry.retagged++;
+            list(report.updated, { path, id: m.id, changed: ["about"] });
+          }
+        }
+      }
+      if (to && rec.space !== to.id) {
+        const state = moveRecord(rec, to, group);
+        entry.moved[state]++;
+        list(report.moved, { path, id: rec.id, from: access.path(rec.space), to: access.path(to.id), state });
+      }
     }
+    entry.skipped.count = Object.values(skipped).reduce((a, b) => a + b, 0);
+    if (entry.moved.proposed && !input.dry_run) entry.review_group = group;
+    if (entry.skipped.count) report.warnings.push({ path, message: `${entry.skipped.count} selected record${entry.skipped.count === 1 ? " was" : "s were"} left unchanged: ${Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(", ")}.` });
+    if (entry.moved.proposed) report.warnings.push({ path, message: `${entry.moved.proposed} move${entry.moved.proposed === 1 ? "" : "s"} would let more people see ${entry.moved.proposed === 1 ? "a record, so it waits" : "records, so they wait"} for the person to confirm${input.dry_run ? "" : ` (review group ${group})`}.` });
+    report.bulk.push(Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined)));
   }));
 
   // helpful (§7.6)
@@ -332,18 +465,28 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     store.put("memory", { ...m, usage: { helpful_count: m.usage.helpful_count + 1, last_helpful_at: now } });
   }));
 
-  const n = (k: keyof typeof report, kind?: string) => report[k].filter((x) => !kind || (x as { kind?: string }).kind === kind).length;
+  // Bulk items are summed up per item below, not per record.
+  const n = (k: keyof typeof report, kind?: string) => report[k]
+    .filter((x) => (!kind || (x as { kind?: string }).kind === kind) && !String((x as { path?: string }).path ?? "").startsWith("/bulk/")).length;
   const parts = [
     n("created") && `created ${[["memory", "memories"], ["entity", "entities"], ["link", "links"], ["space", "spaces"]].map(([k, p]) => n("created", k) ? `${n("created", k)} ${n("created", k) === 1 ? k.replace("memory", "memory").replace("entity", "entity") : p}` : "").filter(Boolean).join(", ")}`,
     n("updated") && `updated ${n("updated")}`, n("merged") && `merged ${n("merged")}`, n("moved") && `moved ${n("moved")}`,
     n("ended") && `ended ${n("ended")}`, n("skipped") && `skipped ${n("skipped")}`,
+    ...report.bulk.map((b) => {
+      const x = b as { path: string; matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number } };
+      const what = [x.moved.done && `moved ${x.moved.done}`, x.moved.proposed && `${x.moved.proposed} moves waiting for review`,
+                    x.retagged && `re-tagged ${x.retagged}`, x.skipped.count && `left ${x.skipped.count} unchanged`].filter(Boolean).join(", ");
+      return `${x.path.slice(1)}: ${x.matched} selected${what ? `, ${what}` : ""}`;
+    }),
   ].filter(Boolean);
   const pending = ctx.pendingReviewCount();
+  const { bulk, ...rest } = report;
   return {
     ok: report.skipped.length === 0,
     summary: (input.dry_run ? "dry run: " : "") + (parts.join("; ") || "nothing to do"),
-    ...report,
-    ...(pending ? { pending_review: { count: pending } } : {}),
+    ...rest,
+    ...(input.bulk?.length ? { bulk } : {}),
+    ...(pending ? { pending_review: { count: pending, ...(ctx.reviewUrl ? { url: ctx.reviewUrl } : {}) } } : {}),
   };
 }
 

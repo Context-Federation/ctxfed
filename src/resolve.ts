@@ -1,7 +1,7 @@
 // Ref resolution (spec §7.2) and repo-key normalisation (§4.6).
 import type { Access } from "./access.js";
 import type { Store } from "./store.js";
-import type { Entity } from "./types.js";
+import type { Entity, Space } from "./types.js";
 import { CFError } from "./types.js";
 import { isCurrent } from "./util.js";
 
@@ -31,6 +31,12 @@ export interface ResolveOptions {
 
 export type Resolution =
   | { ok: true; entity: Entity }
+  | { ok: false; code: "not_found" | "ambiguous"; candidates?: Entity[]; suggestions?: string[] };
+
+/** What a brief's or a dossier's focus resolved to (spec §6.1): an entity or a space. */
+export type FocusResolution =
+  | { ok: true; entity: Entity; space?: undefined }
+  | { ok: true; space: Space; entity?: undefined }
   | { ok: false; code: "not_found" | "ambiguous"; candidates?: Entity[]; suggestions?: string[] };
 
 export class Resolver {
@@ -81,6 +87,26 @@ export class Resolver {
     }
     if (!hits.length) return { ok: false, code: "not_found", suggestions: this.suggest(low, all) };
     return this.pick(hits, opts);
+  }
+
+  /**
+   * A focus (spec §6.1): "space:<path or id>" tries only spaces; anything else is an entity ref first, and a space
+   * only when no entity matches and it is exactly a readable space's path or id. Unreadable spaces are not found.
+   */
+  focus(ref: string): FocusResolution {
+    const r = ref.trim();
+    const readableSpace = (p: string) => {
+      const s = this.access.byPath(p.trim());
+      return s && this.access.readable.has(s.id) ? s : undefined;
+    };
+    if (/^space:/i.test(r)) {
+      const s = readableSpace(r.slice(6));
+      return s ? { ok: true, space: s } : { ok: false, code: "not_found", suggestions: [] };
+    }
+    const e = this.entity(r);
+    if (e.ok || e.code === "ambiguous") return e;
+    const s = readableSpace(r);
+    return s ? { ok: true, space: s } : e;
   }
 
   /** Like entity(), but throws a CFError. */

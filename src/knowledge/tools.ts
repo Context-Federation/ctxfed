@@ -185,7 +185,16 @@ export async function searchKnowledge(ctx: Ctx, k: Knowledge, args: SearchKnowle
       scored.push({ row: c.row, score: s });
     }
     scored.sort((a, b) => b.score - a.score || a.row - b.row);
-    if (k.semantic) scored = await fuse(scored, await k.semantic.rank(args.query, sp, CANDIDATES), new Set(chunks.map((c) => c.row)), ctx, k, spaces, docFilter);
+  }
+  // Semantic retrieval over the same readable (and filtered) chunks, fused with the lexical ranking (MCP Spec §6.2.1).
+  // It runs even when no word matched; if it can't answer, the lexical answer stands.
+  let semanticWarning: string | undefined;
+  if (k.semantic && sp.length && (!docFilter || docFilter.size)) {
+    try {
+      scored = fuse(scored, await k.semantic.rank(args.query, sp, CANDIDATES, docFilter ? [...docFilter] : undefined), k, spaces, docFilter);
+    } catch (e) {
+      semanticWarning = `Answered by words only: semantic search is unavailable (${(e as Error).message}).`;
+    }
   }
 
   // Per-document cap, limit, then the token budget (whole results; a single result too long is cut at a sentence).
@@ -230,21 +239,23 @@ export async function searchKnowledge(ctx: Ctx, k: Knowledge, args: SearchKnowle
   const usedSources = new Set(results.map((r) => ((r.document as { source: { id: string } }).source.id)));
   const stale = notCurrent([...usedSources].map((id) => srcById.get(id)).filter((s): s is KnowledgeSource => !!s));
   const text = results.length ? lines.join("\n") : "No passages found.";
-  return { out: { results, truncated, hidden: { count: hidden }, ...(stale.length ? { sources_not_current: stale } : {}) }, text: withHidden(text, hidden) };
+  return { out: { results, truncated, hidden: { count: hidden }, ...(stale.length ? { sources_not_current: stale } : {}),
+                  ...(semanticWarning ? { warnings: [{ code: "semantic_unavailable", message: semanticWarning }] } : {}) },
+           text: withHidden(text, hidden) + (semanticWarning ? `\n_${semanticWarning}_` : "") };
 }
 
 const withHidden = (text: string, hidden: number) =>
   hidden ? `${text}\n_${hidden} document${hidden === 1 ? " is" : "s are"} in spaces not granted to this connection, so ${hidden === 1 ? "it wasn't" : "they weren't"} searched._` : text;
 
-/** Reciprocal rank fusion of the lexical ranking with a semantic one, over readable chunks only. Exact identifier
- *  matches (scored ≥ 10 lexically) stay on top. */
-async function fuse(lexical: { row: number; score: number }[], semantic: { chunk: number; score: number }[], _seen: Set<number>,
-                    _ctx: Ctx, k: Knowledge, spaces: Set<string>, docFilter?: Set<string>) {
+/** Reciprocal rank fusion of the lexical ranking with a semantic one (weights 1.0 and 0.8, k = 60), over readable
+ *  chunks only. Exact identifier matches (scored ≥ 10 lexically) stay on top. */
+function fuse(lexical: { row: number; score: number }[], semantic: { chunk: number; score: number }[],
+              k: Knowledge, spaces: Set<string>, docFilter?: Set<string>) {
   const readable = new Set(k.chunkRows(semantic.map((s) => s.chunk)).filter((c) => spaces.has(k.document(c.doc)?.space ?? "") && (!docFilter || docFilter.has(c.doc))).map((c) => c.row));
   const score = new Map<number, number>();
   const exact = new Set(lexical.filter((l) => l.score >= 10).map((l) => l.row));
   lexical.forEach((l, i) => score.set(l.row, (score.get(l.row) ?? 0) + 1 / (60 + i + 1)));
-  semantic.filter((s) => readable.has(s.chunk)).sort((a, b) => b.score - a.score).forEach((s, i) => score.set(s.chunk, (score.get(s.chunk) ?? 0) + 1 / (60 + i + 1)));
+  semantic.filter((s) => readable.has(s.chunk)).sort((a, b) => b.score - a.score).forEach((s, i) => score.set(s.chunk, (score.get(s.chunk) ?? 0) + 0.8 / (60 + i + 1)));
   return [...score.entries()].map(([row, s]) => ({ row, score: (exact.has(row) ? 10 : 0) + s * 100 }))
     .sort((a, b) => b.score - a.score || a.row - b.row);
 }

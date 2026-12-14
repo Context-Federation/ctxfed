@@ -31,5 +31,5 @@ export function openLocal(dbPath = defaultDbPath()) {
     user: "local", granted: ["~"], default_write_space: process.env.CF_DEFAULT_SPACE ?? "~",
     elicitation: true, trusted_for_rules: process.env.CF_TRUST_RULES === "1", client: process.env.CF_CLIENT ?? "local",
   };
-  return { cf, connection };
+  return { cf, connection, dbPath };
 }

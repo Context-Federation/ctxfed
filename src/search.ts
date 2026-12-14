@@ -22,7 +22,11 @@ export interface SearchArgs {
   query: string; focus?: string; spaces?: string[]; kinds?: MemoryKind[]; entity_types?: string[];
   include_past?: boolean; limit?: number; max_tokens?: number;
 }
-export type SearchHit = { score: number; space: string; result: Record<string, unknown>; text: string; updated: string };
+export type SearchHit = {
+  score: number; space: string; result: Record<string, unknown>; text: string; updated: string;
+  /** The record's id; its lexical score without boosts (0: no word matched); an exact identifier match; the focus boost. */
+  id: string; lex: number; exact: boolean; boost: number;
+};
 
 /** Readable spaces, narrowed to the given subtrees (a `spaces` filter, as in search). */
 export function spaceFilter(ctx: Ctx, paths?: string[]): Set<string> {
@@ -38,9 +42,13 @@ export function spaceFilter(ctx: Ctx, paths?: string[]): Set<string> {
 }
 
 export function search(ctx: Ctx, args: SearchArgs) {
+  return page(ctx, args, searchHits(ctx, args));
+}
+
+/** The limit and the token budget over ranked hits, and the hidden count. */
+function page(ctx: Ctx, args: SearchArgs, hits: SearchHit[]) {
   const limit = Math.min(Math.max(args.limit ?? 8, 1), 25);
   const maxTokens = args.max_tokens ?? 1500;
-  const hits = searchHits(ctx, args);
   const results: Record<string, unknown>[] = [];
   let used = 0, truncated = hits.length > limit;
   for (const h of hits.slice(0, limit)) {
@@ -56,9 +64,41 @@ export function search(ctx: Ctx, args: SearchArgs) {
   return { results, truncated, hidden: { count: hidden } };
 }
 
+/** Where semantic ranking comes from (src/embeddings/index.ts). */
+export interface RecordRanker {
+  rankRecords(query: string, candidates: Map<string, string>, limit?: number): Promise<{ ok: true; hits: { id: string; score: number }[] } | { ok: false; reason: string }>;
+}
+
+/**
+ * Hybrid search (spec §6.2.1): the lexical ranking fused with a semantic one by reciprocal rank fusion. Both rank the
+ * same candidates: current, readable records that pass every filter, selected before any scoring. Exact identifier
+ * matches stay first; a semantic-only result must pass the ranker's similarity floor. If the semantic side can't
+ * answer, the answer is lexical with a warning.
+ */
+export async function hybridSearch(ctx: Ctx, args: SearchArgs, ranker: RecordRanker) {
+  const all = searchHits(ctx, args, { all: true });
+  const lexical = all.filter((h) => h.lex > 0);
+  const candidates = new Map(all.filter((h) => (h.result.record as { kind: string }).kind !== "link").map((h) => [h.id, h.updated]));
+  const sem = candidates.size ? await ranker.rankRecords(args.query, candidates, 50) : { ok: true as const, hits: [] };
+  if (!sem.ok) {
+    return { ...page(ctx, args, lexical), warnings: [{ code: "semantic_unavailable", message: `Answered by words only: semantic search is unavailable (${sem.reason}).` }] };
+  }
+  const byId = new Map(all.map((h) => [h.id, h]));
+  const fused = new Map<string, number>();
+  lexical.forEach((h, i) => fused.set(h.id, 1.0 / (60 + i + 1)));
+  sem.hits.forEach((x, i) => { if (byId.has(x.id)) fused.set(x.id, (fused.get(x.id) ?? 0) + 0.8 / (60 + i + 1)); });
+  const hits = [...fused.entries()].map(([id, f]) => {
+    const h = byId.get(id)!;
+    return { ...h, score: (h.exact ? 100 : 0) + 60 * f + 0.05 * h.boost };
+  });
+  hits.sort((x, y) => y.score - x.score || y.updated.localeCompare(x.updated) || x.id.localeCompare(y.id));
+  return page(ctx, args, hits);
+}
+
 /** Every record search would return for the query, best first, without the limit or token budget (a bulk `query`
- *  selection uses this too, spec §5.4.4.1). */
-export function searchHits(ctx: Ctx, args: SearchArgs): SearchHit[] {
+ *  selection uses this too, spec §5.4.4.1: words only). With `all`, also the candidates no word matched (`lex` 0),
+ *  for semantic ranking: still only current, readable records that pass every filter. */
+export function searchHits(ctx: Ctx, args: SearchArgs, opts: { all?: boolean } = {}): SearchHit[] {
   const { access, store, resolver } = ctx;
   if (typeof args.query !== "string" || !args.query.trim()) throw new CFError("invalid_input", "query is required");
   if (args.kinds?.some((k) => !MEMORY_KINDS.includes(k))) throw new CFError("invalid_input", "unknown kind in kinds");
@@ -125,13 +165,14 @@ export function searchHits(ctx: Ctx, args: SearchArgs): SearchHit[] {
       // Records scoped to other projects are excluded unless the query names them (§6.2).
       if (focusEnt && m.scope.length && !m.scope.includes(focusEnt.id) && !m.scope.some((id) => overlap(labelOf.get(id)?.label ?? ""))) continue;
       const s = scoreMemory(m);
-      if (s <= 0) continue;
+      if (s <= 0 && !opts.all) continue;
       if (!spaces.has(m.space)) continue;
       const detail = m.detail ? ` (why: ${oneLine(m.detail)})` : "";
       const rendered = `${KIND_LABEL[m.kind]}: ${oneLine(m.text)}${detail}${m.state === "proposed" ? " (proposed)" : ""}${m.valid_to && !isCurrent(m) ? ` (ended ${m.valid_to.slice(0, 10)})` : ""}`;
       const subject = labelOf.get(m.about[0]);
+      const b = boost(m.space, m.about, m.scope);
       hits.push({
-        score: s + boost(m.space, m.about, m.scope), space: m.space, text: rendered, updated: m.updated_at,
+        score: s + b, space: m.space, text: rendered, updated: m.updated_at, id: m.id, lex: Math.max(s, 0), exact: false, boost: b,
         result: {
           record: { kind: "memory", id: m.id }, rendered, space: access.path(m.space),
           ...(subject ? { entity: { id: subject.id, type: subject.type, label: subject.label, ...(subject.slug ? { slug: subject.slug } : {}) } } : {}),
@@ -146,11 +187,12 @@ export function searchHits(ctx: Ctx, args: SearchArgs): SearchHit[] {
       if (!includePast && !isCurrent(e)) continue;
       if (args.entity_types?.length && !args.entity_types.includes(e.type)) continue;
       const s = scoreEntity(e);
-      if (s <= 0) continue;
+      if (s <= 0 && !opts.all) continue;
       if (!spaces.has(e.space)) continue;
       const rendered = `${oneLine(e.label)} (${e.type})${e.description ? `: ${oneLine(e.description)}` : ""}`;
+      const b = boost(e.space, [e.id]);
       hits.push({
-        score: s + boost(e.space, [e.id]), space: e.space, text: rendered, updated: e.updated_at,
+        score: s + b, space: e.space, text: rendered, updated: e.updated_at, id: e.id, lex: Math.max(s, 0), exact: s >= 10, boost: b,
         result: { record: { kind: "entity", id: e.id }, rendered, space: access.path(e.space),
                   entity: { id: e.id, type: e.type, label: e.label, ...(e.slug ? { slug: e.slug } : {}) } },
       });
@@ -163,7 +205,7 @@ export function searchHits(ctx: Ctx, args: SearchArgs): SearchHit[] {
       const via = `${a.label} ${l.type} → ${b.label}`;
       const s = overlap(`${via} ${l.type.replace(/_/g, " ")}`) * 0.5;
       if (s < 1) continue;
-      hits.push({ score: s, space: l.space, text: via, updated: l.updated_at,
+      hits.push({ score: s, space: l.space, text: via, updated: l.updated_at, id: l.id, lex: s, exact: false, boost: 0,
                   result: { record: { kind: "link", id: l.id }, rendered: via, space: access.path(l.space), via } });
     }
   }

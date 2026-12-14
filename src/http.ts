@@ -4,9 +4,11 @@ import { createServer } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { openLocal } from "./local.js";
 import { buildServer } from "./mcp.js";
+import { embeddingsFromEnv } from "./embeddings/env.js";
 
 const local = openLocal();
 const cf = local.cf;
+await embeddingsFromEnv(cf, { db: local.dbPath });
 // JSON responses can't carry server-initiated elicitation; items without a space get needs_space instead.
 const connection = { ...local.connection, elicitation: false };
 const port = Number(process.env.PORT ?? 8787);

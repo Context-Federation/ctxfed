@@ -6,7 +6,7 @@ import { Access } from "./access.js";
 import { contextBrief } from "./brief.js";
 import { dossier } from "./dossier.js";
 import { Resolver } from "./resolve.js";
-import { search } from "./search.js";
+import { hybridSearch, search } from "./search.js";
 import { Store } from "./store.js";
 import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User } from "./types.js";
 import { AUTO_CONFIRM_KINDS, CFError, LIMITS, SPEC_VERSION } from "./types.js";
@@ -17,6 +17,8 @@ import { confirmSkill, forgetSkill, getSkill, listSkills, pendingSkillCount, sav
 import { Knowledge, type KnowledgeWrite } from "./knowledge/store.js";
 import { getDocument, searchKnowledge } from "./knowledge/tools.js";
 import { KNOWLEDGE_LIMITS } from "./knowledge/types.js";
+import { SemanticIndex, type SemanticIndexOptions } from "./embeddings/index.js";
+import type { Embedder } from "./embeddings/types.js";
 
 export const SERVER_NAME = "context-federation-poc";
 export const SERVER_VERSION = "0.0.1";
@@ -49,7 +51,9 @@ const ALLOWED_ARGS: Record<string, string[]> = {
   get_document: ["id", "hash", "chunks", "around", "max_tokens"],
 };
 
-export function extensionBlock(sharedSpaces = true) {
+/** The capabilities block (§5.2). `semantic`: embeddings are on (§6.2.1), for search and the knowledge library. */
+export function extensionBlock(sharedSpaces = true, semantic = false) {
+  const searchModes = semantic ? ["lexical", "semantic"] : ["lexical"];
   return {
     spec_version: SPEC_VERSION,
     limits: LIMITS,
@@ -57,7 +61,7 @@ export function extensionBlock(sharedSpaces = true) {
     auto_confirm_kinds: AUTO_CONFIRM_KINDS,
     confirmation: ["review_ui"],
     shared_spaces: sharedSpaces,
-    search_modes: ["lexical"],
+    search_modes: searchModes,
     optional_tools: ["get_dossier"],
     skills: { version: "0.1", limits: { max_files: SKILL_LIMITS.max_files, max_skill_md_bytes: SKILL_LIMITS.max_skill_md_bytes,
               max_file_bytes: SKILL_LIMITS.max_file_bytes, max_version_bytes: SKILL_LIMITS.max_version_bytes, max_save_skill_bytes: SKILL_LIMITS.max_save_skill_bytes } },
@@ -65,7 +69,7 @@ export function extensionBlock(sharedSpaces = true) {
     knowledge: {
       version: "0.1",
       source_kinds: ["upload"],
-      search_modes: ["lexical"],
+      search_modes: searchModes,
       server_proposals: false,
       limits: { ...KNOWLEDGE_LIMITS },
     },
@@ -94,8 +98,23 @@ export class CF {
   /** The knowledge library (documents per space, Knowledge Library spec). */
   readonly knowledge: Knowledge;
 
+  /** Semantic search (spec §6.2.1), when embeddings are on (enableEmbeddings). Off: search is lexical, as before. */
+  semantic?: SemanticIndex;
+
   constructor(readonly store: Store = new Store(), readonly hooks: CFHooks = {}) {
     this.knowledge = new Knowledge(store, () => (this.hooks.beforeKnowledge ? (w) => this.hooks.beforeKnowledge!(w) : undefined));
+  }
+
+  /**
+   * Turns on hybrid search with this embedding provider: records and knowledge chunks are embedded in the background
+   * (a bounded backfill first), and search fuses lexical and semantic rankings. Returns the index (status, tests).
+   */
+  enableEmbeddings(embedder: Embedder, opts: SemanticIndexOptions & { background?: boolean } = {}): SemanticIndex {
+    const index = new SemanticIndex(this.store, embedder, opts);
+    this.semantic = index;
+    this.knowledge.semantic = index.ranker();
+    if (opts.background !== false) index.start();
+    return index;
   }
 
   /** Whether beforeKnowledge lets this person read the knowledge library (always true without the hook). */
@@ -151,13 +170,14 @@ export class CF {
           out = b; text = b.markdown; break;
         }
         case "search": {
-          const s = search(ctx, args as never);
+          const s = this.semantic ? await hybridSearch(ctx, args as never, this.semantic) : search(ctx, args as never);
           out = s;
           text = s.results.length
             // Ids in the text too: some clients (claude.ai) only show the model the text, and forget / supersede need ids.
             ? s.results.map((r) => { const x = r as { rendered: string; space: string; record: { id: string } }; return `- ${x.rendered} [${x.space} · ${x.record.id}]`; }).join("\n")
             : "No results.";
           if (s.hidden.count) text += `\n_${s.hidden.count} items are in spaces not granted to this connection, so they weren't searched._`;
+          for (const w of (s as { warnings?: { message: string }[] }).warnings ?? []) text += `\n_${w.message}_`;
           break;
         }
         case "get_entity": {
@@ -168,6 +188,7 @@ export class CF {
           const input = args as RememberIn;
           const pre = await preResolveSpaces(ctx, input);
           const r = this.store.tx(() => remember(ctx, input, pre), !!input.dry_run);
+          if (!input.dry_run) this.semantic?.kick();
           out = r;
           text = [r.summary, ...r.skipped.map((s) => `skipped ${s.path}: ${s.code}: ${s.message}`)].join("\n");
           break;
@@ -267,7 +288,7 @@ export class CF {
     }
     if (uri === "cf://server") {
       return { uri, mimeType: "application/json",
-               text: JSON.stringify({ name: SERVER_NAME, version: SERVER_VERSION, "dev.contextfederation/context": extensionBlock() }, null, 2) };
+               text: JSON.stringify({ name: SERVER_NAME, version: SERVER_VERSION, "dev.contextfederation/context": extensionBlock(true, !!this.semantic) }, null, 2) };
     }
     if (uri === "cf://vocabulary") {
       return { uri, mimeType: "application/json", text: JSON.stringify(VOCABULARY, null, 2) };

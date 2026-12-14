@@ -173,10 +173,51 @@ In hosted mode, add files on the Knowledge page (pick a space, then Add files), 
 - Documents are split into chunks at headings (at most about 800 tokens each). A citation is `doc_...#c3` plus the
   chunk's hash, so it still finds the passage after the document changes, or says it changed.
 - Search is lexical (SQLite FTS5 with BM25 over the chunks you can read only, so hidden spaces never affect scores or
-  counts). Products can fuse in a semantic ranker through `cf.knowledge.semantic`.
+  counts), and hybrid when semantic search is on (below).
 - Importing the same file again does nothing if it is unchanged, and makes a new version if it changed.
 - Memories that cite a document from an AI tool wait on Review before they count.
 - Products gate or meter the library with the `beforeKnowledge` hook (read, add, update, delete with the size change).
+
+## Semantic search (optional)
+
+Word matching misses questions phrased differently from the answer ("how do we ship to production?" against
+"Deploys go out on Tuesday mornings"). With semantic search on, `search` and `search_knowledge` also rank by meaning
+and fuse both rankings (reciprocal rank fusion, spec §6.2.1). It is **off by default**; off, the server behaves
+exactly as before and advertises `search_modes: ["lexical"]`.
+
+```bash
+npm install onnxruntime-node        # optional package (MIT): the ONNX runtime, about 50 MB per platform
+CF_EMBEDDINGS=local ctxfed hosted serve --base-url https://cf.example.com
+```
+
+- **Model:** `multilingual-e5-small`, int8 (MIT; about 100 languages, Swedish included; 384 dimensions). Its files
+  (about 120 MB) are downloaded from Hugging Face on first use, checked against pinned hashes, and kept in
+  `CF_EMBEDDINGS_CACHE` (default: `models/` next to the database). Nothing is sent anywhere else: embedding runs on
+  your machine. For an offline machine, copy a prepared cache folder there.
+- **Process:** the model runs in a separate worker process at low CPU priority, one batch at a time, queries first.
+  It starts on first use and stops after `CF_EMBEDDINGS_IDLE_MINUTES` (default 15, 0 keeps it) without work.
+- **Memory:** the worker uses about 260 MB once loaded and peaked at about 320 MB while embedding; the server itself
+  grows by about 10 MB. It is stopped if it goes over `CF_EMBEDDINGS_MAX_MB` (default 400). It doesn't start unless
+  about 300 MB plus `CF_EMBEDDINGS_MIN_FREE_MB` (default 150) is available, background embedding pauses below
+  `CF_EMBEDDINGS_MIN_FREE_MB`, and the worker stops when available memory falls below half of it. On a 1 GB machine
+  that is tight but workable; 2 GB is comfortable.
+- **Speed** (one thread of a laptop-class CPU): loading about 0.6 s, about 190 short records a second, a query
+  embedding about 5 ms and a hybrid search over 1,000 records about 25 ms. A small shared cloud CPU is several times
+  slower. `CF_EMBEDDINGS_THREADS` (default 1) gives the model more cores.
+- **Background:** new and changed memories, entities and knowledge chunks are embedded within about a minute; until
+  then they are found by words. Existing items are backfilled in bounded passes (512 items per pass). Background work
+  also pauses when the database's disk has less than 500 MB free.
+- **Privacy and access:** vectors are stored in the database (int8, 384 bytes each), filtered to the spaces a
+  connection can read before ranking, deleted with their record or chunk, and never exported. Hidden counts never
+  depend on the query.
+- **When it can't answer** (starting up, over its cap, too little memory), search answers by words and adds a
+  `semantic_unavailable` warning; it never fails. `remember.bulk` selects by words only.
+- **Scale:** similarity is brute force over the readable vectors, a few milliseconds per thousand. Past about 200,000
+  readable vectors per query an approximate index (sqlite-vec) would be the next step.
+- **Mirror:** `CF_EMBEDDINGS_MIRROR` downloads the model files from another host with the same layout.
+
+Products can plug in another provider with `cf.enableEmbeddings(embedder)` (the `Embedder` interface). The real
+model has an optional slow test: `npm run test:embeddings-real` (needs `onnxruntime-node` and downloads the model once).
 
 ## Code layout
 

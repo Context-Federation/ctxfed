@@ -319,6 +319,8 @@ async function main() {
       // CF_ADMIN_EMAILS: these verified emails may always sign in (even with sign-up off) and see the Admin page.
       const adminEmails = new Set((process.env.CF_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean));
       const hcf = hostedCf(db);
+      const { embeddingsFromEnv } = await import("./embeddings/env.js");
+      await embeddingsFromEnv(hcf, { db });
       const { primaryEmail } = await import("./hosted/signin.js");
       const { app, resource, finish } = createHostedApp(hcf, { baseUrl: new URL(baseUrl), allowInsecureCimd: !!process.env.CF_DEV_INSECURE_CIMD,
                                                                 allowSignup: (id) => !!id.email && adminEmails.has(id.email.toLowerCase()),

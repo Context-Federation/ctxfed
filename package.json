@@ -40,7 +40,8 @@
     "prepare": "npm run build",
     "build:app": "cd app && npm ci && npm run build",
     "e2e": "playwright test",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:embeddings-real": "CF_TEST_REAL_EMBEDDINGS=1 vitest run test/embeddings-real.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -58,6 +59,14 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "onnxruntime-node": "^1.20.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-node": {
+      "optional": true
+    }
   },
   "bin": {
     "ctxfed": "dist/cli.js"

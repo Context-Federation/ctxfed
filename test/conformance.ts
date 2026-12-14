@@ -6,6 +6,11 @@ import { CF, extensionBlock } from "../src/cf.js";
 import type { Connection, ElicitResponse } from "../src/types.js";
 import { clock } from "../src/util.js";
 import type { KnowledgeSource, UpstreamItem } from "../src/knowledge/types.js";
+import type { Embedder } from "../src/embeddings/types.js";
+import type { SemanticIndexOptions } from "../src/embeddings/index.js";
+
+/** Run with semantic search on (spec §6.2.1), with this embedder. */
+export interface RunOptions { embedder?: () => Embedder; index?: SemanticIndexOptions }
 
 export const FIXTURE_DIR = new URL("../conformance/fixtures/", import.meta.url).pathname;
 
@@ -26,10 +31,10 @@ export interface Outcome { id: string; title: string; required: boolean; failure
 export interface Fixture { dir?: string }
 
 /** Whether this server advertises what a fixture requires (conformance/README.md, `requires`). */
-export function unmetRequirement(f: Fixture): string | undefined {
+export function unmetRequirement(f: Fixture, semantic = false): string | undefined {
   const r = f.requires;
   if (!r) return undefined;
-  const ext = extensionBlock() as Record<string, unknown>;
+  const ext = extensionBlock(true, semantic) as Record<string, unknown>;
   if (r.capability && !(r.capability in ext)) return `capability ${r.capability}`;
   if (r.optional_tools && !((ext.optional_tools as string[] | undefined) ?? []).includes(r.optional_tools)) return `optional tool ${r.optional_tools}`;
   if (r.search_modes && !((ext.search_modes as string[] | undefined) ?? []).includes(r.search_modes)) return `search mode ${r.search_modes}`;
@@ -141,8 +146,8 @@ function check(result: Json, a: Assertion, vars: Vars): string | null {
 }
 
 // ---- running --------------------------------------------------------------
-export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome> {
-  const unmet = unmetRequirement(f);
+export async function runFixture(f: Fixture, dir = FIXTURE_DIR, opts: RunOptions = {}): Promise<Outcome> {
+  const unmet = unmetRequirement(f, !!opts.embedder);
   if (unmet) return { id: f.id, title: f.title, required: f.required, failures: [], skipped: `needs ${unmet}` };
   const world = JSON.parse(readFileSync(join(dir, `${f.seed}.json`), "utf8"));
   const cf = new CF();
@@ -151,6 +156,8 @@ export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome
                 links: [...(world.links ?? []), ...extra("links")] });
   // Knowledge Library sources (seed_extra.sources), loaded through the same test-only path.
   for (const s of extra("sources") as KnowledgeSource[]) cf.knowledge.putSource(s);
+  // Semantic search on: everything is embedded before each step, as the background job would have done by then.
+  const index = opts.embedder ? cf.enableEmbeddings(opts.embedder(), { ...opts.index, background: false }) : undefined;
   const savedNow = clock.now;
   clock.now = () => new Date(world.now);
   const vars: Vars = { ...world.ids, ...((f.seed_extra?.ids as Vars | undefined) ?? {}) };
@@ -179,6 +186,7 @@ export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome
         if (ok !== step.expect_ok) failures.push(`${where} (confirm by ${step.by}): expected ${step.expect_ok}, got ${ok}`);
         continue;
       }
+      await index?.drain();
       const c = f.connections[step.as!];
       const conn: Connection = { ...c, client: `fixture:${step.as}` };
       let result: Json;

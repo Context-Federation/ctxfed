@@ -84,9 +84,10 @@ export const KNOWLEDGE_LIMITS = {
   max_documents_per_source: 10_000,
 };
 
-/** A later semantic retriever (MCP Spec §6.2.1) plugs in here: given the readable spaces, it returns chunk row ids with
- *  similarity scores; search fuses them with the lexical ranking (reciprocal rank fusion). None is built in yet. */
+/** Semantic retrieval (MCP Spec §6.2.1) plugs in here: given the readable spaces (and the documents a filter allows, if
+ *  any), it returns chunk row ids with similarity scores above its floor; search fuses them with the lexical ranking
+ *  (reciprocal rank fusion). Built in: SemanticIndex.ranker() (src/embeddings), when embeddings are on. */
 export interface SemanticRanker {
   name: string;
-  rank(query: string, spaces: string[], limit: number): Promise<{ chunk: number; score: number }[]>;
+  rank(query: string, spaces: string[], limit: number, docs?: string[]): Promise<{ chunk: number; score: number }[]>;
 }

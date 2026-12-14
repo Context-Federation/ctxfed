@@ -23,3 +23,8 @@ export { SKILL_LIMITS } from "./skills/format.js";
 export { skillRecords, skillStorageBytes } from "./skills/store.js";
 export { Knowledge, type KnowledgeWrite, storedBytes } from "./knowledge/store.js";
 export { KNOWLEDGE_LIMITS } from "./knowledge/types.js";
+export { type Embedder, EmbedderUnavailable } from "./embeddings/types.js";
+export { cosine, entityText, memoryText, packVector, SemanticIndex, type SemanticIndexOptions } from "./embeddings/index.js";
+export { LocalEmbedder, type LocalEmbedderOptions, memAvailableMb } from "./embeddings/local.js";
+export { E5_SMALL, diskFreeMb, prepareModel } from "./embeddings/model.js";
+export { embeddingsFromEnv, localRuntimeInstalled } from "./embeddings/env.js";

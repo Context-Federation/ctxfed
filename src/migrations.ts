@@ -184,6 +184,19 @@ export const CORE_MIGRATIONS: Migration[] = [
       END;
     `),
   },
+  {
+    // Embeddings for hybrid search (MCP Spec §6.2.1), only written when semantic search is on. Derived data: one
+    // vector per memory or entity and per knowledge chunk, tagged with the model that made it and the hash of the text
+    // it was made from. The space comes from the record or chunk itself (a join), so a move never leaves a stale
+    // space behind. Deleting the record or chunk deletes its vector.
+    id: 11, name: "embeddings",
+    up: (db) => db.exec(`
+      CREATE TABLE IF NOT EXISTS emb_records (id TEXT PRIMARY KEY, model TEXT NOT NULL, hash TEXT NOT NULL, updated TEXT NOT NULL, vec BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS emb_chunks (id INTEGER PRIMARY KEY, model TEXT NOT NULL, vec BLOB NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS emb_records_ad AFTER DELETE ON records BEGIN DELETE FROM emb_records WHERE id = OLD.id; END;
+      CREATE TRIGGER IF NOT EXISTS emb_chunks_ad AFTER DELETE ON kn_chunks BEGIN DELETE FROM emb_chunks WHERE id = OLD.id; END;
+    `),
+  },
 ];
 
 function ensureTable(db: DatabaseSync) {

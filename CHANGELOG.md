@@ -7,6 +7,14 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Semantic search, optional and off by default (spec §6.2.1): `CF_EMBEDDINGS=local` embeds memories, entities and
+  knowledge chunks with `multilingual-e5-small` (int8 ONNX, downloaded on first use, run in a separate worker process
+  with a memory cap, idle stop, and memory and disk guards; needs the optional package `onnxruntime-node`). `search`
+  and `search_knowledge` fuse lexical and semantic rankings (reciprocal rank fusion) over readable candidates only;
+  exact identifier matches stay first, a similarity floor keeps noise out, and when the model can't answer, search
+  answers by words with a `semantic_unavailable` warning. Vectors live in SQLite (migration 11), are deleted with
+  their record and never exported. Off, nothing changes. `Embedder` interface and `cf.enableEmbeddings()` for other
+  providers. Conformance fixture F26; the fixtures also run with semantic search on.
 - Knowledge library (knowledge library spec 0.1-draft): documents per space, chunked at headings, secrets redacted
   before storage, searched lexically with SQLite FTS5 and access applied before ranking. MCP tools
   `search_knowledge` and `get_document` (chunk ranges, `around`, an outline when not everything fits, citations

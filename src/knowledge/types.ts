@@ -91,3 +91,10 @@ export interface SemanticRanker {
   name: string;
   rank(query: string, spaces: string[], limit: number, docs?: string[]): Promise<{ chunk: number; score: number }[]>;
 }
+
+/** An upstream error that ends a run early (Knowledge Library §7.3 codes: source_auth, not_found,
+ *  upstream_rate_limited, upstream_unavailable, …). Its message is shown to the space's editors and owners, so it never
+ *  carries a credential or a raw upstream body. */
+export class SourceError extends Error {
+  constructor(readonly code: string, message: string) { super(message); this.name = "SourceError"; }
+}

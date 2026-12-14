@@ -178,6 +178,44 @@ In hosted mode, add files on the Knowledge page (pick a space, then Add files), 
 - Memories that cite a document from an AI tool wait on Review before they count.
 - Products gate or meter the library with the `beforeKnowledge` hook (read, add, update, delete with the size change).
 
+### Sources: GitHub and Linear
+
+A space's owners can connect **sources** that keep its documents in step with an upstream, read-only: a GitHub
+repository's docs, or a Linear team's issues, projects and project documents. Editors and owners see each source's
+state, last sync and last error, and can sync it now or pause it. Readers only see the documents.
+
+```bash
+export CF_SOURCES_KEY=...        # 32 random bytes, base64: openssl rand -base64 32 (keep it: credentials need it)
+ctxfed sources add github novapay/expense-api --space novapay/engineering            # public repository
+ctxfed sources add github novapay/infra --space novapay/engineering --token           # private: asks for a token
+ctxfed sources add linear --team ENG --space novapay/engineering                       # asks for an API key
+ctxfed sources list --space novapay/engineering
+ctxfed sources sync <src_id>
+ctxfed sources remove <src_id>                                                         # with its documents and credential
+```
+
+In hosted mode, use Connect a source on the Knowledge page, or the JSON API: `GET /api/v1/knowledge/sources?space=`,
+`POST /api/v1/knowledge/sources` (`{ space, kind, config, secret?, every_minutes? }`), `PATCH`, `DELETE` and
+`POST .../sync` on `/api/v1/knowledge/sources/<id>`, `GET .../runs` for the last 20 run reports.
+
+- **Credentials** (a token or API key) are stored encrypted with AES-256-GCM under the server key `CF_SOURCES_KEY`
+  (or a file named by `CF_SOURCES_KEY_FILE`), which is not in the database. Without a key, sources are off. Tokens are
+  never shown again, logged, exported or returned. Products can plug in their own `CredentialStore`.
+- **GitHub**: `repo`, `ref` (default branch), `include` and `exclude` globs (`**` matches any number of folders).
+  By default: READMEs, `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` files, and Markdown under `docs/`, `adr/` and `rfc/`.
+  Public repositories need no token; for a private one, make a fine-grained token for that repository only, with
+  read-only Contents and Metadata. Every run lists the tree; an unchanged ref costs one conditional request, and only
+  files whose blob SHA changed are fetched. Files over 1 MB are skipped.
+- **Linear**: `teams` (keys such as `ENG`) and/or `projects` (names, slug ids or ids). Issues (state, assignee,
+  labels, project, cycle, links, description, comments), projects (status, lead, target date, updates) and project
+  documents. Canceled and archived issues are left out. Use a personal API key with read access. Runs fetch what
+  changed since the last one; a full listing once a day removes what was deleted or moved out of scope.
+- **Sync**: every 6 hours by default (15 minutes at the shortest, or only when asked). One run at a time per server
+  by default, one document in memory at a time. A source stops (state "Stopped") when the upstream refuses the
+  credential or can't find the repository or team, or after three failed runs in a row; Sync now tries again.
+- Deleting a synced document by hand adds it to the source's `exclude` list, so the next sync doesn't bring it back.
+- Products gate sources with the `beforeSource` hook (add, change, run, delete), for example by plan.
+
 ## Semantic search (optional)
 
 Word matching misses questions phrased differently from the answer ("how do we ship to production?" against
@@ -218,7 +256,6 @@ CF_EMBEDDINGS=local ctxfed hosted serve --base-url https://cf.example.com
 
 Products can plug in another provider with `cf.enableEmbeddings(embedder)` (the `Embedder` interface). The real
 model has an optional slow test: `npm run test:embeddings-real` (needs `onnxruntime-node` and downloads the model once).
-
 ## Code layout
 
 
@@ -235,6 +272,7 @@ model has an optional slow test: `npm run test:embeddings-real` (needs `onnxrunt
 | `src/store.ts`, `src/migrations.ts` | SQLite store and versioned migrations |
 | `src/cli.ts`, `src/main.ts`, `src/hooks.ts`, `src/setup.ts` | The `ctxfed` CLI, Claude Code hooks, `connect`, `doctor` |
 | `src/skills/` | Shared skills: file rules, hashes, warnings and diffs; the store and review; the sync client and `ctxfed skills` |
+| `src/knowledge/` | Knowledge library: normalisation, chunking, store and sync engine, search tools, sources and their runner, the credential store, GitHub and Linear profiles |
 | `src/library/` | Chat library: readers, redaction, store, imports, handoffs, the collector |
 | `src/hosted/` | Hosted mode: OAuth provider, OpenID Connect sign-in, accounts, JSON API, Express app |
 | `app/` | The web app (React, Vite, Tailwind), built into `assets/app` |

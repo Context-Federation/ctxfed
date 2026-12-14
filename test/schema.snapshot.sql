@@ -4,6 +4,7 @@ CREATE INDEX identities_email ON identities (email);
 CREATE INDEX identities_user ON identities (user);
 CREATE INDEX kn_chunks_hash ON kn_chunks (doc, hash);
 CREATE INDEX kn_chunks_space ON kn_chunks (space);
+CREATE INDEX kn_credentials_source ON kn_credentials (source);
 CREATE INDEX kn_documents_space ON kn_documents (space, sort_at);
 CREATE INDEX kn_documents_url ON kn_documents (url);
 CREATE INDEX kn_runs_source ON kn_runs (source, started_at);
@@ -31,6 +32,7 @@ CREATE TABLE hook_keys (id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, user TEX
 CREATE TABLE identities (issuer TEXT NOT NULL, subject TEXT NOT NULL, user TEXT NOT NULL, email TEXT, created_at TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (issuer, subject));
 CREATE TABLE invites (email TEXT PRIMARY KEY, user TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE kn_chunks (id INTEGER PRIMARY KEY, doc TEXT NOT NULL, space TEXT NOT NULL, n INTEGER NOT NULL, hash TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, tokens INTEGER NOT NULL, heading_path TEXT NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL, UNIQUE (doc, n));
+CREATE TABLE kn_credentials (id TEXT PRIMARY KEY, source TEXT NOT NULL, owner_user TEXT NOT NULL, iv BLOB NOT NULL, tag BLOB NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE kn_documents (id TEXT PRIMARY KEY, source TEXT NOT NULL, item_id TEXT NOT NULL, space TEXT NOT NULL, version TEXT NOT NULL, sort_at TEXT NOT NULL, url TEXT, stored_bytes INTEGER NOT NULL, json TEXT NOT NULL, UNIQUE (source, item_id));
 CREATE VIRTUAL TABLE kn_fts USING fts5(heading, text, content='kn_chunks', content_rowid='id', tokenize='porter unicode61 remove_diacritics 2');
 CREATE TABLE 'kn_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID;

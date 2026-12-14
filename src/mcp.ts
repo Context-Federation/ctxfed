@@ -209,7 +209,7 @@ export function buildServer(cf: CF, connection: () => Connection, opts: { shared
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
       instructions: [INSTRUCTIONS, SKILLS_INSTRUCTIONS, KNOWLEDGE_INSTRUCTIONS, ...(opts.library ? [LIBRARY_INSTRUCTIONS] : [])].join("\n\n"),
-      capabilities: { experimental: { "dev.contextfederation/context": extensionBlock(opts.sharedSpaces ?? true, !!cf.semantic) } },
+      capabilities: { experimental: { "dev.contextfederation/context": extensionBlock(opts.sharedSpaces ?? true, !!cf.semantic, cf.sources?.kinds) } },
     },
   );
 

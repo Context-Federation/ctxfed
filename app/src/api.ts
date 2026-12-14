@@ -59,6 +59,13 @@ async function putFile<T>(path: string, file: Blob): Promise<T> {
 export interface KnowledgeDoc { id: string; title: string; item_id: string; mime: string; space: string; chars: number; chunk_count: number; truncated: boolean;
   redactions: number; author: string | null; updated_at: string; source_kind: string }
 export interface KnowledgeHit { citation: string; document: { id: string; title: string; space: string }; chunk: { anchor: string; heading_path: string[]; text: string } }
+export interface RunSummary { started_at: string; finished_at: string; full_listing: boolean; outcome: "ok" | "partial" | "failed";
+  counts: { added: number; updated: number; unchanged: number; removed: number; failed: number; skipped: number }; errors: { code: string; message: string }[] }
+export interface KnowledgeSourceItem { id: string; kind: string; name: string; summary: string; state: "active" | "paused" | "error" | "disabled"; documents: number; running: boolean;
+  can_manage: boolean; schedule: { every_minutes: number } | { manual: true }; last_ok_at: string | null; last_run: RunSummary | null; next_run_at: string | null;
+  credential: null | { account: string; scopes: string[]; owner: string }; config: Record<string, unknown> }
+export interface SourcesData { enabled: boolean; visible: boolean; message?: string; can_manage?: boolean; members?: number; space?: string; schedules?: number[];
+  kinds: { kind: string; label: string; credential: null | { required: boolean; scopes: string[]; hint: string } }[]; sources: KnowledgeSourceItem[] }
 export interface KnowledgeChunk { anchor: string; heading_path: string[]; hash: string; tokens: number; text: string }
 
 export interface SessionInfo {
@@ -101,6 +108,7 @@ export const api = {
   get: <T,>(path: string) => call<T>(path),
   post: <T,>(path: string, body?: unknown) => call<T>(path, { method: "POST", body: body ?? {} }),
   put: <T,>(path: string, body?: unknown) => call<T>(path, { method: "PUT", body: body ?? {} }),
+  patch: <T,>(path: string, body?: unknown) => call<T>(path, { method: "PATCH", body: body ?? {} }),
   del: <T,>(path: string) => call<T>(path, { method: "DELETE" }),
   csrf: () => csrf,
 };

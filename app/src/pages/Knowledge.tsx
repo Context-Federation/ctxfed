@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type KnowledgeChunk, type KnowledgeDoc, type KnowledgeHit, type Me } from "../api";
 import { Button, Confirm, inputCls, Notice, Sheet, spaceName } from "../components/ui";
+import { Sources } from "./KnowledgeSources";
 
 const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const size = (chars: number) => (chars < 1000 ? `${chars} characters` : `${Math.round(chars / 1000)}k characters`);
+const SOURCE: Record<string, string> = { github: "GitHub", linear: "Linear" };
 const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`);
 
 interface ListData { documents: KnowledgeDoc[]; results: KnowledgeHit[]; usage: { documents: number; bytes: number }; limits: { max_original_bytes: number }; writable: boolean }
@@ -48,6 +50,8 @@ export function Knowledge({ me }: { me: Me }) {
         {error ? <Notice tone="error">{error.message}{error.status === 403 && me.features.includes("plan") ? <> <a href="/app/billing" className="font-medium underline">See plans</a></> : null}</Notice> : null}
       </div>
 
+      <Sources space={space} onNotice={(m) => { setNotice(m); setError(null); }} onError={(m) => setError({ message: m })} onSynced={load} />
+
       {data?.writable ? <AddFiles space={space} maxBytes={data.limits.max_original_bytes} onDone={(m) => { setNotice(m); setError(null); load(); }} onError={(m) => setError({ message: m })} /> : null}
 
       {data ? <>
@@ -66,6 +70,7 @@ export function Knowledge({ me }: { me: Me }) {
               <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-graphite">
                 <span className="max-w-[40ch] truncate">{d.item_id}</span><span>{d.chunk_count} passage{d.chunk_count === 1 ? "" : "s"}</span>
                 <time dateTime={d.updated_at}>{when(d.updated_at)}</time>{d.author ? <span>{d.author}</span> : null}
+                {d.source_kind && d.source_kind !== "upload" ? <span>{SOURCE[d.source_kind] ?? d.source_kind}</span> : null}
                 {d.redactions ? <span className="text-danger">{d.redactions} secret{d.redactions === 1 ? "" : "s"} removed</span> : null}
               </span>
             </span>
@@ -115,7 +120,7 @@ function AddFiles({ space, maxBytes, onDone, onError }: { space: string; maxByte
 }
 
 function DocumentSheet({ id, onClose, onDeleted }: { id: string; onClose: () => void; onDeleted: (m: string) => void }) {
-  const [doc, setDoc] = useState<{ document: { id: string; title: string; space: string; mime: string; source: { item_id: string; kind: string; fetched_at: string };
+  const [doc, setDoc] = useState<{ document: { id: string; title: string; space: string; mime: string; source: { item_id: string; kind: string; fetched_at: string; url?: string };
     privacy: { redactions: number }; truncated: boolean; chars: number; author?: { name: string } }; chunks: KnowledgeChunk[]; writable: boolean } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => { api.get<NonNullable<typeof doc>>(`/knowledge/documents/${encodeURIComponent(id)}`).then(setDoc, (e: Error) => setError(e.message)); }, [id]);
@@ -124,7 +129,8 @@ function DocumentSheet({ id, onClose, onDeleted }: { id: string; onClose: () => 
     <Sheet open onOpenChange={(o) => { if (!o) onClose(); }} title={d?.title ?? "Document"} description={d ? `${spaceName(d.space)} · ${d.source.item_id}` : undefined}>
       {error ? <Notice tone="error">{error}</Notice> : null}
       {doc && d ? <div className="text-sm">
-        <p className="text-graphite">Added <time dateTime={d.source.fetched_at}>{when(d.source.fetched_at)}</time>{d.author ? ` by ${d.author.name}` : ""} · {size(d.chars)} · {doc.chunks.length} passage{doc.chunks.length === 1 ? "" : "s"}</p>
+        <p className="text-graphite">{d.source.kind === "upload" ? "Added" : `From ${SOURCE[d.source.kind] ?? d.source.kind}, fetched`} <time dateTime={d.source.fetched_at}>{when(d.source.fetched_at)}</time>{d.author ? ` by ${d.author.name}` : ""} · {size(d.chars)} · {doc.chunks.length} passage{doc.chunks.length === 1 ? "" : "s"}</p>
+        {d.source.url ? <p className="mt-1"><a href={d.source.url} target="_blank" rel="noreferrer noopener" className="font-medium text-iris underline">Open in {SOURCE[d.source.kind] ?? "the original"}</a></p> : null}
         {d.privacy.redactions ? <p className="mt-2 text-danger">{d.privacy.redactions} secret{d.privacy.redactions === 1 ? " was" : "s were"} replaced with [REDACTED]. Rotate {d.privacy.redactions === 1 ? "it" : "them"} where the file came from.</p> : null}
         {d.truncated ? <p className="mt-2 text-graphite">This file was longer than the library keeps; the end was left out.</p> : null}
         <p className="mt-3 text-graphite">AI tools cite a passage as <span className="font-mono text-[12px] text-ink">{d.id}#c1</span>.</p>
@@ -135,7 +141,7 @@ function DocumentSheet({ id, onClose, onDeleted }: { id: string; onClose: () => 
           </li>))}</ol>
         {doc.writable ? <div className="mt-6">
           <Confirm title={`Delete ${d.title}?`} action="Delete document" trigger={<Button variant="danger">Delete…</Button>}
-            body={<p>Its text and passages are deleted now. Memories that cite it keep the citation, shown as a deleted document. Adding the file again brings it back.</p>}
+            body={<p>Its text and passages are deleted now. Memories that cite it keep the citation, shown as a deleted document. {d.source.kind === "upload" ? "Adding the file again brings it back." : "The source leaves it out from now on, so the next sync doesn't bring it back."}</p>}
             onConfirm={async () => { try { const r = await api.del<{ message: string }>(`/knowledge/documents/${encodeURIComponent(d.id)}`); onDeleted(r.message); } catch (e) { setError((e as Error).message); } }} />
         </div> : null}
       </div> : !error ? <div aria-busy className="h-40 rounded-md bg-paper" /> : null}

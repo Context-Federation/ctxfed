@@ -11,7 +11,7 @@ import { nowIso } from "../util.js";
 import { monotonicFactory } from "ulid";
 import { chunkText } from "./chunk.js";
 import { normalise, redact, sha256Hex } from "./normalise.js";
-import { type Change, KNOWLEDGE_LIMITS, type KnowledgeDocument, type KnowledgeSource, type RunReport, type SemanticRanker,
+import { type Change, KNOWLEDGE_LIMITS, SourceError, type KnowledgeDocument, type KnowledgeSource, type RunReport, type SemanticRanker,
          type StoredChunk, type UpstreamItem } from "./types.js";
 
 const ulid = monotonicFactory();
@@ -42,6 +42,8 @@ export class Knowledge {
   semantic?: SemanticRanker;
   readonly limits = { ...KNOWLEDGE_LIMITS };
   private running = new Set<string>();
+  /** Called with the ids of sources deleted with their space, so their credentials go too (§3.4, §11.1). */
+  onSourcesDeleted?: (sources: string[]) => void;
 
   constructor(readonly store: Store, private readonly beforeWrite?: () => KnowledgeWriteHook | undefined) {}
 
@@ -72,6 +74,32 @@ export class Knowledge {
       created_by: user, created_at: now, updated_at: now, extensions: {} };
     this.putSource(s);
     return s;
+  }
+  /** The stored version of an item, so a connector fetches only what changed (§7.2, item 3). */
+  version(source: string, itemId: string): string | undefined {
+    return (this.db.prepare("SELECT version FROM kn_documents WHERE source = ? AND item_id = ?").get(source, itemId) as { version: string } | undefined)?.version;
+  }
+  /** Item ids and versions of a source's documents, in pages (bounded memory). */
+  *versions(source: string): Generator<{ item_id: string; version: string }> {
+    let after = "";
+    for (;;) {
+      const rows = this.db.prepare("SELECT item_id, version FROM kn_documents WHERE source = ? AND item_id > ? ORDER BY item_id LIMIT 500").all(source, after) as { item_id: string; version: string }[];
+      if (!rows.length) return;
+      yield* rows;
+      after = rows[rows.length - 1].item_id;
+    }
+  }
+  documentCount(source: string): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM kn_documents WHERE source = ?").get(source) as { n: number }).n;
+  }
+  isRunning(source: string) { return this.running.has(source); }
+  /** The private cursor of a source (§3.1): never returned through MCP, exports or the web API. */
+  cursor(source: string): unknown {
+    const r = this.db.prepare("SELECT cursor FROM kn_sources WHERE id = ?").get(source) as { cursor: string | null } | undefined;
+    return r?.cursor ? JSON.parse(r.cursor) : null;
+  }
+  setCursor(source: string, cursor: unknown) {
+    this.db.prepare("UPDATE kn_sources SET cursor = ? WHERE id = ?").run(cursor == null ? null : JSON.stringify(cursor), source);
   }
   runs(source: string): RunReport[] {
     return (this.db.prepare("SELECT json FROM kn_runs WHERE source = ? ORDER BY started_at DESC, rowid DESC").all(source) as { json: string }[]).map((r) => JSON.parse(r.json));
@@ -147,6 +175,8 @@ export class Knowledge {
 
   /** Deletes everything in these spaces (a space or account is deleted, MCP Spec §11). */
   deleteSpaces(spaces: string[]) {
+    const gone = (this.db.prepare(`SELECT id FROM kn_sources WHERE space IN (${spaces.map(() => "?").join(",") || "''"})`).all(...spaces) as { id: string }[]).map((r) => r.id);
+    if (gone.length) this.onSourcesDeleted?.(gone);
     for (const s of spaces) {
       this.db.prepare("DELETE FROM kn_chunks WHERE space = ?").run(s);
       this.db.prepare("DELETE FROM kn_documents WHERE space = ?").run(s);
@@ -161,20 +191,26 @@ export class Knowledge {
    * `fullListing` is true (then every document the listing didn't return is removed). Items are processed one at a
    * time; processing an item twice is harmless (idempotent by item id and version).
    */
-  async sync(sourceId: string, items: Iterable<UpstreamItem> | AsyncIterable<UpstreamItem>, opts: { fullListing?: boolean; by: string; authorName?: string }): Promise<RunReport> {
+  async sync(sourceId: string, items: Iterable<UpstreamItem> | AsyncIterable<UpstreamItem>,
+             opts: { fullListing?: boolean | (() => boolean); by: string; authorName?: string; errors?: RunReport["errors"] }): Promise<RunReport> {
     const src = this.source(sourceId);
     if (!src) throw new CFError("not_found", "No such source");
     if (this.running.has(sourceId)) throw new CFError("conflict", "This source is already syncing. Try again when it has finished.");
     this.running.add(sourceId);
-    const report: RunReport = { source: src.id, started_at: nowIso(), finished_at: "", full_listing: !!opts.fullListing, outcome: "ok",
+    const full = () => typeof opts.fullListing === "function" ? opts.fullListing() : !!opts.fullListing;
+    const report: RunReport = { source: src.id, started_at: nowIso(), finished_at: "", full_listing: full(), outcome: "ok",
       counts: { added: 0, updated: 0, unchanged: 0, removed: 0, failed: 0, skipped: 0 }, documents: [], errors: [] };
     const seen = new Set<string>();
     const note = (change: Change, entry: RunReport["documents"][number]) => {
       report.counts[change]++;
       if (change !== "unchanged") report.documents.push(entry);
     };
+    // An upstream error ends the listing early: what was read is kept, nothing is removed, and the cursor isn't moved
+    // (the caller commits it only after a complete run).
+    let stopped: { code: string; message: string } | undefined;
     try {
-      for await (const item of items) {
+      try {
+       for await (const item of items) {
         if (!item || typeof item.item_id !== "string" || !item.item_id) { note("failed", { item_id: String(item?.item_id ?? ""), change: "failed", code: "conversion_failed", message: "Item without an id" }); continue; }
         seen.add(item.item_id);
         if (item.error) {
@@ -191,8 +227,13 @@ export class Knowledge {
           const change: Change = e instanceof CFError ? "skipped" : "failed";
           note(change, { item_id: item.item_id, change, code, message: e instanceof CFError ? e.message : "The item could not be converted." });
         }
+       }
+      } catch (e) {
+        stopped = e instanceof SourceError ? { code: e.code, message: e.message } : { code: "upstream_unavailable", message: "The upstream couldn't be read. It will be tried again." };
+        report.errors.push({ ...stopped, item_id: null });
       }
-      if (opts.fullListing) {
+      report.full_listing = full() && !stopped;
+      if (report.full_listing) {
         const gone = (this.db.prepare("SELECT id, item_id FROM kn_documents WHERE source = ?").all(src.id) as { id: string; item_id: string }[]).filter((d) => !seen.has(d.item_id));
         for (const d of gone) {
           try { this.deleteDocument(d.id, opts.by, { exclude: false }); note("removed", { item_id: d.item_id, id: d.id, change: "removed" }); }
@@ -202,9 +243,10 @@ export class Knowledge {
     } finally {
       this.running.delete(sourceId);
     }
+    for (const e of opts.errors ?? []) report.errors.push(e);
     const c = report.counts;
     const done = c.added + c.updated + c.unchanged + c.removed;
-    report.outcome = c.failed && !done ? "failed" : c.failed || c.skipped ? "partial" : "ok";
+    report.outcome = (c.failed || stopped) && !done ? "failed" : c.failed || c.skipped || stopped || report.errors.length ? "partial" : "ok";
     report.finished_at = nowIso();
     const { documents: _docs, ...last } = report;
     const now = report.finished_at;
@@ -226,6 +268,7 @@ export class Knowledge {
       this.deleteDocument(existing.id, by, { exclude: false });
       return { change: "removed", id: existing.id };
     }
+    if (existing && item.version !== undefined && existing.source.version === item.version) return { change: "unchanged", id: existing.id };
     if (typeof item.text !== "string") throw new Error("no text");
     const L = this.limits;
     const n = normalise(item.text);

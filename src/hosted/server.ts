@@ -78,6 +78,8 @@ export interface HostedOptions {
   purge?: false | PurgeOptions;
   /** The session library (default on). archiveDir keeps original session files for resume on another device; limits per plan. */
   library?: false | { archiveDir?: string; limits?: LibraryLimits };
+  /** Run knowledge sources on their schedules in this process when cf.sources is set (default true). */
+  sourcesScheduler?: boolean;
   /** MCP requests per connection per minute (default 300). */
   mcpRateLimit?: number;
   /** Dev and tests only: allow http:// identity provider issuers. */
@@ -369,6 +371,8 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
 
   cf.reviewUrl = new URL("/app/review", opts.baseUrl).href;
   if (opts.purge !== false) schedulePurge(cf.store.db, opts.purge || {});
+  // Knowledge sources sync on their schedules in this process, when the product or the CLI turned them on.
+  if (opts.sourcesScheduler !== false) cf.sources?.start();
   // The web app replaced these pages: send old links and bookmarks there.
   const moved: Record<string, string> = { "/review": "/app/review", "/graph": "/app/map", "/spaces": "/app/spaces", "/claude-code": "/app/connections#claude-code",
     "/claude-code/keys/revoke": "/app/connections#claude-code", "/data": "/app/settings",

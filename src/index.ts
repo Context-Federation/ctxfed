@@ -28,3 +28,9 @@ export { cosine, entityText, memoryText, packVector, SemanticIndex, type Semanti
 export { LocalEmbedder, type LocalEmbedderOptions, memAvailableMb } from "./embeddings/local.js";
 export { E5_SMALL, diskFreeMb, prepareModel } from "./embeddings/model.js";
 export { embeddingsFromEnv, localRuntimeInstalled } from "./embeddings/env.js";
+export { Sources, sourcesFromEnv, type SourceInput, type SourceOp, type SourcesOptions, type SourceView } from "./knowledge/sources.js";
+export { type CredentialStore, EncryptedCredentialStore, parseSourcesKey, sourcesKeyFromEnv } from "./knowledge/credentials.js";
+export type { RunContext, SourceProfile } from "./knowledge/profiles/profile.js";
+export { github as githubProfile } from "./knowledge/profiles/github.js";
+export { linear as linearProfile } from "./knowledge/profiles/linear.js";
+export { SourceError, type KnowledgeSource, type RunReport, type UpstreamItem } from "./knowledge/types.js";

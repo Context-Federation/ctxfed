@@ -65,7 +65,7 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
       const spaces = s ? [s.id] : [...access.readable];
       const docs = (q ? [] : k.documents(spaces, { limit: 200 })).map((d) => ({ id: d.id, title: d.title, item_id: d.source.item_id, mime: d.mime,
         space: access.path(d.space), chars: d.chars, chunk_count: d.chunk_count, truncated: d.truncated, redactions: d.privacy.redactions,
-        author: d.author?.name ?? null, updated_at: d.updated_at, source_kind: d.source.kind }));
+        author: d.author?.name ?? null, updated_at: d.updated_at, source_kind: d.source.kind, source: d.source.id, url: d.source.url ?? null }));
       const results = q ? (await searchKnowledge(ctx, k, { query: q, ...(space ? { spaces: [space] } : {}), limit: 20, max_tokens: 8000 })).out.results : [];
       res.json({ documents: docs, results, usage: k.usage(spaces), limits: k.limits,
                  writable: s ? access.writable.has(s.id) : false, total: k.usage(spaces).documents });

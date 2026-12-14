@@ -15,6 +15,17 @@ All notable changes to this project are listed here. The format follows
   answers by words with a `semantic_unavailable` warning. Vectors live in SQLite (migration 11), are deleted with
   their record and never exported. Off, nothing changes. `Embedder` interface and `cf.enableEmbeddings()` for other
   providers. Conformance fixture F26; the fixtures also run with semantic search on.
+- Knowledge sources (knowledge library spec 0.1-draft, §6.2, §6.3, §7): owners of a space connect a GitHub
+  repository (public, or private with a read-only fine-grained token; path globs, default READMEs, agent files and
+  docs, adr and rfc Markdown) or Linear (teams and/or projects; issues, projects and project documents) and its
+  documents stay in step: incremental runs with a private cursor (commit SHA and ETag for GitHub, `updatedAt` for
+  Linear), full listings that remove what was deleted upstream, provenance on every document (source, upstream id and
+  URL, version, fetched time), run reports, states (active, paused, stopped) and errors shown to the space's editors
+  and owners. A scheduler runs due sources in the server process, one at a time by default, with time limits; "Sync
+  now" runs one at once. Credentials are encrypted at rest (AES-256-GCM) with a server key from `CF_SOURCES_KEY`;
+  without it sources are off. Pluggable `CredentialStore` and a `beforeSource` hook for products. CLI
+  `ctxfed sources add|list|sync|remove`, JSON API `/api/v1/knowledge/sources`, and a Sources section on the Knowledge
+  page. Linear API keys are now caught by the secrets guard and redaction.
 - Knowledge library (knowledge library spec 0.1-draft): documents per space, chunked at headings, secrets redacted
   before storage, searched lexically with SQLite FTS5 and access applied before ranking. MCP tools
   `search_knowledge` and `get_document` (chunk ranges, `around`, an outline when not everything fits, citations

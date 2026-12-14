@@ -19,6 +19,7 @@ import { getDocument, searchKnowledge } from "./knowledge/tools.js";
 import { KNOWLEDGE_LIMITS } from "./knowledge/types.js";
 import { SemanticIndex, type SemanticIndexOptions } from "./embeddings/index.js";
 import type { Embedder } from "./embeddings/types.js";
+import { type SourceOp, Sources, type SourcesOptions } from "./knowledge/sources.js";
 
 export const SERVER_NAME = "context-federation-poc";
 export const SERVER_VERSION = "0.0.1";
@@ -52,7 +53,7 @@ const ALLOWED_ARGS: Record<string, string[]> = {
 };
 
 /** The capabilities block (§5.2). `semantic`: embeddings are on (§6.2.1), for search and the knowledge library. */
-export function extensionBlock(sharedSpaces = true, semantic = false) {
+export function extensionBlock(sharedSpaces = true, semantic = false, sourceKinds: string[] = []) {
   const searchModes = semantic ? ["lexical", "semantic"] : ["lexical"];
   return {
     spec_version: SPEC_VERSION,
@@ -68,7 +69,7 @@ export function extensionBlock(sharedSpaces = true, semantic = false) {
     // Knowledge Library §8.6: documents per space, read with search_knowledge and get_document.
     knowledge: {
       version: "0.1",
-      source_kinds: ["upload"],
+      source_kinds: ["upload", ...sourceKinds],
       search_modes: searchModes,
       server_proposals: false,
       limits: { ...KNOWLEDGE_LIMITS },
@@ -86,6 +87,12 @@ export interface CFHooks {
    * Writes carry the change in stored bytes; a refused item in a sync is skipped with the error's code.
    */
   beforeKnowledge?(op: KnowledgeOp): void;
+  /**
+   * Runs before a knowledge source is added, changed, run or deleted (Knowledge Library §7.5), for plans (which
+   * kinds, how many sources, how often). Throw a CFError to refuse; a refused scheduled run is recorded as a failed
+   * run with the error's code and message, and the source keeps its schedule.
+   */
+  beforeSource?(op: SourceOp): void;
 }
 
 /** A knowledge library read or change, offered to CFHooks.beforeKnowledge. */
@@ -101,6 +108,9 @@ export class CF {
   /** Semantic search (spec §6.2.1), when embeddings are on (enableEmbeddings). Off: search is lexical, as before. */
   semantic?: SemanticIndex;
 
+  /** Knowledge sources (GitHub, Linear, …), when enabled: they need a credential store (enableSources). */
+  sources?: Sources;
+
   constructor(readonly store: Store = new Store(), readonly hooks: CFHooks = {}) {
     this.knowledge = new Knowledge(store, () => (this.hooks.beforeKnowledge ? (w) => this.hooks.beforeKnowledge!(w) : undefined));
   }
@@ -115,6 +125,13 @@ export class CF {
     this.knowledge.semantic = index.ranker();
     if (opts.background !== false) index.start();
     return index;
+  }
+
+  /** Turns on knowledge sources with a credential store (see sourcesFromEnv for the default, keyed by CF_SOURCES_KEY). */
+  enableSources(opts: SourcesOptions): Sources {
+    this.sources?.stop();
+    this.sources = new Sources(this, opts);
+    return this.sources;
   }
 
   /** Whether beforeKnowledge lets this person read the knowledge library (always true without the hook). */
@@ -288,7 +305,7 @@ export class CF {
     }
     if (uri === "cf://server") {
       return { uri, mimeType: "application/json",
-               text: JSON.stringify({ name: SERVER_NAME, version: SERVER_VERSION, "dev.contextfederation/context": extensionBlock(true, !!this.semantic) }, null, 2) };
+               text: JSON.stringify({ name: SERVER_NAME, version: SERVER_VERSION, "dev.contextfederation/context": extensionBlock(true, !!this.semantic, this.sources?.kinds) }, null, 2) };
     }
     if (uri === "cf://vocabulary") {
       return { uri, mimeType: "application/json", text: JSON.stringify(VOCABULARY, null, 2) };

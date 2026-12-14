@@ -197,6 +197,16 @@ export const CORE_MIGRATIONS: Migration[] = [
       CREATE TRIGGER IF NOT EXISTS emb_chunks_ad AFTER DELETE ON kn_chunks BEGIN DELETE FROM emb_chunks WHERE id = OLD.id; END;
     `),
   },
+  {
+    // Knowledge sources' credentials (the knowledge library spec §3.4), for the default credential store: secrets
+    // encrypted with AES-256-GCM under a server key that is not in this file. Source records hold the reference only.
+    id: 12, name: "knowledge source credentials",
+    up: (db) => db.exec(`
+      CREATE TABLE IF NOT EXISTS kn_credentials (id TEXT PRIMARY KEY, source TEXT NOT NULL, owner_user TEXT NOT NULL, iv BLOB NOT NULL,
+                                                 tag BLOB NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS kn_credentials_source ON kn_credentials (source);
+    `),
+  },
 ];
 
 function ensureTable(db: DatabaseSync) {

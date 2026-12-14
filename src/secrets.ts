@@ -8,6 +8,7 @@ const PATTERNS: [string, RegExp][] = [
   ["Slack token", /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/],
   ["API key", /\bsk-(?:[a-z]+-)?[A-Za-z0-9_-]{20,}\b/],
   ["Stripe key", /\b(sk|rk)_(live|test)_[A-Za-z0-9]{16,}\b/],
+  ["Linear key", /\blin_(api|oauth)_[A-Za-z0-9]{32,}\b/],
   ["Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
   ["Context Federation key", /\bcfk_[A-Za-z0-9_-]{24,}\b/],
   ["JWT", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/],

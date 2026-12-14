@@ -11,6 +11,7 @@ const RULES: [string, RegExp][] = [
   ["stripe_key", /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g],
   ["anthropic_key", /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g],
   ["api_key", /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/g],
+  ["linear_key", /\blin_(?:api|oauth)_[A-Za-z0-9]{32,}\b/g],
   ["google_api_key", /\bAIza[0-9A-Za-z_-]{35}\b/g],
   ["cf_key", /\bcf[kd]_[A-Za-z0-9_-]{24,}\b/g],
   ["jwt", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g],

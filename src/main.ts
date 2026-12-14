@@ -40,6 +40,14 @@ Knowledge library (long documents per space, read by AI tools with search_knowle
                                         files are stored again. --mirror: also delete uploads no longer in the folder
   ctxfed knowledge list [--space <path>]
   ctxfed knowledge delete <doc_id>
+  ctxfed sources add github <owner/repo> --space <path> [--ref main] [--include "docs/**/*.md,README*"] [--every 360] [--token]
+  ctxfed sources add linear --team ENG [--project <name>] --space <path> [--every 360]
+                                        Keep a space's documents in step with a repository or Linear (read-only).
+                                        --token asks for a read-only token for a private repo; Linear always asks
+                                        for an API key. Needs CF_SOURCES_KEY (32 bytes, base64: openssl rand -base64 32)
+  ctxfed sources list [--space <path>]  Sources, their state, last sync and last error
+  ctxfed sources sync <src_id>          Sync now and print the run report
+  ctxfed sources remove <src_id>        Remove a source with its documents and saved credential
 
 Session library (your AI sessions from Claude Code, Codex and Gemini CLI, kept and resumable):
   ctxfed sessions login --url <server>               Connect this computer; asks for the key from the app (Settings, Chat library)
@@ -101,7 +109,7 @@ function parse(argv: string[]) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k] = v;
       else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description", "url", "label", "every", "tool", "session", "cwd", "budget", "to", "with",
-                   "target", "project", "prefer", "propose-local", "discard-local", "space", "note", "keep-exec"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
+                   "target", "project", "prefer", "ref", "include", "exclude", "team", "propose-local", "discard-local", "space", "note", "keep-exec"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
       else flags[k] = true;
     } else pos.push(a);
   }
@@ -321,6 +329,8 @@ async function main() {
       const hcf = hostedCf(db);
       const { embeddingsFromEnv } = await import("./embeddings/env.js");
       await embeddingsFromEnv(hcf, { db });
+      const { sourcesFromEnv } = await import("./knowledge/sources.js");
+      const sources = sourcesFromEnv(hcf);
       const { primaryEmail } = await import("./hosted/signin.js");
       const { app, resource, finish } = createHostedApp(hcf, { baseUrl: new URL(baseUrl), allowInsecureCimd: !!process.env.CF_DEV_INSECURE_CIMD,
                                                                 allowSignup: (id) => !!id.email && adminEmails.has(id.email.toLowerCase()),
@@ -333,6 +343,7 @@ async function main() {
         console.error(`Context Federation (hosted): MCP endpoint ${resource.href}, listening on :${port}, store ${db}`);
         console.error(`Sign-in: ${[process.env.CF_PASSWORD_LOGIN !== "0" ? "password" : "", ...oidc.map((p) => p.label)].filter(Boolean).join(", ")}; ` +
                       `sign-up: ${typeof signup === "string" ? signup : `domains ${signup.domains.join(", ")}`}`);
+        console.error(sources ? `Knowledge sources: on (${sources.kinds.join(", ")})` : "Knowledge sources: off (set CF_SOURCES_KEY to turn them on)");
         if (oidc.length) console.error(`Register these redirect URIs with your providers: ${oidc.map((p) => new URL(`/signin/${p.id}/callback`, baseUrl).href).join("  ")}`);
       });
       return;
@@ -396,6 +407,12 @@ async function main() {
         return;
       }
       throw new Error("Unknown knowledge command. See ctxfed help.");
+    }
+    case "sources": {
+      const sc = await import("./knowledge/sources-cli.js");
+      const user = typeof flags.as === "string" ? flags.as : (openLocal(db), "local");
+      await sc.sourcesCommand(new CF(new Store(db)), user, rest, flags, async (what) => (process.env.CF_SOURCE_TOKEN ?? await readSecret(`Paste the ${what} (it won't be shown): `)).trim());
+      return;
     }
     case "sessions": {
       const lib = await import("./library/collector.js");

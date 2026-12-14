@@ -1,0 +1,31 @@
+{
+  "repo": { "full_name": "novapay/expense-api", "private": false, "default_branch": "main" },
+  "commit": "1111111111111111111111111111111111111111",
+  "tree": {
+    "sha": "aaaa000000000000000000000000000000000000",
+    "truncated": false,
+    "tree": [
+      { "path": "README.md", "type": "blob", "sha": "b000000000000000000000000000000000000001", "size": 120 },
+      { "path": "AGENTS.md", "type": "blob", "sha": "b000000000000000000000000000000000000002", "size": 90 },
+      { "path": "CHANGELOG.md", "type": "blob", "sha": "b000000000000000000000000000000000000003", "size": 40 },
+      { "path": "docs", "type": "tree", "sha": "t000000000000000000000000000000000000001" },
+      { "path": "docs/deploy.md", "type": "blob", "sha": "b000000000000000000000000000000000000004", "size": 300 },
+      { "path": "docs/guides/rollback.md", "type": "blob", "sha": "b000000000000000000000000000000000000005", "size": 200 },
+      { "path": "docs/diagram.png", "type": "blob", "sha": "b000000000000000000000000000000000000006", "size": 5000 },
+      { "path": "services/billing/AGENTS.md", "type": "blob", "sha": "b000000000000000000000000000000000000007", "size": 80 },
+      { "path": "node_modules/x/README.md", "type": "blob", "sha": "b000000000000000000000000000000000000008", "size": 50 },
+      { "path": "src/index.ts", "type": "blob", "sha": "b000000000000000000000000000000000000009", "size": 70 },
+      { "path": "rfc/0001-ledger.md", "type": "blob", "sha": "b00000000000000000000000000000000000000a", "size": 100 },
+      { "path": "docs/huge.md", "type": "blob", "sha": "b00000000000000000000000000000000000000b", "size": 5000000 }
+    ]
+  },
+  "blobs": {
+    "b000000000000000000000000000000000000001": "# Expense API\n\nThe expense API stores receipts and approvals.\n",
+    "b000000000000000000000000000000000000002": "# Agent notes\n\nRun `npm test` before every push. Old token ghp_abcdefghijklmnopqrstuvwxyz0123456789 was rotated.\n",
+    "b000000000000000000000000000000000000003": "# Changelog\n",
+    "b000000000000000000000000000000000000004": "# Deployment runbook\n\n## Releases\n\nDeploys go out on Tuesdays once the checklist is green.\n\n## Rollback\n\nSee the rollback guide.\n",
+    "b000000000000000000000000000000000000005": "# Rollback\n\nRedeploy the previous image tag and tell the on-call channel.\n",
+    "b000000000000000000000000000000000000007": "# Billing service\n\nInvoices are generated nightly at 02:00 UTC.\n",
+    "b00000000000000000000000000000000000000a": "# RFC 0001: Ledger\n\nAll money movements go through a double-entry ledger.\n"
+  }
+}

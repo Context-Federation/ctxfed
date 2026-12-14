@@ -1,0 +1,410 @@
+// Knowledge sources (Knowledge Library §3.1, §3.4, §7): read-only, incremental connectors per space, and the runner
+// that syncs them on a schedule or when a person asks.
+//
+// - Owners of a space add, change and delete its sources; editors and owners run, pause and resume them (§7.5).
+// - A source record holds a credential reference only; the secret is in the CredentialStore (§3.4).
+// - The runner is bounded: a fixed number of runs at a time (default 1), one item in memory per run, a time limit per
+//   run and per request. The cursor moves only after a complete run, so an interrupted run repeats work (§7.2).
+// - Errors are kept in the run reports and on the source (last_run, state), for the space's editors and owners (§7.4).
+//   Logs carry ids, kinds, counts and error codes, never a credential or upstream text.
+import { Access } from "../access.js";
+import type { CF } from "../cf.js";
+import { log } from "../log.js";
+import { findSecret } from "../secrets.js";
+import { CFError, type Connection, type Space } from "../types.js";
+import { nowIso } from "../util.js";
+import { type CredentialStore, EncryptedCredentialStore, sourcesKeyFromEnv } from "./credentials.js";
+import { github } from "./profiles/github.js";
+import { linear } from "./profiles/linear.js";
+import type { RunContext, SourceProfile } from "./profiles/profile.js";
+import { knowledgeId } from "./store.js";
+import { type KnowledgeSource, type RunReport, SourceError, type UpstreamItem } from "./types.js";
+
+export interface SourcesOptions {
+  /** Where secrets are kept. The default is EncryptedCredentialStore with the server key (CF_SOURCES_KEY). */
+  credentials: CredentialStore;
+  /** The transport for upstream requests (tests pass recorded answers). */
+  fetch?: typeof fetch;
+  /** Profiles offered (default: GitHub and Linear). */
+  profiles?: SourceProfile[];
+  /** Runs at the same time (default 1). */
+  concurrency?: number;
+  /** How often the scheduler looks for due sources, in seconds (default 60). */
+  tickSeconds?: number;
+  /** Shortest schedule a person may choose, in minutes (default 15, the spec's minimum). */
+  minEveryMinutes?: number;
+  /** A run is stopped after this many minutes (default 20); the next one continues. */
+  maxRunMinutes?: number;
+}
+
+/** A source change or run, offered to CFHooks.beforeSource (plans: which kinds, how many, how often). Throw a CFError to refuse. */
+export interface SourceOp {
+  action: "add" | "change" | "run" | "delete";
+  user: string;
+  space: string;
+  kind: string;
+  /** For add and change: the schedule asked for (null: manual only). */
+  every_minutes?: number | null;
+  /** For run: started by the scheduler rather than a person. */
+  scheduled?: boolean;
+}
+
+export interface SourceInput {
+  space?: string; kind?: string; name?: string; config?: Record<string, unknown>; secret?: string;
+  /** Minutes between runs, or null / 0 for manual runs only. */
+  every_minutes?: number | null;
+  state?: "active" | "paused";
+}
+
+/** What people see of a source: no cursor, no credential id (§3.1, §3.4). */
+export interface SourceView extends Omit<KnowledgeSource, "credential" | "space"> {
+  space: string;
+  credential: null | { kind: string; account: string; scopes: string[]; owner: string };
+  summary: string;
+  documents: number;
+  running: boolean;
+  can_manage: boolean;
+}
+
+const DEFAULT_EVERY = 360;
+const SCHEDULES = [15, 30, 60, 180, 360, 720, 1440];
+const STOP_CODES = new Set(["source_auth", "not_found", "credential_owner_left"]);
+
+export class Sources {
+  readonly profiles = new Map<string, SourceProfile>();
+  private readonly fetch: typeof fetch;
+  private queue: { id: string; by: string; manual: boolean }[] = [];
+  private active = 0;
+  private timer?: ReturnType<typeof setInterval>;
+  private waiters = new Map<string, ((r: RunReport | undefined) => void)[]>();
+
+  constructor(private readonly cf: CF, readonly opts: SourcesOptions) {
+    for (const p of opts.profiles ?? [github, linear]) this.profiles.set(p.kind, p);
+    this.fetch = opts.fetch ?? globalThis.fetch;
+    cf.knowledge.onSourcesDeleted = (ids) => { void Promise.resolve(opts.credentials.deleteForSources?.(ids)).catch(() => undefined); };
+  }
+
+  get kinds() { return [...this.profiles.keys()]; }
+  get minEvery() { return Math.max(15, this.opts.minEveryMinutes ?? 15); }
+
+  private access(user: string) {
+    const conn: Connection = { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "sources" };
+    return new Access(this.cf.store, conn);
+  }
+  private role(user: string, space: string) { return this.access(user).role(user, space); }
+
+  private spaceFor(user: string, path: unknown, need: "owner" | "editor"): Space {
+    const a = this.access(user);
+    const s = typeof path === "string" ? a.byPath(path) : undefined;
+    const role = s ? a.role(user, s.id) : undefined;
+    if (!s || !role) throw new CFError("not_found", "That space doesn't exist or you can't see it.");
+    if (need === "owner" && role !== "owner") throw new CFError("forbidden_space", "Only owners of this space can connect, change or remove sources: what a source brings in, every member can read.");
+    if (need === "editor" && role === "reader") throw new CFError("forbidden_space", "Only editors and owners of this space can see and run its sources.");
+    return s;
+  }
+
+  private sourceFor(user: string, id: string, need: "owner" | "editor"): KnowledgeSource {
+    const src = this.cf.knowledge.source(id);
+    const role = src ? this.role(user, src.space) : undefined;
+    if (!src || src.kind === "upload" || !role || role === "reader") throw new CFError("not_found", "That source doesn't exist or you can't see it.");
+    if (need === "owner" && role !== "owner") throw new CFError("forbidden_space", "Only owners of this space can change or remove its sources.");
+    return src;
+  }
+
+  view(src: KnowledgeSource, user: string): SourceView {
+    const a = this.access(user);
+    const p = this.profiles.get(src.kind);
+    const { credential, space, ...rest } = src;
+    return { ...rest, space: a.path(space),
+      credential: credential ? { kind: credential.kind, account: credential.account, scopes: credential.scopes, owner: this.cf.store.user(credential.owner_user)?.label ?? credential.owner_user } : null,
+      summary: p ? p.summary(src.config) : src.kind, documents: this.cf.knowledge.documentCount(src.id),
+      running: this.cf.knowledge.isRunning(src.id) || this.queue.some((q) => q.id === src.id), can_manage: a.role(user, space) === "owner" };
+  }
+
+  /** Sources of a space (not uploads), for its editors and owners. */
+  list(user: string, spacePath: string): SourceView[] {
+    const s = this.spaceFor(user, spacePath, "editor");
+    return this.cf.knowledge.sources([s.id]).filter((x) => x.kind !== "upload").map((x) => this.view(x, user));
+  }
+
+  /** Every member of the space can read what a source brings in (§10): the setup screen shows how many that is. */
+  memberCount(spaceId: string): number {
+    const a = this.access("");
+    return a.audience(spaceId, this.cf.store.users().map((u) => u.id)).size;
+  }
+
+  runs(user: string, id: string): RunReport[] {
+    this.sourceFor(user, id, "editor");
+    return this.cf.knowledge.runs(id);
+  }
+
+  private schedule(v: unknown, def: number | null): { every_minutes: number } | { manual: true } {
+    if (v === undefined) return def === null ? { manual: true } : { every_minutes: def };
+    if (v === null || v === 0 || v === "manual") return { manual: true };
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < this.minEvery || n > 7 * 1440) throw new CFError("invalid_input", `every_minutes must be from ${this.minEvery} to ${7 * 1440}, or null for manual runs only`);
+    return { every_minutes: n };
+  }
+
+  private guard(config: Record<string, unknown>) {
+    const found = findSecret(JSON.stringify(config));
+    if (found) throw new CFError("invalid_input", `The settings look like they contain a credential (${found}). Put tokens and keys in the credential field only.`);
+  }
+
+  private async checkUpstream(p: SourceProfile, config: Record<string, unknown>, secret: string | undefined) {
+    try {
+      return await p.check({ config, secret, fetch: this.fetch, signal: AbortSignal.timeout(30_000) });
+    } catch (e) {
+      if (e instanceof SourceError) throw new CFError("invalid_input", e.message, { code: e.code });
+      throw e;
+    }
+  }
+
+  /** Connects a source (an owner of the space): checks the upstream with the credential, stores it encrypted, runs it. */
+  async add(user: string, input: SourceInput): Promise<SourceView> {
+    const space = this.spaceFor(user, input.space, "owner");
+    const p = this.profiles.get(String(input.kind ?? ""));
+    if (!p) throw new CFError("invalid_input", `kind must be one of: ${this.kinds.join(", ")}`);
+    let config = p.config(input.config ?? {});
+    this.guard(config);
+    const schedule = this.schedule(input.every_minutes, DEFAULT_EVERY);
+    this.cf.hooks.beforeSource?.({ action: "add", user, space: space.id, kind: p.kind, every_minutes: "every_minutes" in schedule ? schedule.every_minutes : null });
+    const secret = typeof input.secret === "string" && input.secret.trim() ? input.secret.trim() : undefined;
+    if (secret && secret.length > 1000) throw new CFError("invalid_input", "That credential is too long.");
+    if (p.credential?.required && !secret) throw new CFError("invalid_input", `A ${p.label} source needs a credential. ${p.credential.hint}`);
+    const checked = await this.checkUpstream(p, config, secret);
+    config = checked.config ? p.config(checked.config) : config;
+    if (p.needsCredential(config) && !secret) throw new CFError("invalid_input", `This needs a credential. ${p.credential?.hint ?? ""}`.trim());
+    const name = (typeof input.name === "string" && input.name.trim() ? input.name.trim() : p.defaultName(config)).slice(0, 120);
+    if (findSecret(name)) throw new CFError("invalid_input", "The name looks like it contains a credential.");
+    const id = knowledgeId("src");
+    const now = nowIso();
+    const credential = secret ? { id: await this.opts.credentials.put({ source: id, owner_user: user, secret }), kind: p.credential?.kind ?? "api_key",
+      account: checked.account.slice(0, 200), scopes: p.credential?.scopes ?? [], owner_user: user } : null;
+    const src: KnowledgeSource = { id, space: space.id, kind: p.kind, name, config, credential, about: this.aboutFor(p.kind, config, space.id, user), schedule,
+      propose: "manual", state: "active", last_run: null, last_ok_at: null, next_run_at: now, created_by: user, created_at: now, updated_at: now,
+      extensions: { "dev.contextfederation/account": checked.account.slice(0, 200) } };
+    this.cf.knowledge.putSource(src);
+    log("INFO", "source added", { event: "source_added", source: id, kind: p.kind, user });
+    this.enqueue(id, user, true);
+    return this.view(src, user);
+  }
+
+  /** §3.1: a GitHub source is about the repo entity with the same repo key, when one exists in the space or above. */
+  private aboutFor(kind: string, config: Record<string, unknown>, space: string, user: string): string[] {
+    if (kind !== "github" || typeof config.repo !== "string") return [];
+    const a = this.access(user);
+    const key = `github.com/${config.repo}`.toLowerCase();
+    const chain = new Set(a.chain(space));
+    const hit = this.cf.store.entities([...chain]).find((e) => e.type === "repo" && [e.slug ?? "", e.label, ...(e.aliases ?? [])].some((v) => v.toLowerCase().replace(/^https?:\/\//, "").replace(/\.git$/, "") === key));
+    return hit ? [hit.id] : [];
+  }
+
+  /** Changes a source: name, config, schedule or credential (owners), or pauses and resumes it (editors and owners). */
+  async update(user: string, id: string, input: SourceInput): Promise<SourceView> {
+    const onlyState = Object.keys(input).every((k) => k === "state");
+    let src = this.sourceFor(user, id, onlyState ? "editor" : "owner");
+    const p = this.profiles.get(src.kind);
+    if (!p) throw new CFError("unsupported", "This kind of source isn't available on this server.");
+    const now = nowIso();
+    let { config, schedule, name, credential } = src;
+    if (!onlyState) {
+      if (input.config) { config = p.config({ ...input.config, exclude: input.config.exclude ?? src.config.exclude }); this.guard(config); }
+      if (input.every_minutes !== undefined) schedule = this.schedule(input.every_minutes, null);
+      this.cf.hooks.beforeSource?.({ action: "change", user, space: src.space, kind: src.kind, every_minutes: "every_minutes" in schedule ? schedule.every_minutes : null });
+      if (typeof input.name === "string" && input.name.trim()) name = input.name.trim().slice(0, 120);
+      const secret = typeof input.secret === "string" && input.secret.trim() ? input.secret.trim() : undefined;
+      if (secret || input.config) {
+        const current = secret ?? (credential ? await this.opts.credentials.get(credential.id) : undefined);
+        const checked = await this.checkUpstream(p, config, current);
+        if (checked.config) config = p.config(checked.config);
+        if (secret) {
+          const cid = await this.opts.credentials.put({ source: id, owner_user: user, secret });
+          if (credential) await this.opts.credentials.delete(credential.id);
+          credential = { id: cid, kind: p.credential?.kind ?? "api_key", account: checked.account.slice(0, 200), scopes: p.credential?.scopes ?? [], owner_user: user };
+        }
+      }
+    }
+    src = this.cf.knowledge.source(id) ?? src;
+    const state = input.state === "paused" ? "paused" : input.state === "active" || (!onlyState && input.secret) ? "active" : src.state;
+    const next = { ...src, name, config, schedule, credential, state, updated_at: now,
+      next_run_at: state === "active" && "every_minutes" in schedule ? (src.state !== "active" ? now : src.next_run_at ?? now) : null } as KnowledgeSource;
+    this.cf.knowledge.putSource(next);
+    if (input.config || input.secret) this.enqueue(id, user, true);
+    return this.view(next, user);
+  }
+
+  /** Deletes a source with its documents and credential (owners; §7.5, §11.1). */
+  async remove(user: string, id: string): Promise<{ documents: number }> {
+    const src = this.sourceFor(user, id, "owner");
+    this.cf.hooks.beforeSource?.({ action: "delete", user, space: src.space, kind: src.kind });
+    const documents = this.cf.knowledge.documentCount(id);
+    this.queue = this.queue.filter((q) => q.id !== id);
+    if (src.credential) await this.opts.credentials.delete(src.credential.id);
+    this.cf.knowledge.deleteSource(id, user);
+    log("INFO", "source removed", { event: "source_removed", source: id, kind: src.kind, user });
+    return { documents };
+  }
+
+  /** Asks for a run now (editors and owners). Resolves when it is queued; `wait` resolves with the run report. */
+  syncNow(user: string, id: string, opts: { wait?: boolean } = {}): Promise<RunReport | undefined> | undefined {
+    const src = this.sourceFor(user, id, "editor");
+    if (src.state === "disabled") throw new CFError("conflict", "This source is turned off. Turn it on first.");
+    this.cf.hooks.beforeSource?.({ action: "run", user, space: src.space, kind: src.kind });
+    return this.enqueue(id, user, true, opts.wait);
+  }
+
+  private enqueue(id: string, by: string, manual: boolean, wait?: boolean): Promise<RunReport | undefined> | undefined {
+    const p = wait ? new Promise<RunReport | undefined>((resolve) => { this.waiters.set(id, [...(this.waiters.get(id) ?? []), resolve]); }) : undefined;
+    if (!this.queue.some((q) => q.id === id)) {
+      if (manual) this.queue.unshift({ id, by, manual }); else this.queue.push({ id, by, manual });
+    }
+    this.pump();
+    return p;
+  }
+
+  private pump() {
+    const max = Math.max(1, this.opts.concurrency ?? 1);
+    while (this.active < max) {
+      const i = this.queue.findIndex((q) => !this.cf.knowledge.isRunning(q.id));
+      if (i === -1) return;
+      const [job] = this.queue.splice(i, 1);
+      this.active++;
+      void this.run(job.id, job.by, job.manual)
+        .catch((e) => { log("ERROR", "source run crashed", { event: "source_run", source: job.id, error: (e as Error).name }); return undefined; })
+        .then((r) => {
+          this.active--;
+          for (const w of this.waiters.get(job.id) ?? []) w(r);
+          this.waiters.delete(job.id);
+          this.pump();
+        });
+    }
+  }
+
+  /** Waits until nothing is queued or running (tests, CLI, shutdown). */
+  async idle(): Promise<void> {
+    while (this.active || this.queue.length) await new Promise((r) => setTimeout(r, 10));
+  }
+
+  /** Starts the scheduler. The timer doesn't keep the process alive. */
+  start() {
+    if (this.timer) return;
+    this.timer = setInterval(() => this.tick(), (this.opts.tickSeconds ?? 60) * 1000);
+    this.timer.unref();
+    setTimeout(() => this.tick(), 5000).unref();
+  }
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = undefined; this.queue = []; }
+
+  /** Queues every active source whose next run is due. */
+  tick(now = Date.now()) {
+    const rows = this.cf.store.db.prepare("SELECT json FROM kn_sources WHERE kind != 'upload'").all() as { json: string }[];
+    for (const r of rows) {
+      const s = JSON.parse(r.json) as KnowledgeSource;
+      if (s.state !== "active" || !("every_minutes" in s.schedule) || !this.profiles.has(s.kind)) continue;
+      if (s.next_run_at && Date.parse(s.next_run_at) > now) continue;
+      this.enqueue(s.id, s.credential?.owner_user ?? s.created_by, false);
+    }
+  }
+
+  /** One run of a source (§7.2), with its state, cursor and schedule updated after. */
+  private async run(id: string, by: string, manual: boolean): Promise<RunReport | undefined> {
+    const k = this.cf.knowledge;
+    const src = k.source(id);
+    if (!src || src.kind === "upload") return undefined;
+    const p = this.profiles.get(src.kind);
+    if (!p || src.state === "disabled" || (!manual && src.state !== "active")) return undefined;
+    const owner = src.credential?.owner_user ?? src.created_by;
+    const fail = (code: string, message: string, state?: KnowledgeSource["state"]) => this.record(src, { code, message }, state);
+
+    // §3.4: the credential is used only while its owner may manage the source's space.
+    if (src.credential && this.role(src.credential.owner_user, src.space) !== "owner")
+      return fail("credential_owner_left", "The person who connected this source is no longer an owner of the space. An owner can reconnect it with their own credential.", "paused");
+    try {
+      this.cf.hooks.beforeSource?.({ action: "run", user: owner, space: src.space, kind: src.kind, scheduled: !manual });
+    } catch (e) {
+      if (e instanceof CFError) return fail(e.code, e.message);
+      throw e;
+    }
+    let secret: string | undefined;
+    if (src.credential) {
+      secret = await this.opts.credentials.get(src.credential.id);
+      if (!secret) return fail("source_auth", "The saved credential can't be read any more (the server key changed, or it was removed). Reconnect the source.", "error");
+    }
+
+    const env = (k.cursor(id) ?? {}) as { p?: unknown; full_at?: string };
+    const full = !env.full_at || p.fullEveryDays === 0 || Date.now() - Date.parse(env.full_at) >= p.fullEveryDays * 86_400_000;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), (this.opts.maxRunMinutes ?? 20) * 60_000);
+    timer.unref();
+    let committed: unknown, didCommit = false, complete = false;
+    const incomplete: RunReport["errors"] = [];
+    const exclude = new Set(Array.isArray(src.config.exclude) ? (src.config.exclude as unknown[]).filter((x): x is string => typeof x === "string") : []);
+    const ctx: RunContext = {
+      source: id, config: src.config, secret, cursor: env.p ?? null, full, fetch: this.fetch, signal: abort.signal,
+      known: (item) => k.version(id, item), stored: () => k.versions(id),
+      commit: (c) => { committed = c; didCommit = true; },
+      incomplete: (e) => { incomplete.push({ ...e, item_id: null }); },
+      maxItemBytes: k.limits.max_original_bytes,
+    };
+    async function* items(): AsyncGenerator<UpstreamItem> {
+      for await (const item of p!.run(ctx)) if (!exclude.has(item.item_id)) yield item;
+      complete = true;
+    }
+    let report: RunReport;
+    try {
+      report = await k.sync(id, items(), { by: owner, fullListing: () => full && complete && !incomplete.length, errors: incomplete });
+    } finally { clearTimeout(timer); }
+    if (complete && didCommit) k.setCursor(id, { p: committed, full_at: full && !incomplete.length ? report.finished_at : env.full_at });
+    this.afterRun(id, report);
+    if (report.counts.added || report.counts.updated) this.cf.semantic?.kick();      // embed new passages soon, when semantic search is on
+    log(report.outcome === "failed" ? "WARNING" : "INFO", "source run", { event: "source_run", source: id, kind: src.kind, outcome: report.outcome, full: report.full_listing,
+      ...report.counts, ...(report.errors[0] ? { error: report.errors[0].code } : {}) });
+    return report;
+  }
+
+  /** A run that couldn't start: a failed report with one error. */
+  private record(src: KnowledgeSource, err: { code: string; message: string }, state?: KnowledgeSource["state"]): RunReport {
+    const now = nowIso();
+    const report: RunReport = { source: src.id, started_at: now, finished_at: now, full_listing: false, outcome: "failed",
+      counts: { added: 0, updated: 0, unchanged: 0, removed: 0, failed: 0, skipped: 0 }, documents: [], errors: [{ ...err, item_id: null }] };
+    const { documents: _d, ...last } = report;
+    this.cf.store.tx(() => {
+      this.cf.store.db.prepare("INSERT INTO kn_runs (source, started_at, json) VALUES (?, ?, ?)").run(src.id, now, JSON.stringify(report));
+      const cur = this.cf.knowledge.source(src.id) ?? src;
+      this.cf.knowledge.putSource({ ...cur, last_run: last, updated_at: now });
+    });
+    this.afterRun(src.id, report, state);
+    log("WARNING", "source run", { event: "source_run", source: src.id, kind: src.kind, outcome: "failed", error: err.code });
+    return report;
+  }
+
+  /** §7.4: error after source_auth or not_found, or three failed runs in a row; back to active after a good run. */
+  private afterRun(id: string, report: RunReport, forced?: KnowledgeSource["state"]) {
+    const k = this.cf.knowledge;
+    const src = k.source(id);
+    if (!src) return;
+    let state = src.state;
+    if (forced) state = forced;
+    else if (report.outcome === "failed") {
+      const lastThree = k.runs(id).slice(0, 3);
+      if (report.errors.some((e) => STOP_CODES.has(e.code)) || (lastThree.length === 3 && lastThree.every((r) => r.outcome === "failed"))) state = "error";
+    } else if (state === "error") state = "active";
+    const every = "every_minutes" in src.schedule ? src.schedule.every_minutes : null;
+    const next = state === "active" && every ? new Date(Date.now() + every * 60_000).toISOString() : null;
+    k.putSource({ ...src, state, next_run_at: next });
+    if (state === "error" && src.state !== "error") log("WARNING", "source stopped", { event: "source_error", source: id, kind: src.kind, error: report.errors[0]?.code ?? "failed_runs" });
+  }
+}
+
+export const SCHEDULE_CHOICES = SCHEDULES;
+
+/**
+ * Turns on sources with the default credential store when the server key is set (CF_SOURCES_KEY or
+ * CF_SOURCES_KEY_FILE). Returns undefined, leaving sources off, when it isn't (Knowledge Library §3.4: no key, no
+ * credentials). Throws when a key is set but invalid.
+ */
+export function sourcesFromEnv(cf: CF, extra: Partial<SourcesOptions> = {}, env: NodeJS.ProcessEnv = process.env): Sources | undefined {
+  const key = sourcesKeyFromEnv(env);
+  if (!key) return undefined;
+  return cf.enableSources({ ...extra, credentials: extra.credentials ?? new EncryptedCredentialStore(cf.store.db, key) });
+}

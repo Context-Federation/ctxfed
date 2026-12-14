@@ -1,6 +1,7 @@
 {
   "name": "ctxfed",
   "version": "0.1.0",
+  "mcpName": "io.github.Context-Federation/ctxfed",
   "description": "Context Federation: curated context in spaces, for every AI tool, over MCP. Server, CLI and web app.",
   "license": "Apache-2.0",
   "author": "Context Federation contributors",

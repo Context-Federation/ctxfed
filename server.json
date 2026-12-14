@@ -1,0 +1,55 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Context-Federation/ctxfed",
+  "title": "Context Federation",
+  "description": "Curated context in spaces (rules, people, projects, decisions) that all your AI tools share.",
+  "version": "0.1.0",
+  "websiteUrl": "https://contextfederation.dev",
+  "repository": {
+    "url": "https://github.com/Context-Federation/ctxfed",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://app.contextfederation.dev/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    },
+    {
+      "src": "https://app.contextfederation.dev/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "ctxfed",
+      "version": "0.1.0",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "serve" }
+      ],
+      "environmentVariables": [
+        {
+          "name": "CF_DB",
+          "description": "Path to the local SQLite store (default: ~/.context-federation/cf.db)",
+          "format": "filepath",
+          "isRequired": false
+        },
+        {
+          "name": "CF_USER_LABEL",
+          "description": "Your name, used for the person entity created on first run (default: Me)",
+          "isRequired": false
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://app.contextfederation.dev/mcp"
+    }
+  ]
+}

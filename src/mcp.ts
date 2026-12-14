@@ -108,6 +108,15 @@ const DESCRIPTIONS: Record<keyof typeof schemas, string> = {
   forget: 'Ends a record in the user\'s Context Federation store when it is no longer true (mode "end", keeps history), or deletes it when the user asks to erase it (mode "delete"). Confirmed rules are ended by the person in the app; to change one, save the new rule with supersedes.',
 };
 
+// Display names (MCP tool titles); directories such as Claude's require one per tool.
+const TITLES: Record<keyof typeof schemas, string> = {
+  get_context_brief: "Get context brief",
+  search: "Search context",
+  get_entity: "Get entity",
+  remember: "Remember",
+  forget: "Forget",
+};
+
 const ANNOTATIONS = {
   get_context_brief: { readOnlyHint: true, idempotentHint: true },
   search: { readOnlyHint: true, idempotentHint: true },
@@ -145,7 +154,7 @@ export function buildServer(cf: CF, connection: () => Connection, opts: { shared
   for (const name of Object.keys(schemas) as (keyof typeof schemas)[]) {
     server.registerTool(
       name,
-      { description: DESCRIPTIONS[name], inputSchema: schemas[name], outputSchema: loose, annotations: ANNOTATIONS[name] },
+      { title: TITLES[name], description: DESCRIPTIONS[name], inputSchema: schemas[name], outputSchema: loose, annotations: ANNOTATIONS[name] },
       async (args: Record<string, unknown>) => {
         const base = connection();
         const conn = { ...base, elicitation: base.elicitation && !!server.server.getClientCapabilities()?.elicitation };
@@ -204,6 +213,7 @@ function registerLibraryTools(server: McpServer, lib: Library, connection: () =>
   const ro = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   const out = (text: string, structured: Record<string, unknown>) => ({ content: [{ type: "text" as const, text }], structuredContent: structured });
   server.registerTool("list_sessions", {
+    title: "List sessions",
     description: "List the user's earlier AI sessions from the session library (any tool, any device), newest first. Not memories: use search for those.",
     inputSchema: { query: z.string().max(200).optional().describe("Words from the title, folder or repo"), tool: z.string().max(40).optional().describe("e.g. claude-code, codex, chatgpt"),
       repo: z.string().max(300).optional().describe("Repo URL or folder"), since: z.string().max(40).optional().describe("ISO date"), limit: z.number().int().min(1).max(50).optional(), cursor: z.string().max(60).optional() },
@@ -216,6 +226,7 @@ function registerLibraryTools(server: McpServer, lib: Library, connection: () =>
       { sessions: r.sessions.map((s) => ({ id: s.id, title: s.title, tool: s.source.tool, updated_at: s.updated_at, created_at: s.created_at, workspace: s.workspace, space: s.space, resume: s.resume })), next_cursor: r.next_cursor });
   });
   server.registerTool("get_session_handoff", {
+    title: "Get session handoff",
     description: "A handoff for an earlier session: goal, summary, where it got to, files changed, commands run and the last turns, so you can continue the work here.",
     inputSchema: { id: z.string().max(60), max_tokens: z.number().int().min(500).max(20000).optional() }, outputSchema: loose, annotations: ro,
   }, async (a) => {
@@ -226,6 +237,7 @@ function registerLibraryTools(server: McpServer, lib: Library, connection: () =>
     return out(md, { id: s.id, markdown: md });
   });
   server.registerTool("get_session", {
+    title: "Get session",
     description: "Read an earlier session's conversation (oldest first, tool output shortened). Prefer get_session_handoff unless you need the details.",
     inputSchema: { id: z.string().max(60), from_entry: z.number().int().min(0).optional(), max_tokens: z.number().int().min(500).max(20000).optional() }, outputSchema: loose, annotations: ro,
   }, async (a) => {

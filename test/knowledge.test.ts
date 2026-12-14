@@ -224,6 +224,11 @@ describe("sync, access and search (§7, §8, §10)", () => {
     expect(sc.citations.map((x) => x.ref)).toContain(sc.sections.find((s) => s.name === "knowledge")!.items[0].id);
     const off = await cf.callTool(c, "get_dossier", { topic: "Image registry", include_knowledge: false });
     expect((off.structuredContent as { sections: { name: string }[] }).sections.map((s) => s.name)).not.toContain("knowledge");
+    // Where the hook refuses reading the library, the dossier leaves knowledge out and keeps the rest.
+    (cf.hooks as { beforeKnowledge?: (op: KnowledgeOp) => void }).beforeKnowledge = (op) => { if (op.action === "read") throw new CFError("unsupported", "Not on this plan."); };
+    const gated = await cf.callTool(c, "get_dossier", { topic: "Image registry" });
+    expect(gated.isError).toBeFalsy();
+    expect((gated.structuredContent as { sections: { name: string }[] }).sections.map((s) => s.name)).not.toContain("knowledge");
   });
 });
 

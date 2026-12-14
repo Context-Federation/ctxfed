@@ -1,5 +1,5 @@
 // Library entry point, for products that embed the Context Federation core.
-export { CF, type CFHooks, type Ctx, extensionBlock, SERVER_NAME, SERVER_VERSION } from "./cf.js";
+export { CF, type CFHooks, type Ctx, type KnowledgeOp, extensionBlock, SERVER_NAME, SERVER_VERSION } from "./cf.js";
 export { Store } from "./store.js";
 export { Access } from "./access.js";
 export { health } from "./metrics.js";
@@ -21,3 +21,5 @@ export { type Bundle, exportBundle, type ImportReport, importBundle } from "./bu
 export { diskUse, Library, type LibraryLimits } from "./library/store.js";
 export { SKILL_LIMITS } from "./skills/format.js";
 export { skillRecords, skillStorageBytes } from "./skills/store.js";
+export { Knowledge, type KnowledgeWrite, storedBytes } from "./knowledge/store.js";
+export { KNOWLEDGE_LIMITS } from "./knowledge/types.js";

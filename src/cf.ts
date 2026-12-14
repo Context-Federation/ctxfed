@@ -98,6 +98,11 @@ export class CF {
     this.knowledge = new Knowledge(store, () => (this.hooks.beforeKnowledge ? (w) => this.hooks.beforeKnowledge!(w) : undefined));
   }
 
+  /** Whether beforeKnowledge lets this person read the knowledge library (always true without the hook). */
+  knowledgeReadable(user: string): boolean {
+    try { this.hooks.beforeKnowledge?.({ action: "read", user }); return true; } catch { return false; }
+  }
+
   ctx(conn: Connection, elicit?: Elicit): Ctx {
     const user = this.store.user(conn.user);
     if (!user) throw new CFError("not_found", "Unknown user"); // auth layer bug, not a tool error
@@ -168,7 +173,8 @@ export class CF {
           break;
         }
         case "get_dossier": {
-          const d = await dossier(ctx, args as never);
+          // Knowledge passages only where the knowledge library may be read (CFHooks.beforeKnowledge); the rest regardless.
+          const d = await dossier(ctx, (this.knowledgeReadable(conn.user) ? args : { ...args, include_knowledge: false }) as never);
           out = d; text = d.markdown; break;
         }
         case "search_knowledge": {

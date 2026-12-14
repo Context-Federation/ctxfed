@@ -60,6 +60,10 @@ export async function seed(cf: CF): Promise<Record<string, string>> {
     const at = new Date(Date.parse(T0) - (all.length - i) * 3600_000).toISOString();
     cf.store.put("memory", { ...m, created_at: at, updated_at: at, ...(m.valid_to ? { valid_to: T0 } : {}) });
   });
+  // One document in the shared space's knowledge library.
+  const novapay = cf.store.spaces().find((s) => s.slug === "novapay" && !s.parent)!.id;
+  await cf.knowledge.sync(cf.knowledge.uploadSource(novapay, "sarah").id, [{ item_id: "runbooks/deploy.md", title: "Deployment runbook", mime: "text/markdown",
+    text: "# Deployment runbook\n\n## Releases\n\nDeploys go out on Tuesdays and Thursdays, once the release checklist is green.\n\n## Rollback\n\nTo roll back, redeploy the previous image tag and tell the on-call channel.\n" }], { by: "sarah" });
   for (const e of cf.store.entities(cf.store.spaces().map((s) => s.id))) cf.store.put("entity", { ...e, created_at: "2026-11-01T09:00:00.000Z", updated_at: "2026-11-01T09:00:00.000Z" });
   return ids;
 }
@@ -118,6 +122,7 @@ export const PAGES = [
   { name: "spaces", path: "/app/spaces", ready: "novapay" },
   { name: "settings", path: "/app/settings", ready: "Settings" },
   { name: "chats", path: "/app/chats", ready: "Fix the login bug in auth.ts" },
+  { name: "knowledge", path: "/app/knowledge?space=novapay", ready: "Deployment runbook" },
   { name: "admin", path: "/app/admin", ready: "Admin" },
   { name: "not-found", path: "/app/nope", ready: null },
 ] as const;

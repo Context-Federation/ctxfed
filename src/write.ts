@@ -311,12 +311,18 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const scope = (it.scope ?? []).map((r) => ref(r, space.id, "scope").id);
     const key = it.key ?? null;
     const current = store.memories([space.id]).filter((m) => isCurrent(m));
+    // A document citation (Knowledge Library §9.2): it must be readable here; it gets the chunk's hash and version when
+    // they're missing; and a memory an AI tool drafts from a document always waits for a person.
+    let src = it.source ?? input.source;
+    if (src?.kind === "document") src = documentSource(ctx, src, (message) => report.warnings.push({ path, message }));
+    const person = PERSON_CLIENTS.has(ctx.conn.client);
+    const trusted = ctx.conn.trusted_for_rules && space.kind === "personal";
+    const proposed = it.kind === "rule" ? !trusted : !AUTO_CONFIRM_KINDS.includes(it.kind) || (src?.kind === "document" && !person);
 
     // Duplicate → merge (§7.3)
     const dup = current.find((m) => m.kind === it.kind && normText(m.text) === normText(it.text) &&
       JSON.stringify(m.about) === JSON.stringify(about) && JSON.stringify([...m.scope].sort()) === JSON.stringify([...scope].sort()));
     if (dup) {
-      const src = it.source ?? input.source;
       if (src && !dup.provenance.sources.some((s) => JSON.stringify(s) === JSON.stringify(src)))
         store.put("memory", { ...dup, provenance: { ...dup.provenance, sources: [...dup.provenance.sources, src] }, updated_at: now });
       if (it.handle) handles.set(it.handle, dup.id);
@@ -330,7 +336,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     if (slotted) {
       const occ = current.filter((m) => m.kind === it.kind && m.about[0] === about[0] && (m.key ?? null) === key &&
         JSON.stringify([...m.scope].sort()) === JSON.stringify([...scope].sort()));
-      for (const m of occ) { end(m, "slot_replaced"); supersedes = m.id; saving(store.db, "slot_replaced"); }
+      // A proposed memory never ends the occupant: it takes the slot when a person confirms it (§4.3.2).
+      for (const m of occ) { if (!proposed) { end(m, "slot_replaced"); saving(store.db, "slot_replaced"); } supersedes = m.id; }
     }
     let keepOld = false;
     if (it.supersedes) {
@@ -340,13 +347,14 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       // A confirmed rule is the person's decision: an AI tool can propose its replacement, which takes over only when
       // the person confirms it (spec §8.1). Something other than a rule can't replace it from an AI tool at all.
       // A trusted connection counts as the person only for rules in their own personal spaces (old and new).
-      const person = PERSON_CLIENTS.has(ctx.conn.client)
+      const personHere = person
         || (ctx.conn.trusted_for_rules && space.kind === "personal" && access.byId.get(old.space)?.kind === "personal");
-      if (isConfirmedRule(old) && !person) {
+      if (isConfirmedRule(old) && !personHere) {
         if (it.kind !== "rule") throw new Skip("conflict", "Only a rule can replace a confirmed rule, and only the person can confirm that.");
         keepOld = true;
       }
-      if (isCurrent(old) && !keepOld) end(old, "superseded");
+      if (proposed && !keepOld && isCurrent(old)) report.warnings.push({ path, message: `${old.id} stays current until a person confirms this memory; then it ends.` });
+      if (isCurrent(old) && !keepOld && !proposed) end(old, "superseded");
       if (keepOld) report.warnings.push({ path, message: `The confirmed rule ${old.id} stays in force until the person confirms this replacement; then it ends.` });
       saving(store.db, "supersedes");
       supersedes = old.id;
@@ -360,9 +368,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const hint = kindHint(it.kind, it.text);
     if (hint) { report.warnings.push({ path, message: hint.message }); saving(store.db, `kind_hint_${hint.id}`); }
     saving(store.db, `saved_${it.kind}`);
-    const trusted = ctx.conn.trusted_for_rules && space.kind === "personal";
-    const confirmed = it.kind === "rule" ? trusted : AUTO_CONFIRM_KINDS.includes(it.kind);
-    const prov = provenance(it.source);
+    const confirmed = !proposed;
+    const prov = provenance(src);
     if (confirmed && it.kind === "rule") prov.confirmed_by = { kind: "human", via: "trusted_connection", at: now, user: ctx.conn.user };
     const m: Memory = {
       id: newId("mem"), kind: it.kind, text: it.text.trim(), detail: it.detail ?? null, key, about, scope, space: space.id,
@@ -530,4 +537,31 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
     for (const l of foreign.links) store.delete(l.id);
   }
   return { mode, affected, summary: `${mode === "end" ? "ended" : "deleted"} ${affected.length} record${affected.length === 1 ? "" : "s"}` };
+}
+
+/**
+ * Checks and completes a document citation used as a memory's source (Knowledge Library §5.1, §9.2): the document must
+ * be readable through this connection (else not_found, as if it didn't exist); a hash that matches no chunk of the
+ * current version is kept with a warning; a missing hash and version are filled in from the chunk at `chunk`.
+ */
+function documentSource(ctx: Ctx, src: Source, warn: (m: string) => void): Source {
+  const s = src as Source & { chunk?: unknown; hash?: unknown; version?: unknown; quote?: unknown };
+  const ref = typeof s.id === "string" ? s.id : "";
+  const [docId, anchorFromId] = ref.split("#");
+  const doc = /^doc_[0-9A-Z]{26}$/.test(docId) ? ctx.knowledge.document(docId) : undefined;
+  if (!doc || !ctx.access.readable.has(doc.space)) throw new CFError("not_found", `The cited document "${ref}" is not readable through this connection`);
+  const anchor = typeof s.chunk === "string" ? s.chunk : anchorFromId;
+  const out: Record<string, unknown> = { ...s, id: doc.id };
+  if (anchor !== undefined) {
+    if (typeof anchor !== "string" || !/^c[1-9][0-9]*$/.test(anchor)) throw new CFError("invalid_input", "chunk must be an anchor such as \"c3\"");
+    out.chunk = anchor;
+    const chunks = ctx.knowledge.chunks(doc.id);
+    const at = chunks.find((c) => c.anchor === anchor);
+    if (typeof s.hash === "string") {
+      if (!chunks.some((c) => c.hash === s.hash)) warn(`The cited passage's hash matches no chunk of the current version of ${doc.id}; the document changed since it was read.`);
+    } else if (at) { out.hash = at.hash; out.version ??= doc.source.version; }
+    else warn(`${doc.id} has no chunk ${anchor}.`);
+  }
+  if (typeof s.quote === "string" && s.quote.length > 300) out.quote = s.quote.slice(0, 300);
+  return out as unknown as Source;
 }

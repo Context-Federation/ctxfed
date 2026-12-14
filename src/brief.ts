@@ -44,7 +44,8 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
 
   // Visible set
   const all = store.memories(access.readable).filter((m) => isCurrent(m));
-  const visible = all.filter((m) => m.kind !== "rule" || m.state === "confirmed");
+  // Proposed memories of any kind wait for a person: they show only in the pending count (§8.1, Knowledge Library §9.3).
+  const visible = all.filter((m) => m.state === "confirmed");
   const entities = new Map(resolver.visibleEntities().map((e) => [e.id, e]));
   const me = ctx.user.me;
   const rootId = ctx.user.root_space;

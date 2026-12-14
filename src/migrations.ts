@@ -153,6 +153,37 @@ export const CORE_MIGRATIONS: Migration[] = [
         BEGIN DELETE FROM skill_versions WHERE skill = OLD.id; DELETE FROM skill_blobs WHERE skill = OLD.id; END;
     `),
   },
+  {
+    // The knowledge library (the knowledge library spec): sources, their run reports, documents per space, chunks
+    // (the text itself, in order), and a full-text index over chunks kept in step by triggers. The cursor is private
+    // to the server. Chunks carry their space so search filters by access before it ranks.
+    id: 10, name: "knowledge library",
+    up: (db) => db.exec(`
+      CREATE TABLE IF NOT EXISTS kn_sources (id TEXT PRIMARY KEY, space TEXT NOT NULL, kind TEXT NOT NULL, json TEXT NOT NULL, cursor TEXT,
+                                             created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS kn_sources_space ON kn_sources (space, kind);
+      CREATE TABLE IF NOT EXISTS kn_runs (source TEXT NOT NULL, started_at TEXT NOT NULL, json TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS kn_runs_source ON kn_runs (source, started_at);
+      CREATE TABLE IF NOT EXISTS kn_documents (id TEXT PRIMARY KEY, source TEXT NOT NULL, item_id TEXT NOT NULL, space TEXT NOT NULL,
+                                               version TEXT NOT NULL, sort_at TEXT NOT NULL, url TEXT, stored_bytes INTEGER NOT NULL,
+                                               json TEXT NOT NULL, UNIQUE (source, item_id));
+      CREATE INDEX IF NOT EXISTS kn_documents_space ON kn_documents (space, sort_at);
+      CREATE INDEX IF NOT EXISTS kn_documents_url ON kn_documents (url);
+      CREATE TABLE IF NOT EXISTS kn_chunks (id INTEGER PRIMARY KEY, doc TEXT NOT NULL, space TEXT NOT NULL, n INTEGER NOT NULL, hash TEXT NOT NULL,
+                                            start INTEGER NOT NULL, end INTEGER NOT NULL, tokens INTEGER NOT NULL, heading_path TEXT NOT NULL,
+                                            heading TEXT NOT NULL, text TEXT NOT NULL, UNIQUE (doc, n));
+      CREATE INDEX IF NOT EXISTS kn_chunks_space ON kn_chunks (space);
+      CREATE INDEX IF NOT EXISTS kn_chunks_hash ON kn_chunks (doc, hash);
+      CREATE VIRTUAL TABLE IF NOT EXISTS kn_fts USING fts5(heading, text, content='kn_chunks', content_rowid='id',
+                                                           tokenize='porter unicode61 remove_diacritics 2');
+      CREATE TRIGGER IF NOT EXISTS kn_chunks_ai AFTER INSERT ON kn_chunks BEGIN
+        INSERT INTO kn_fts (rowid, heading, text) VALUES (new.id, new.heading, new.text);
+      END;
+      CREATE TRIGGER IF NOT EXISTS kn_chunks_ad AFTER DELETE ON kn_chunks BEGIN
+        INSERT INTO kn_fts (kn_fts, rowid, heading, text) VALUES ('delete', old.id, old.heading, old.text);
+      END;
+    `),
+  },
 ];
 
 function ensureTable(db: DatabaseSync) {

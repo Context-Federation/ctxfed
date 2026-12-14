@@ -1,0 +1,153 @@
+{
+  "id": "K9",
+  "title": "Proposed status keeps the slot",
+  "required": true,
+  "spec": [
+    "KL 9.3"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "personal": {
+      "user": "sarah",
+      "granted": [
+        "~"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "ingest": {
+        "source": "$src_eng",
+        "items": [
+          {
+            "item_id": "deploy-runbook",
+            "title": "Deployment runbook",
+            "mime": "text/markdown",
+            "version": "v1",
+            "text": "# Deployment runbook\n\n## Releases\n\nDeploys go out on Tuesday mornings once the release checklist is green.\n\n## Rollback\n\nTo roll back, redeploy the previous image tag from the registry and tell the on-call channel.\n"
+          }
+        ],
+        "full_listing": false
+      },
+      "by": "sarah",
+      "expect": [],
+      "capture": {
+        "doc": "documents[item_id=deploy-runbook].id"
+      }
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "status",
+            "text": "Beta build 1.0 submitted for review.",
+            "about": [
+              "mobile-app"
+            ],
+            "space": "novapay/engineering/mobile",
+            "source": {
+              "kind": "document",
+              "id": "$doc",
+              "chunk": "c1"
+            }
+          }
+        ]
+      },
+      "capture": {
+        "new_status": "structuredContent.created[0].id"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created[0].state",
+          "equals": "proposed"
+        },
+        {
+          "path": "structuredContent.ended",
+          "length": 0
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "mobile-app"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "contains": "$mobile_status"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "not_contains": "$new_status"
+        }
+      ]
+    },
+    {
+      "confirm": "$new_status",
+      "by": "sarah",
+      "expect_ok": true
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "mobile-app"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "contains": "$new_status"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "not_contains": "$mobile_status"
+        }
+      ]
+    }
+  ],
+  "seed_extra": {
+    "sources": [
+      {
+        "id": "src_000000000000000000000X0001",
+        "space": "spc_000000000000000000000S0010",
+        "kind": "upload",
+        "name": "Engineering uploads",
+        "config": {},
+        "credential": null,
+        "about": [],
+        "schedule": {
+          "manual": true
+        },
+        "propose": "manual",
+        "state": "active",
+        "created_by": "sarah",
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      }
+    ],
+    "ids": {
+      "src_eng": "src_000000000000000000000X0001"
+    }
+  },
+  "requires": {
+    "capability": "knowledge"
+  }
+}

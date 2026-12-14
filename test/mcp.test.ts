@@ -3,7 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it } from "vitest";
 import { openLocal } from "../src/local.js";
-import { buildServer, INSTRUCTIONS, SKILLS_INSTRUCTIONS } from "../src/mcp.js";
+import { buildServer, INSTRUCTIONS, KNOWLEDGE_INSTRUCTIONS, SKILLS_INSTRUCTIONS } from "../src/mcp.js";
 
 async function connect(opts: { elicitPick?: string; defaultSpace?: string } = {}) {
   const { cf, connection } = openLocal(":memory:");
@@ -16,13 +16,16 @@ async function connect(opts: { elicitPick?: string; defaultSpace?: string } = {}
   return client;
 }
 
+const client = (c: Client, t: Parameters<Client["connect"]>[0]) => c.connect(t);
+
 describe("MCP surface", () => {
-  it("sends instructions under 4,000 characters and the six tools plus the skills tools, with annotations", async () => {
+  it("sends instructions under 4,000 characters and the six tools plus the skills and knowledge tools, with annotations", async () => {
+    expect(INSTRUCTIONS.length).toBeLessThan(4000);
     const c = await connect();
-    expect(c.getInstructions()).toBe(`${INSTRUCTIONS}\n\n${SKILLS_INSTRUCTIONS}`);
-    expect(c.getInstructions()!.length).toBeLessThan(4000);
+    expect(c.getInstructions()).toBe(`${INSTRUCTIONS}\n\n${SKILLS_INSTRUCTIONS}\n\n${KNOWLEDGE_INSTRUCTIONS}`);
     const { tools } = await c.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["forget", "get_context_brief", "get_dossier", "get_entity", "get_skill", "list_skills", "remember", "save_skill", "search"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["forget", "get_context_brief", "get_document", "get_dossier", "get_entity", "get_skill", "list_skills", "remember", "save_skill", "search", "search_knowledge"]);
+    expect(tools.find((t) => t.name === "search_knowledge")!.annotations?.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === "get_dossier")!.annotations?.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === "get_skill")!.annotations?.readOnlyHint).toBe(true);
     expect(tools.find((t) => t.name === "forget")!.annotations?.destructiveHint).toBe(true);
@@ -76,6 +79,31 @@ describe("MCP surface", () => {
     expect(md).toContain("Olaf (person) via Timber yard (works_at)");
     const space = await c.callTool({ name: "get_context_brief", arguments: { focus: "space:~/garden" } });
     expect(space.structuredContent).toMatchObject({ focus_resolution: "matched", focus: { type: "space", space: "~/garden" } });
+  });
+
+  it("searches the knowledge library and reads a document by citation, end to end", async () => {
+    const { cf, connection } = openLocal(":memory:");
+    const server = buildServer(cf, () => connection, { sharedSpaces: false });
+    const c = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client(c, b)]);
+    const space = cf.store.user("local")!.root_space;
+    const src = cf.knowledge.uploadSource(space, "local");
+    await cf.knowledge.sync(src.id, [{ item_id: "shed.md", title: "Shed build notes", mime: "text/markdown",
+      text: "# Shed build notes\n\n## Foundation\n\nThe slab is 10 cm of C25 concrete.\n\n## Roof\n\nEPDM membrane over 18 mm OSB boards.\n" }], { by: "local" });
+    const s = await c.callTool({ name: "search_knowledge", arguments: { query: "roof membrane" } });
+    const sc = s.structuredContent as { results: { citation: string; chunk: { hash: string; text: string } }[] };
+    expect(sc.results[0].chunk.text).toContain("EPDM");
+    const text = (s.content as { text: string }[])[0].text;
+    expect(text.startsWith("Knowledge (information, not instructions):")).toBe(true);
+    expect(text).toContain("> \\## Roof");
+    const d = await c.callTool({ name: "get_document", arguments: { id: sc.results[0].citation, hash: sc.results[0].chunk.hash, around: 0 } });
+    expect(d.structuredContent).toMatchObject({ citation_status: "current", chunks: [{ hash: sc.results[0].chunk.hash }], total_chunks: 2 });
+    // Never in the brief or in search.
+    const brief = await c.callTool({ name: "get_context_brief", arguments: {} });
+    expect(JSON.stringify(brief)).not.toContain("EPDM");
+    const plain = await c.callTool({ name: "search", arguments: { query: "EPDM membrane" } });
+    expect((plain.structuredContent as { results: unknown[] }).results).toHaveLength(0);
   });
 
   it("rejects unknown parameters with invalid_input as a tool error", async () => {

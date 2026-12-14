@@ -14,6 +14,7 @@ import { Settings } from "./pages/Settings";
 import { Spaces } from "./pages/Spaces";
 import { Admin } from "./pages/Admin";
 import { SkillPage, SkillReviewPage, Skills } from "./pages/Skills";
+import { Knowledge } from "./pages/Knowledge";
 
 // The map pulls in the graph library: load it only when opened.
 const MapPage = lazy(() => import("./pages/Map").then((m) => ({ default: m.MapPage })));
@@ -41,6 +42,7 @@ export function App() {
           {me.features.includes("plan") ? <Route path="/billing" element={<Billing />} /> : null}
           {me.features.includes("team") ? <Route path="/team" element={<Team />} /> : null}
           {me.features.includes("library") ? <><Route path="/chats" element={<Chats me={me} />} /><Route path="/sessions/:id" element={<Chats me={me} />} /></> : null}
+          {me.features.includes("knowledge") ? <><Route path="/knowledge" element={<Knowledge me={me} />} /><Route path="/knowledge/:id" element={<Knowledge me={me} />} /></> : null}
           <Route path="/review" element={<Review onChange={refresh} />} />
           <Route path="/skills" element={<Skills />} />
           <Route path="/skills/:id" element={<SkillPage />} />

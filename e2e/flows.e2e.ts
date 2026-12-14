@@ -211,6 +211,42 @@ test.describe("chats", () => {
   });
 });
 
+test.describe("knowledge", () => {
+  test("add a file to a space, read it in passages, search it, delete it", async ({ app, world }) => {
+    await app.goto(`${world.base}/app/knowledge`);
+    await app.getByLabel("Space").selectOption("novapay");
+    await expect(app.getByText("Deployment runbook")).toBeVisible();
+    await app.getByLabel("Files").setInputFiles({ name: "on-call.md", mimeType: "text/markdown",
+      buffer: Buffer.from("# On-call\n\n## Paging\n\nThe pager rotates every Monday at 10:00.\n\n## Keys\n\nThe old key was AKIAIOSFODNN7EXAMPLE.\n") });
+    await app.getByRole("button", { name: "Add files" }).click();
+    await expect(app.getByRole("status")).toContainText("on-call.md: Added.");
+    await expect(app.getByRole("status")).toContainText("1 secret was replaced");
+    await app.getByRole("button", { name: /^on call/i }).click();
+    const sheet = app.getByRole("dialog");
+    await expect(sheet.getByText("The pager rotates every Monday at 10:00.")).toBeVisible();
+    await expect(sheet.getByText(/\[REDACTED:aws_access_key:/)).toBeVisible();
+    await expect(sheet.getByText("AKIAIOSFODNN7EXAMPLE")).toHaveCount(0);
+    await app.keyboard.press("Escape");
+    await app.getByLabel("Search").fill("pager rotates");
+    await expect(app.getByText(/#c1$/)).toBeVisible();
+    await app.getByLabel("Search").fill("");
+    await app.getByRole("button", { name: /^on call/i }).click();
+    await app.getByRole("dialog").getByRole("button", { name: "Delete…" }).click();
+    await app.getByRole("button", { name: "Delete document" }).click();
+    await expect(app.getByRole("status")).toContainText("Deleted");
+    await expect(app.getByRole("button", { name: /^on call/i })).toHaveCount(0);
+  });
+
+  test("a reader of a space can read its documents but not add any", async ({ page, world }) => {
+    world.cf.store.setMember(world.cf.store.spaces().find((s) => s.slug === "novapay")!.id, "rob", "reader");
+    await signIn(page, world.base, "rob");
+    await page.goto(`${world.base}/app/knowledge?space=novapay`);
+    await expect(page.getByText("Deployment runbook")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add files" })).toHaveCount(0);
+    await expect(page.getByText("you can read this space but not add to it")).toBeVisible();
+  });
+});
+
 test.describe("settings pages", () => {
   test("connections show how to add a tool", async ({ app }) => {
     await nav(app, "Connections");

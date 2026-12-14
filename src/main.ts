@@ -34,6 +34,13 @@ Usage:
   ctxfed import <file> [--dry-run]      Import a bundle (idempotent; rules arrive as proposed)
   ctxfed hook session-start|prompt      Claude Code hook handlers (read JSON on stdin)
 
+Knowledge library (long documents per space, read by AI tools with search_knowledge and get_document):
+  ctxfed knowledge import <file|folder> --space <path> [--mirror]
+                                        Add Markdown and text files (PDF and HTML aren't read yet); only changed
+                                        files are stored again. --mirror: also delete uploads no longer in the folder
+  ctxfed knowledge list [--space <path>]
+  ctxfed knowledge delete <doc_id>
+
 Session library (your AI sessions from Claude Code, Codex and Gemini CLI, kept and resumable):
   ctxfed sessions login --url <server>               Connect this computer; asks for the key from the app (Settings, Chat library)
   ctxfed sessions sources                            What's on this computer, and what's sent
@@ -357,6 +364,36 @@ async function main() {
       }
       if (rest[0] === "add-member" && rest[1] && rest[2] && rest[3]) { acc.addMember(cf, rest[1], rest[2], rest[3] as Role); console.log(`✓ ${rest[2]} is ${rest[3]} of ${rest[1]}`); return; }
       throw new Error("Usage: ctxfed space create <path> --owner <id> [--restricted] | ctxfed space add-member <path> <id> <role>");
+    }
+    case "knowledge": {
+      const kc = await import("./knowledge/cli.js");
+      const user = typeof flags.as === "string" ? flags.as : (openLocal(db), "local");
+      const cf = new CF(new Store(db));
+      const sub = rest[0];
+      if (sub === "import" || sub === "add") {
+        if (!rest[1] || typeof flags.space !== "string") throw new Error("Usage: ctxfed knowledge import <file|folder> --space <path> [--mirror]");
+        const r = await kc.importPath(cf, user, rest[1], flags.space, { mirror: !!flags.mirror });
+        const c = r.counts;
+        console.log(`${r.outcome === "ok" ? "✓" : "!"} ${c.added} added, ${c.updated} updated, ${c.unchanged} unchanged, ${c.removed} removed` +
+                    `${c.skipped ? `, ${c.skipped} skipped` : ""}${c.failed ? `, ${c.failed} failed` : ""} in ${flags.space}`);
+        for (const d of r.documents.filter((x) => x.change === "skipped" || x.change === "failed")) console.log(`  ${d.change} ${d.item_id}: ${d.message ?? d.code}`);
+        const red = r.documents.filter((x) => x.redactions);
+        for (const d of red) console.log(`  ${d.item_id}: ${d.redactions} secret${d.redactions === 1 ? "" : "s"} replaced with [REDACTED]; rotate ${d.redactions === 1 ? "it" : "them"}`);
+        if (r.outcome === "failed") process.exitCode = 1;
+        return;
+      }
+      if (sub === "list" || !sub) {
+        const docs = kc.listDocuments(cf, user, typeof flags.space === "string" ? flags.space : undefined);
+        if (!docs.length) { console.log("No documents yet. Add some with: ctxfed knowledge import <folder> --space <path>"); return; }
+        for (const d of docs) console.log(`${d.id}  ${d.space}  ${d.source.item_id}  (${d.chunk_count} chunks, ${d.updated_at.slice(0, 10)})`);
+        return;
+      }
+      if (sub === "delete") {
+        if (!rest[1]) throw new Error("Usage: ctxfed knowledge delete <doc_id>");
+        for (const id of rest.slice(1)) { kc.deleteDocument(cf, user, id); console.log(`✓ Deleted ${id}`); }
+        return;
+      }
+      throw new Error("Unknown knowledge command. See ctxfed help.");
     }
     case "sessions": {
       const lib = await import("./library/collector.js");

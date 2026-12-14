@@ -1,0 +1,280 @@
+// The knowledge library's storage and sync engine (knowledge-library.md §3, §4, §7, §11, §12).
+//
+// - One document per (source, item_id); a new version replaces the text, chunks and index entries in one transaction,
+//   keeping the document id (§3.2, §7.2).
+// - Every item goes through the same path, whether it came from an upload or (later) a connector: normalise, redact,
+//   chunk, check limits and the storage hook, then store (§4).
+// - Runs process one item at a time, so memory stays bounded by one document's text (at most max_document_chars).
+import type { Store } from "../store.js";
+import { CFError } from "../types.js";
+import { nowIso } from "../util.js";
+import { monotonicFactory } from "ulid";
+import { chunkText } from "./chunk.js";
+import { normalise, redact, sha256Hex } from "./normalise.js";
+import { type Change, KNOWLEDGE_LIMITS, type KnowledgeDocument, type KnowledgeSource, type RunReport, type SemanticRanker,
+         type StoredChunk, type UpstreamItem } from "./types.js";
+
+const ulid = monotonicFactory();
+export const knowledgeId = (prefix: "doc" | "src") => `${prefix}_${ulid()}`;
+
+/** A change to stored documents, offered to the product before it happens (quotas, plans). Throw a CFError to refuse:
+ *  `limit_exceeded` skips the item with that code (§4.4, §12); any other code skips it with that code. */
+export interface KnowledgeWrite {
+  /** The person adding, re-syncing or deleting. */
+  user: string;
+  space: string;
+  action: "add" | "update" | "delete";
+  /** Change in stored bytes (§12): normalised text plus a fixed overhead per chunk for its index entries. */
+  delta_bytes: number;
+}
+export type KnowledgeWriteHook = (w: KnowledgeWrite) => void;
+
+/** Bytes a document counts for (§12): its normalised text, plus 64 bytes per chunk for the chunk row and index. */
+export const storedBytes = (text: string, chunks: number) => Buffer.byteLength(text, "utf8") + 64 * chunks;
+
+interface DocRow { id: string; json: string; stored_bytes: number }
+interface ChunkRow { id: number; doc: string; n: number; hash: string; start: number; end: number; tokens: number; heading_path: string; text: string }
+const toChunk = (r: ChunkRow): StoredChunk & { row: number; doc: string } =>
+  ({ row: r.id, doc: r.doc, anchor: `c${r.n}`, heading_path: JSON.parse(r.heading_path), start: r.start, end: r.end, hash: r.hash, tokens: r.tokens, text: r.text });
+
+export class Knowledge {
+  /** Optional semantic retrieval, fused with lexical ranking when set (MCP Spec §6.2.1). */
+  semantic?: SemanticRanker;
+  readonly limits = { ...KNOWLEDGE_LIMITS };
+  private running = new Set<string>();
+
+  constructor(readonly store: Store, private readonly beforeWrite?: () => KnowledgeWriteHook | undefined) {}
+
+  private get db() { return this.store.db; }
+
+  // ---- sources ----------------------------------------------------------------------------------------------------
+  putSource(s: KnowledgeSource) {
+    this.db.prepare("INSERT INTO kn_sources (id, space, kind, json, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET space = excluded.space, kind = excluded.kind, json = excluded.json")
+      .run(s.id, s.space, s.kind, JSON.stringify(s), s.created_at);
+  }
+  source(id: string): KnowledgeSource | undefined {
+    const r = this.db.prepare("SELECT json FROM kn_sources WHERE id = ?").get(id) as { json: string } | undefined;
+    return r && JSON.parse(r.json);
+  }
+  sources(spaces: Iterable<string>): KnowledgeSource[] {
+    const ids = [...spaces];
+    if (!ids.length) return [];
+    return (this.db.prepare(`SELECT json FROM kn_sources WHERE space IN (${ids.map(() => "?").join(",")}) ORDER BY created_at, id`).all(...ids) as { json: string }[])
+      .map((r) => JSON.parse(r.json));
+  }
+  /** The space's upload source, created on first use (§6.1: at most one per space). */
+  uploadSource(space: string, user: string): KnowledgeSource {
+    const r = this.db.prepare("SELECT json FROM kn_sources WHERE space = ? AND kind = 'upload' ORDER BY created_at LIMIT 1").get(space) as { json: string } | undefined;
+    if (r) return JSON.parse(r.json);
+    const now = nowIso();
+    const s: KnowledgeSource = { id: knowledgeId("src"), space, kind: "upload", name: "Uploads", config: {}, credential: null, about: [],
+      schedule: { manual: true }, propose: "manual", state: "active", last_run: null, last_ok_at: null, next_run_at: null,
+      created_by: user, created_at: now, updated_at: now, extensions: {} };
+    this.putSource(s);
+    return s;
+  }
+  runs(source: string): RunReport[] {
+    return (this.db.prepare("SELECT json FROM kn_runs WHERE source = ? ORDER BY started_at DESC, rowid DESC").all(source) as { json: string }[]).map((r) => JSON.parse(r.json));
+  }
+  /** Deletes a source with its documents and run reports (§7.5, §11.1). */
+  deleteSource(id: string, user: string) {
+    for (const d of this.db.prepare("SELECT id FROM kn_documents WHERE source = ?").all(id) as { id: string }[]) this.deleteDocument(d.id, user, { exclude: false });
+    this.db.prepare("DELETE FROM kn_runs WHERE source = ?").run(id);
+    this.db.prepare("DELETE FROM kn_sources WHERE id = ?").run(id);
+  }
+
+  // ---- documents --------------------------------------------------------------------------------------------------
+  document(id: string): KnowledgeDocument | undefined {
+    const r = this.db.prepare("SELECT json FROM kn_documents WHERE id = ?").get(id) as { json: string } | undefined;
+    return r && JSON.parse(r.json);
+  }
+  documentByItem(source: string, itemId: string): (KnowledgeDocument & { stored_bytes: number }) | undefined {
+    const r = this.db.prepare("SELECT id, json, stored_bytes FROM kn_documents WHERE source = ? AND item_id = ?").get(source, itemId) as DocRow | undefined;
+    return r && { ...JSON.parse(r.json), stored_bytes: r.stored_bytes };
+  }
+  documentsByUrl(url: string): KnowledgeDocument[] {
+    return (this.db.prepare("SELECT json FROM kn_documents WHERE url = ? ORDER BY id").all(url) as { json: string }[]).map((r) => JSON.parse(r.json));
+  }
+  /** Documents in the given spaces, newest first (upstream time, else fetch time). */
+  documents(spaces: Iterable<string>, opts: { source?: string; limit?: number; offset?: number } = {}): KnowledgeDocument[] {
+    const ids = [...spaces];
+    if (!ids.length) return [];
+    const where = `space IN (${ids.map(() => "?").join(",")})${opts.source ? " AND source = ?" : ""}`;
+    const params: (string | number)[] = [...ids, ...(opts.source ? [opts.source] : [])];
+    return (this.db.prepare(`SELECT json FROM kn_documents WHERE ${where} ORDER BY sort_at DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...params, opts.limit ?? -1, opts.offset ?? 0) as { json: string }[]).map((r) => JSON.parse(r.json));
+  }
+  /** Document count and stored bytes in the given spaces (§12). */
+  usage(spaces: Iterable<string>): { documents: number; bytes: number } {
+    const ids = [...spaces];
+    if (!ids.length) return { documents: 0, bytes: 0 };
+    const r = this.db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(stored_bytes), 0) AS b FROM kn_documents WHERE space IN (${ids.map(() => "?").join(",")})`).get(...ids) as { n: number; b: number };
+    return { documents: r.n, bytes: r.b };
+  }
+  chunks(doc: string): (StoredChunk & { row: number; doc: string })[] {
+    return (this.db.prepare("SELECT * FROM kn_chunks WHERE doc = ? ORDER BY n").all(doc) as unknown as ChunkRow[]).map(toChunk);
+  }
+  chunkRows(rows: number[]): (StoredChunk & { row: number; doc: string })[] {
+    if (!rows.length) return [];
+    const out: (StoredChunk & { row: number; doc: string })[] = [];
+    for (let i = 0; i < rows.length; i += 500) {
+      const part = rows.slice(i, i + 500);
+      out.push(...(this.db.prepare(`SELECT * FROM kn_chunks WHERE id IN (${part.map(() => "?").join(",")})`).all(...part) as unknown as ChunkRow[]).map(toChunk));
+    }
+    return out;
+  }
+
+  /**
+   * Deletes a document with its chunks and index entries, in this call (§11.1). Deleting a synced document by hand
+   * also excludes its item from the source, or the next run would bring it back; uploads are not excluded.
+   */
+  deleteDocument(id: string, user: string, opts: { exclude?: boolean } = {}): boolean {
+    const r = this.db.prepare("SELECT id, json, stored_bytes FROM kn_documents WHERE id = ?").get(id) as DocRow | undefined;
+    if (!r) return false;
+    const d = JSON.parse(r.json) as KnowledgeDocument;
+    this.beforeWrite?.()?.({ user, space: d.space, action: "delete", delta_bytes: -r.stored_bytes });
+    this.store.tx(() => {
+      this.db.prepare("DELETE FROM kn_chunks WHERE doc = ?").run(id);
+      this.db.prepare("DELETE FROM kn_documents WHERE id = ?").run(id);
+      const src = this.source(d.source.id);
+      if (src && src.kind !== "upload" && opts.exclude !== false) {
+        const exclude = Array.isArray(src.config.exclude) ? (src.config.exclude as string[]) : [];
+        if (!exclude.includes(d.source.item_id)) this.putSource({ ...src, config: { ...src.config, exclude: [...exclude, d.source.item_id] }, updated_at: nowIso() });
+      }
+    });
+    return true;
+  }
+
+  /** Deletes everything in these spaces (a space or account is deleted, MCP Spec §11). */
+  deleteSpaces(spaces: string[]) {
+    for (const s of spaces) {
+      this.db.prepare("DELETE FROM kn_chunks WHERE space = ?").run(s);
+      this.db.prepare("DELETE FROM kn_documents WHERE space = ?").run(s);
+      for (const src of this.db.prepare("SELECT id FROM kn_sources WHERE space = ?").all(s) as { id: string }[]) this.db.prepare("DELETE FROM kn_runs WHERE source = ?").run(src.id);
+      this.db.prepare("DELETE FROM kn_sources WHERE space = ?").run(s);
+    }
+  }
+
+  // ---- sync (§7.2) -------------------------------------------------------------------------------------------------
+  /**
+   * One run of a source over items from its upstream: the changes since the cursor, or the complete listing when
+   * `fullListing` is true (then every document the listing didn't return is removed). Items are processed one at a
+   * time; processing an item twice is harmless (idempotent by item id and version).
+   */
+  async sync(sourceId: string, items: Iterable<UpstreamItem> | AsyncIterable<UpstreamItem>, opts: { fullListing?: boolean; by: string; authorName?: string }): Promise<RunReport> {
+    const src = this.source(sourceId);
+    if (!src) throw new CFError("not_found", "No such source");
+    if (this.running.has(sourceId)) throw new CFError("conflict", "This source is already syncing. Try again when it has finished.");
+    this.running.add(sourceId);
+    const report: RunReport = { source: src.id, started_at: nowIso(), finished_at: "", full_listing: !!opts.fullListing, outcome: "ok",
+      counts: { added: 0, updated: 0, unchanged: 0, removed: 0, failed: 0, skipped: 0 }, documents: [], errors: [] };
+    const seen = new Set<string>();
+    const note = (change: Change, entry: RunReport["documents"][number]) => {
+      report.counts[change]++;
+      if (change !== "unchanged") report.documents.push(entry);
+    };
+    try {
+      for await (const item of items) {
+        if (!item || typeof item.item_id !== "string" || !item.item_id) { note("failed", { item_id: String(item?.item_id ?? ""), change: "failed", code: "conversion_failed", message: "Item without an id" }); continue; }
+        seen.add(item.item_id);
+        if (item.error) {
+          const change: Change = item.error.code === "limit_exceeded" ? "skipped" : "failed";
+          note(change, { item_id: item.item_id, change, code: item.error.code, message: item.error.message });
+          continue;
+        }
+        try {
+          const r = this.ingest(src, item, opts.by, opts.authorName);
+          if (item.deleted && r.change === "unchanged") continue;          // already gone: nothing to report
+          note(r.change, { item_id: item.item_id, ...(r.id ? { id: r.id } : {}), change: r.change, ...(r.redactions ? { redactions: r.redactions } : {}) });
+        } catch (e) {
+          const code = e instanceof CFError ? (e.code === "limit_exceeded" ? "limit_exceeded" : e.code) : "conversion_failed";
+          const change: Change = e instanceof CFError ? "skipped" : "failed";
+          note(change, { item_id: item.item_id, change, code, message: e instanceof CFError ? e.message : "The item could not be converted." });
+        }
+      }
+      if (opts.fullListing) {
+        const gone = (this.db.prepare("SELECT id, item_id FROM kn_documents WHERE source = ?").all(src.id) as { id: string; item_id: string }[]).filter((d) => !seen.has(d.item_id));
+        for (const d of gone) {
+          try { this.deleteDocument(d.id, opts.by, { exclude: false }); note("removed", { item_id: d.item_id, id: d.id, change: "removed" }); }
+          catch (e) { note("failed", { item_id: d.item_id, id: d.id, change: "failed", code: e instanceof CFError ? e.code : "internal_error" }); }
+        }
+      }
+    } finally {
+      this.running.delete(sourceId);
+    }
+    const c = report.counts;
+    const done = c.added + c.updated + c.unchanged + c.removed;
+    report.outcome = c.failed && !done ? "failed" : c.failed || c.skipped ? "partial" : "ok";
+    report.finished_at = nowIso();
+    const { documents: _docs, ...last } = report;
+    const now = report.finished_at;
+    this.store.tx(() => {
+      const cur = this.source(src.id) ?? src;
+      this.putSource({ ...cur, last_run: last, ...(report.outcome !== "failed" ? { last_ok_at: now } : {}), updated_at: now });
+      this.db.prepare("INSERT INTO kn_runs (source, started_at, json) VALUES (?, ?, ?)").run(src.id, report.started_at, JSON.stringify(report));
+      // Keep the last 20 run reports per source (§7.3).
+      this.db.prepare("DELETE FROM kn_runs WHERE source = ? AND rowid NOT IN (SELECT rowid FROM kn_runs WHERE source = ? ORDER BY started_at DESC, rowid DESC LIMIT 20)").run(src.id, src.id);
+    });
+    return report;
+  }
+
+  /** Processes one upstream item (§7.2, item 3). Throws a CFError to skip it, anything else to fail it. */
+  private ingest(src: KnowledgeSource, item: UpstreamItem, by: string, authorName?: string): { change: Change; id?: string; redactions?: number } {
+    const existing = this.documentByItem(src.id, item.item_id);
+    if (item.deleted) {
+      if (!existing) return { change: "unchanged" };
+      this.deleteDocument(existing.id, by, { exclude: false });
+      return { change: "removed", id: existing.id };
+    }
+    if (typeof item.text !== "string") throw new Error("no text");
+    const L = this.limits;
+    const n = normalise(item.text);
+    const version = item.version ?? `sha256:${sha256Hex(n.text)}`;
+    if (existing && existing.source.version === version) return { change: "unchanged", id: existing.id };
+    const originalBytes = item.bytes ?? Buffer.byteLength(item.text, "utf8");
+    if (originalBytes > L.max_original_bytes) throw new CFError("limit_exceeded", `Larger than ${Math.round(L.max_original_bytes / 1048576)} MB`);
+    if (!existing) {
+      const count = (this.db.prepare("SELECT COUNT(*) AS n FROM kn_documents WHERE source = ?").get(src.id) as { n: number }).n;
+      if (count >= L.max_documents_per_source) throw new CFError("limit_exceeded", `This source already has ${L.max_documents_per_source} documents`);
+    }
+    // Redact before anything is chunked, indexed or stored (§4.2), then cut at the last chunk boundary that fits (§4.4).
+    const red = redact(n.text);
+    let chunks = chunkText(red.text, L.max_chunk_tokens);
+    let truncated = !!item.cut;
+    const keep = chunks.findIndex((c) => c.end > L.max_document_chars);
+    if (keep !== -1) { chunks = chunks.slice(0, Math.max(keep, 1)); truncated = true; }
+    const text = chunks.map((c) => c.text).join("");
+    const bytes = storedBytes(text, chunks.length);
+    this.beforeWrite?.()?.({ user: by, space: src.space, action: existing ? "update" : "add", delta_bytes: bytes - (existing?.stored_bytes ?? 0) });
+
+    const now = nowIso();
+    const user = this.store.user(by);
+    const invisible = (item.invisible_removed ?? 0) + n.invisible_removed;
+    const author = item.author ?? (src.kind === "upload" ? { name: authorName ?? user?.label ?? by } : undefined);
+    const doc: KnowledgeDocument = {
+      id: existing?.id ?? knowledgeId("doc"), space: src.space,
+      source: { id: src.id, kind: src.kind, item_id: item.item_id, ...(item.url ? { url: item.url } : {}), version,
+                ...(item.updated_at_source ? { updated_at_source: item.updated_at_source } : {}), fetched_at: now },
+      title: (item.title ?? "").trim().slice(0, 300) || item.item_id.split("/").pop()!.slice(0, 300),
+      mime: item.mime ?? "text/markdown", ...(author ? { author } : {}),
+      about: [...new Set([...(src.about ?? []), ...(existing?.about ?? [])])],
+      hash: `sha256:${sha256Hex(text)}`, bytes: originalBytes, chars: [...text].length, chunk_count: chunks.length, truncated,
+      privacy: { redactions: red.redactions, kinds: red.kinds },
+      created_at: existing?.created_at ?? now, updated_at: now,
+      extensions: { ...(existing?.extensions ?? {}), ...(invisible ? { "dev.contextfederation/invisible_removed": invisible } : {}) },
+    };
+    if (!invisible) delete doc.extensions["dev.contextfederation/invisible_removed"];
+    const heading = (path: string[]) => [doc.title, ...path].join(" / ");
+    // Text, chunks and index entries change together, so a reader never sees two versions mixed (§7.2).
+    this.store.tx(() => {
+      if (existing) this.db.prepare("DELETE FROM kn_chunks WHERE doc = ?").run(doc.id);
+      this.db.prepare(`INSERT INTO kn_documents (id, source, item_id, space, version, sort_at, url, stored_bytes, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (id) DO UPDATE SET version = excluded.version, sort_at = excluded.sort_at, url = excluded.url, space = excluded.space,
+                       stored_bytes = excluded.stored_bytes, json = excluded.json`)
+        .run(doc.id, src.id, item.item_id, src.space, version, doc.source.updated_at_source ?? now, item.url ?? null, bytes, JSON.stringify(doc));
+      const ins = this.db.prepare("INSERT INTO kn_chunks (doc, space, n, hash, start, end, tokens, heading_path, heading, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      chunks.forEach((c, i) => ins.run(doc.id, src.space, i + 1, c.hash, c.start, c.end, c.tokens, JSON.stringify(c.heading_path), heading(c.heading_path), c.text));
+    });
+    return { change: existing ? "updated" : "added", id: doc.id, redactions: red.redactions };
+  }
+}

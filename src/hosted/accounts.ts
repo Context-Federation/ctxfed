@@ -247,6 +247,7 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
     if (ids.length) {
       const q = ids.map(() => "?").join(",");
       db.prepare(`DELETE FROM records WHERE space IN (${q})`).run(...ids);
+      cf.knowledge.deleteSpaces(ids);                                    // documents, chunks, sources (Knowledge Library §11.1)
       db.prepare(`DELETE FROM members WHERE space IN (${q})`).run(...ids);
       db.prepare(`DELETE FROM pending_moves WHERE to_space IN (${q})`).run(...ids);
       tryRun(`DELETE FROM space_invites WHERE space IN (${q})`, ...ids);
@@ -302,6 +303,7 @@ export function deleteSharedSpace(cf: CF, user: string, path: string): { spaces:
     for (const l of cf.store.links(all)) if (gone.has(l.from) || gone.has(l.to)) cf.store.delete(l.id);
     const q = ids.map(() => "?").join(",");
     db.prepare(`DELETE FROM records WHERE space IN (${q})`).run(...ids);
+    cf.knowledge.deleteSpaces(ids);
     db.prepare(`DELETE FROM members WHERE space IN (${q})`).run(...ids);
     db.prepare(`DELETE FROM pending_moves WHERE to_space IN (${q})`).run(...ids);
     tryRun(`DELETE FROM space_invites WHERE space IN (${q})`, ...ids);

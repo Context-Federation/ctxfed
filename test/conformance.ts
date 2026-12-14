@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { CF, extensionBlock } from "../src/cf.js";
 import type { Connection, ElicitResponse } from "../src/types.js";
 import { clock } from "../src/util.js";
+import type { KnowledgeSource, UpstreamItem } from "../src/knowledge/types.js";
 
 export const FIXTURE_DIR = new URL("../conformance/fixtures/", import.meta.url).pathname;
 
@@ -12,6 +13,7 @@ type Json = unknown;
 interface Assertion { path: string; [op: string]: Json }
 interface Step {
   tool?: string; resource?: string; confirm?: string; version?: number; as?: string; by?: string; expect_ok?: boolean;
+  ingest?: { source: string; items: UpstreamItem[]; full_listing?: boolean };
   args?: Record<string, Json>; elicit_response?: ElicitResponse; capture?: Record<string, string>; expect?: Assertion[];
 }
 export interface Fixture {
@@ -20,6 +22,8 @@ export interface Fixture {
   connections: Record<string, Omit<Connection, "client">>; steps: Step[];
 }
 export interface Outcome { id: string; title: string; required: boolean; failures: string[]; skipped?: string }
+/** Fixtures for a companion spec live in a sub-folder (knowledge/, skills/) and use the seed one level up. */
+export interface Fixture { dir?: string }
 
 /** Whether this server advertises what a fixture requires (conformance/README.md, `requires`). */
 export function unmetRequirement(f: Fixture): string | undefined {
@@ -32,14 +36,18 @@ export function unmetRequirement(f: Fixture): string | undefined {
   return undefined;
 }
 
-/** The core fixtures (F*.json), then the companion specs' fixtures in their folders (skills/SK*.json). */
+/** The core fixtures (F*.json), then the companion specs' fixtures in their folders (skills/SK*.json, knowledge/K*.json). */
 export function loadFixtures(dir = FIXTURE_DIR): Fixture[] {
-  const read = (sub: string, re: RegExp) => {
+  const core = readdirSync(dir).filter((f) => /^F\d+.*\.json$/.test(f)).sort()
+    .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as Fixture);
+  // Companion specs: SK fixtures (Shared Skills) in skills/, K fixtures (Knowledge Library §13) in knowledge/.
+  const companion = [["skills", /^SK\d+.*\.json$/], ["knowledge", /^K\d+.*\.json$/]] as const;
+  const more = companion.flatMap(([sub, re]) => {
     const d = join(dir, sub);
     if (!existsSync(d)) return [];
-    return readdirSync(d).filter((f) => re.test(f)).sort().map((f) => JSON.parse(readFileSync(join(d, f), "utf8")) as Fixture);
-  };
-  return [...read("", /^F\d+.*\.json$/), ...read("skills", /^SK\d+.*\.json$/)];
+    return readdirSync(d).filter((f) => re.test(f)).sort().map((f) => ({ ...JSON.parse(readFileSync(join(d, f), "utf8")), dir: sub }) as Fixture);
+  });
+  return [...core, ...more];
 }
 
 // ---- paths ----------------------------------------------------------------
@@ -141,6 +149,8 @@ export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome
   const extra = (k: string) => ((f.seed_extra?.[k] as never[] | undefined) ?? []);
   cf.loadSeed({ ...world, memories: [...world.memories, ...extra("memories")], entities: [...world.entities, ...extra("entities")],
                 links: [...(world.links ?? []), ...extra("links")] });
+  // Knowledge Library sources (seed_extra.sources), loaded through the same test-only path.
+  for (const s of extra("sources") as KnowledgeSource[]) cf.knowledge.putSource(s);
   const savedNow = clock.now;
   clock.now = () => new Date(world.now);
   const vars: Vars = { ...world.ids, ...((f.seed_extra?.ids as Vars | undefined) ?? {}) };
@@ -148,6 +158,21 @@ export async function runFixture(f: Fixture, dir = FIXTURE_DIR): Promise<Outcome
   try {
     for (const [i, step] of f.steps.entries()) {
       const where = `step ${i + 1}`;
+      if (step.ingest) {
+        // One sync run of the source against a fake upstream that returns these items (conformance/README.md).
+        let result: Json;
+        try {
+          result = await cf.knowledge.sync(subst(step.ingest.source, vars), substDeep(step.ingest.items, vars), { fullListing: !!step.ingest.full_listing, by: step.by! });
+        } catch (e) { failures.push(`${where} (ingest): ${(e as Error).message}`); continue; }
+        for (const a of step.expect ?? []) { const err = check(result, a, vars); if (err) failures.push(`${where} (ingest): ${err}`); }
+        for (const [name, path] of Object.entries(step.capture ?? {})) {
+          const v = evalPath(result, path, vars);
+          const one = Array.isArray(v) && v.length === 1 ? v[0] : v;
+          if (typeof one === "string" || typeof one === "number") vars[name] = one;
+          else failures.push(`${where}: could not capture ${name} from ${path}`);
+        }
+        continue;
+      }
       if (step.confirm) {
         const id = subst(step.confirm, vars);
         const ok = step.version !== undefined ? cf.confirmSkill(step.by!, id, step.version) : cf.confirm(step.by!, id);

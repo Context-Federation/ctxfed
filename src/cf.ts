@@ -14,6 +14,9 @@ import { isCurrent, nowIso, oneLine } from "./util.js";
 import { forget, preResolveSpaces, remember, type RememberIn } from "./write.js";
 import { SKILL_LIMITS } from "./skills/format.js";
 import { confirmSkill, forgetSkill, getSkill, listSkills, pendingSkillCount, saveSkill, type SaveOptions, type SaveSkillIn } from "./skills/store.js";
+import { Knowledge, type KnowledgeWrite } from "./knowledge/store.js";
+import { getDocument, searchKnowledge } from "./knowledge/tools.js";
+import { KNOWLEDGE_LIMITS } from "./knowledge/types.js";
 
 export const SERVER_NAME = "context-federation-poc";
 export const SERVER_VERSION = "0.0.1";
@@ -24,6 +27,7 @@ export interface Ctx {
   user: User;
   access: Access;
   resolver: Resolver;
+  knowledge: Knowledge;
   elicit?: Elicit;
   allUsers(): string[];
   pendingReviewCount(): number;
@@ -41,6 +45,8 @@ const ALLOWED_ARGS: Record<string, string[]> = {
   list_skills: ["query", "spaces", "focus", "limit"],
   get_skill: ["ref", "file", "max_tokens"],
   save_skill: ["space", "files", "base_version", "note", "about", "scope", "dry_run"],
+  search_knowledge: ["query", "spaces", "sources", "document", "about", "updated_since", "limit", "per_document", "max_tokens"],
+  get_document: ["id", "hash", "chunks", "around", "max_tokens"],
 };
 
 export function extensionBlock(sharedSpaces = true) {
@@ -55,6 +61,14 @@ export function extensionBlock(sharedSpaces = true) {
     optional_tools: ["get_dossier"],
     skills: { version: "0.1", limits: { max_files: SKILL_LIMITS.max_files, max_skill_md_bytes: SKILL_LIMITS.max_skill_md_bytes,
               max_file_bytes: SKILL_LIMITS.max_file_bytes, max_version_bytes: SKILL_LIMITS.max_version_bytes, max_save_skill_bytes: SKILL_LIMITS.max_save_skill_bytes } },
+    // Knowledge Library §8.6: documents per space, read with search_knowledge and get_document.
+    knowledge: {
+      version: "0.1",
+      source_kinds: ["upload"],
+      search_modes: ["lexical"],
+      server_proposals: false,
+      limits: { ...KNOWLEDGE_LIMITS },
+    },
   };
 }
 
@@ -62,13 +76,27 @@ export function extensionBlock(sharedSpaces = true) {
 export interface CFHooks {
   /** Runs before every tool call, after argument checks. `limit_exceeded` is the code for quotas (spec §6.6). */
   beforeTool?(ctx: Ctx, name: string, args: Record<string, unknown>): void | Promise<void>;
+  /**
+   * Runs before the knowledge library is read (MCP tools, web API) or changed (uploads, syncs, deletions), for plans and
+   * storage quotas (Knowledge Library §12). Throw a CFError to refuse: its message is shown to the person or agent.
+   * Writes carry the change in stored bytes; a refused item in a sync is skipped with the error's code.
+   */
+  beforeKnowledge?(op: KnowledgeOp): void;
 }
+
+/** A knowledge library read or change, offered to CFHooks.beforeKnowledge. */
+export type KnowledgeOp = { action: "read"; user: string } | (KnowledgeWrite & { action: "add" | "update" | "delete" });
 
 export class CF {
   /** Set by the hosted server: the review page's URL, mentioned in the brief when items wait (§9.4). */
   reviewUrl?: string;
 
-  constructor(readonly store: Store = new Store(), readonly hooks: CFHooks = {}) {}
+  /** The knowledge library (documents per space, Knowledge Library spec). */
+  readonly knowledge: Knowledge;
+
+  constructor(readonly store: Store = new Store(), readonly hooks: CFHooks = {}) {
+    this.knowledge = new Knowledge(store, () => (this.hooks.beforeKnowledge ? (w) => this.hooks.beforeKnowledge!(w) : undefined));
+  }
 
   ctx(conn: Connection, elicit?: Elicit): Ctx {
     const user = this.store.user(conn.user);
@@ -76,7 +104,7 @@ export class CF {
     const access = new Access(this.store, conn);
     const store = this.store;
     return {
-      store, conn, user, access, elicit, reviewUrl: this.reviewUrl,
+      store, conn, user, access, elicit, reviewUrl: this.reviewUrl, knowledge: this.knowledge,
       resolver: new Resolver(store, access, user.me),
       allUsers: () => (store.db.prepare("SELECT id FROM users").all() as { id: string }[]).map((r) => r.id),
       pendingReviewCount: () => {
@@ -140,8 +168,18 @@ export class CF {
           break;
         }
         case "get_dossier": {
-          const d = dossier(ctx, args as never);
+          const d = await dossier(ctx, args as never);
           out = d; text = d.markdown; break;
+        }
+        case "search_knowledge": {
+          this.hooks.beforeKnowledge?.({ action: "read", user: conn.user });
+          const r = await searchKnowledge(ctx, this.knowledge, args as never);
+          out = r.out; text = r.text; break;
+        }
+        case "get_document": {
+          this.hooks.beforeKnowledge?.({ action: "read", user: conn.user });
+          const r = getDocument(ctx, this.knowledge, args as never);
+          out = r.out; text = r.text; break;
         }
         case "forget": {
           if (typeof args.ref === "string" && args.ref.startsWith("skl_")) { const f = forgetSkill(ctx, args as never); out = f; text = f.summary; break; }
@@ -284,9 +322,18 @@ export class CF {
     this.store.tx(() => {
       this.store.put("memory", { ...m, state: "confirmed", updated_at: nowIso(),
         provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: nowIso(), user: byUser } } });
-      // A replacement an AI tool proposed for a confirmed rule takes over now (spec §8.1).
+      // A replacement an AI tool proposed (for a confirmed rule, or drafted from a document) takes over now (spec §8.1).
       const old = m.supersedes ? this.store.get(m.supersedes) as Memory | undefined : undefined;
       if (old && isCurrent(old) && canConfirm(old.space)) this.store.put("memory", { ...old, valid_to: nowIso(), updated_at: nowIso() });
+      // A proposed status, handoff or keyed fact takes its slot only now (spec §4.3.2, Knowledge Library §9.3).
+      if (m.kind === "status" || m.kind === "handoff" || (m.kind === "fact" && m.key)) {
+        const same = (x: string[]) => JSON.stringify([...x].sort());
+        for (const o of this.store.memories([m.space])) {
+          if (o.id === m.id || o.id === old?.id || !isCurrent(o) || o.state !== "confirmed" || o.kind !== m.kind || o.about[0] !== m.about[0] ||
+              (o.key ?? null) !== (m.key ?? null) || same(o.scope) !== same(m.scope)) continue;
+          this.store.put("memory", { ...o, valid_to: nowIso(), updated_at: nowIso() });
+        }
+      }
     });
     return true;
   }

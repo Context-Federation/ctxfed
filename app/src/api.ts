@@ -48,6 +48,19 @@ async function upload<T>(path: string, file: Blob): Promise<T> {
   return data as T;
 }
 
+/** Sends a file as the request body with PUT (knowledge uploads: streamed by the server, never held whole). */
+async function putFile<T>(path: string, file: Blob): Promise<T> {
+  const r = await fetch(`/api/v1${path}`, { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError((data as { message?: string }).message ?? "The upload didn't work. Try again.", r.status);
+  return data as T;
+}
+
+export interface KnowledgeDoc { id: string; title: string; item_id: string; mime: string; space: string; chars: number; chunk_count: number; truncated: boolean;
+  redactions: number; author: string | null; updated_at: string; source_kind: string }
+export interface KnowledgeHit { citation: string; document: { id: string; title: string; space: string }; chunk: { anchor: string; heading_path: string[]; text: string } }
+export interface KnowledgeChunk { anchor: string; heading_path: string[]; hash: string; tokens: number; text: string }
+
 export interface SessionInfo {
   id: string; title: string | null; summary?: string | null; created_at: string; updated_at: string; space: string;
   source: { tool: string; native_id: string; surface?: string; tool_version?: string };
@@ -62,6 +75,7 @@ export interface LibDevice { id: string; label: string; os: string | null; space
 
 export const api = {
   upload,
+  putFile,
   me: async () => { const m = await call<Me>("/me"); csrf = m.csrf; return m; },
   brief: (focus?: string) => call<{ markdown: string }>(`/brief${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`),
   bulk: (b: { ids: string[]; move_to?: string; add_about?: string[]; remove_about?: string[] }) => call<BulkResult>("/bulk", { method: "POST", body: b }),

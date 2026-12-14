@@ -7,6 +7,16 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Knowledge library (knowledge library spec 0.1-draft): documents per space, chunked at headings, secrets redacted
+  before storage, searched lexically with SQLite FTS5 and access applied before ranking. MCP tools
+  `search_knowledge` and `get_document` (chunk ranges, `around`, an outline when not everything fits, citations
+  `doc_...#cN` with the chunk's hash that resolve after a document changes). Documents never appear in the brief or
+  `search`. Import with `ctxfed knowledge import <file|folder> --space <path>` (Markdown and text only, streamed),
+  the JSON API (`/api/v1/knowledge`) or the new Knowledge page (list, read with chunks, add files, delete).
+  `get_dossier` now includes knowledge passages. The `beforeKnowledge` hook lets products gate the library and
+  count its storage; `cf.knowledge.semantic` lets them fuse in a semantic ranker. Conformance fixtures K1 to K10.
+- Memories that cite a document, written by an AI tool, are always proposed; proposed memories never end the memory
+  they would replace until confirmed.
 - A space as the brief's focus (spec §6.1): `focus: "space:novapay/engineering"`, or the bare path when no entity
   matches. The brief shows where things stand across the space and its sub-spaces, its recent decisions and the rules
   that apply there. Home has a "Brief for" picker, and each space on Spaces links to its brief.

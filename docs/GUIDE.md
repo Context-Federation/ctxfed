@@ -150,6 +150,34 @@ When the server can't be reached, what's installed stays as it is.
 over MCP; `ctxfed skills push` uploads over HTTP), 50 versions kept. A skill counts as one item, and its storage is
 its distinct file contents. Secrets are refused like everywhere else.
 
+## Knowledge library
+
+Documents (runbooks, specs, notes) that AI tools can search and cite, per space. They are information, never
+instructions, and stay out of the brief and normal `search`: tools reach them through `search_knowledge` and
+`get_document`. Format: [the knowledge library spec](https://github.com/Context-Federation/specs).
+
+```bash
+ctxfed knowledge import ./docs --space acme/engineering   # a file or a folder; --mirror also removes files you deleted
+ctxfed knowledge list --space acme/engineering
+ctxfed knowledge delete <doc_id>
+```
+
+In hosted mode, add files on the Knowledge page (pick a space, then Add files), or with the JSON API:
+`PUT /api/v1/knowledge/documents?space=<path>&name=<file name>` with the file as the body, `GET /api/v1/knowledge`
+(`?space=`, `?q=`), `GET` and `DELETE /api/v1/knowledge/documents/<id>`.
+
+- Markdown (`.md`) and plain text (`.txt`) only for now; PDF, HTML and Office files are refused.
+- Files are read as a stream, up to 25 MB each and 1,000,000 characters of text (longer text is cut at a chunk
+  boundary and marked as truncated); at most 10,000 documents per source.
+- Secrets are replaced with `[REDACTED:kind:hash]` before anything is stored. Rotate any secret you find in a file.
+- Documents are split into chunks at headings (at most about 800 tokens each). A citation is `doc_...#c3` plus the
+  chunk's hash, so it still finds the passage after the document changes, or says it changed.
+- Search is lexical (SQLite FTS5 with BM25 over the chunks you can read only, so hidden spaces never affect scores or
+  counts). Products can fuse in a semantic ranker through `cf.knowledge.semantic`.
+- Importing the same file again does nothing if it is unchanged, and makes a new version if it changed.
+- Memories that cite a document from an AI tool wait on Review before they count.
+- Products gate or meter the library with the `beforeKnowledge` hook (read, add, update, delete with the size change).
+
 ## Code layout
 
 

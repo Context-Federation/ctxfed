@@ -1,0 +1,119 @@
+{
+  "id": "K6",
+  "title": "Redaction",
+  "required": true,
+  "spec": [
+    "KL 4.2"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "personal": {
+      "user": "sarah",
+      "granted": [
+        "~"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "ingest": {
+        "source": "$src_eng",
+        "items": [
+          {
+            "item_id": "deploy-runbook",
+            "title": "Deployment runbook",
+            "mime": "text/markdown",
+            "version": "v1",
+            "text": "# Staging\n\nThe staging deploy key is AKIAIOSFODNN7EXAMPLE, rotate it after the demo.\n"
+          }
+        ],
+        "full_listing": false
+      },
+      "by": "sarah",
+      "expect": [
+        {
+          "path": "documents[item_id=deploy-runbook].redactions",
+          "equals": 1
+        }
+      ],
+      "capture": {
+        "doc": "documents[item_id=deploy-runbook].id"
+      }
+    },
+    {
+      "tool": "search_knowledge",
+      "as": "sarah",
+      "args": {
+        "query": "staging deploy key rotate"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[0].chunk.text",
+          "text_contains": "[REDACTED:aws_access_key:"
+        },
+        {
+          "path": "",
+          "text_not_contains": "AKIAIOSFODNN7EXAMPLE"
+        }
+      ]
+    },
+    {
+      "tool": "get_document",
+      "as": "sarah",
+      "args": {
+        "id": "$doc"
+      },
+      "expect": [
+        {
+          "path": "",
+          "text_not_contains": "AKIAIOSFODNN7EXAMPLE"
+        },
+        {
+          "path": "structuredContent.document.privacy.redactions",
+          "equals": 1
+        }
+      ]
+    }
+  ],
+  "seed_extra": {
+    "sources": [
+      {
+        "id": "src_000000000000000000000X0001",
+        "space": "spc_000000000000000000000S0010",
+        "kind": "upload",
+        "name": "Engineering uploads",
+        "config": {},
+        "credential": null,
+        "about": [],
+        "schedule": {
+          "manual": true
+        },
+        "propose": "manual",
+        "state": "active",
+        "created_by": "sarah",
+        "created_at": "2026-10-01T09:00:00Z",
+        "updated_at": "2026-10-01T09:00:00Z",
+        "extensions": {}
+      }
+    ],
+    "ids": {
+      "src_eng": "src_000000000000000000000X0001"
+    }
+  },
+  "requires": {
+    "capability": "knowledge"
+  }
+}

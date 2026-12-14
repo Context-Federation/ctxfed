@@ -15,6 +15,7 @@ import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
 import { mountLibraryApi } from "./api-library.js";
+import { mountKnowledgeApi } from "./api-knowledge.js";
 import { mountCoreAdminApi } from "./admin.js";
 import { mountSkillsApi, skillsForReview } from "./api-skills.js";
 import { skillRecords } from "../skills/store.js";
@@ -98,7 +99,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
                  devices: opts.library ? opts.library.devices(user).length : null };
       })(),
       spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
-      features: [...(opts.features ?? []), ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false,
+      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false,
     });
   });
 
@@ -317,6 +318,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   mountSkillsApi(router, cf, me);
   if (opts.provider && opts.baseUrl) mountSettingsApi(router, cf, sessions, opts as SettingsApiOptions);
   if (opts.library && opts.baseUrl) mountLibraryApi(router, cf, opts.library, me, opts.baseUrl);
+  mountKnowledgeApi(router, cf, me);
   if (opts.isAdmin && opts.coreAdmin !== false) mountCoreAdminApi(router, cf, { me, isAdmin: opts.isAdmin, provider: opts.provider });
   opts.extend?.(router, me);
   router.use((_req, res) => { res.status(404).json({ error: "not_found", message: "No such API." }); });

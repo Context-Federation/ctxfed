@@ -1,4 +1,4 @@
-import { BookOpen, CheckCheck, CreditCard, History, House, MessagesSquare, Network, Plug, ScrollText, Settings as Cog, Shield, Users, UsersRound } from "lucide-react";
+import { BookOpen, CheckCheck, CreditCard, FileText, History, House, MessagesSquare, Network, Plug, ScrollText, Settings as Cog, Shield, Users, UsersRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import type { Me } from "../api";
@@ -11,6 +11,7 @@ const MAIN = [
   { to: "/review", label: "Review", icon: CheckCheck },
 ];
 const MORE = [
+  { to: "/knowledge", label: "Knowledge", icon: FileText, feature: "knowledge" },
   { to: "/chats", label: "Chats", icon: MessagesSquare, feature: "library" },
   { to: "/skills", label: "Skills", icon: ScrollText, feature: "skills" },
   { to: "/connections", label: "Connections", icon: Plug },

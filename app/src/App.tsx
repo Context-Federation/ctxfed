@@ -42,7 +42,8 @@ export function App() {
           {me.features.includes("plan") ? <Route path="/billing" element={<Billing />} /> : null}
           {me.features.includes("team") ? <Route path="/team" element={<Team />} /> : null}
           {me.features.includes("library") ? <><Route path="/chats" element={<Chats me={me} />} /><Route path="/sessions/:id" element={<Chats me={me} />} /></> : null}
-          {me.features.includes("knowledge") ? <><Route path="/knowledge" element={<Knowledge me={me} />} /><Route path="/knowledge/:id" element={<Knowledge me={me} />} /></> : null}
+          {/* One route, so opening and closing a document keeps the page (and its search) mounted. */}
+          {me.features.includes("knowledge") ? <Route path="/knowledge/:id?" element={<Knowledge me={me} />} /> : null}
           <Route path="/review" element={<Review onChange={refresh} />} />
           <Route path="/skills" element={<Skills />} />
           <Route path="/skills/:id" element={<SkillPage />} />

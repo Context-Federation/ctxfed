@@ -227,8 +227,14 @@ test.describe("knowledge", () => {
     await expect(sheet.getByText(/\[REDACTED:aws_access_key:/)).toBeVisible();
     await expect(sheet.getByText("AKIAIOSFODNN7EXAMPLE")).toHaveCount(0);
     await app.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
     await app.getByLabel("Search").fill("pager rotates");
     await expect(app.getByText(/#c1$/)).toBeVisible();
+    // Opening a result and closing it keeps the search.
+    await app.getByText(/#c1$/).click();
+    await expect(sheet.getByText("The pager rotates every Monday at 10:00.")).toBeVisible();
+    await app.keyboard.press("Escape");
+    await expect(app.getByLabel("Search")).toHaveValue("pager rotates");
     await app.getByLabel("Search").fill("");
     await app.getByRole("button", { name: /^on call/i }).click();
     await app.getByRole("dialog").getByRole("button", { name: "Delete…" }).click();

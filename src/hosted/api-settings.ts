@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import express, { type Response, type Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { exportBundle, type ImportReport, importBundle } from "../bundle.js";
+import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import type { Role } from "../types.js";
 import { answerSpaceInvite, cancelSpaceInvite, createSharedSpace, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, pendingSpaceInvites, setSpaceRole,
@@ -38,9 +39,10 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
   const me = (res: Response) => (res.locals.session as WebSession).user;
   const fail = (res: Response, status: number, message: string) => res.status(status).json({ error: "invalid_input", message });
   const ok = (res: Response, message: string, extra: Record<string, unknown> = {}) => res.json({ ok: true, message, ...extra });
+  // Owners of a shared space, their own role or one from a parent (a sub-space that isn't restricted inherits them).
   const owner = (user: string, path: string) => {
     const s = sharedSpaceByPath(cf, path);
-    return !!s && cf.store.members().some((m) => m.space === s.id && m.user === user && m.role === "owner");
+    return !!s && new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).role(user, s.id) === "owner";
   };
   const mcpUrl = new URL("/mcp", opts.baseUrl).href;
   const importLimit = rateLimit({ windowMs: 10 * 60_000, limit: 6, standardHeaders: "draft-7", legacyHeaders: false,
@@ -92,16 +94,26 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     });
     res.json({ spaces, invitations: invitesForUser(cf, user) });
   });
+  // A new shared space: a root (the product's beforeCreateSpace may refuse it, a plan limit for example), or with
+  // `parent` a sub-space of one the person owns. `restricted` sub-spaces don't inherit the parent's members.
   router.post("/spaces", json, async (req, res) => {
     const user = me(res);
     const name = String(req.body?.name ?? "").trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) return fail(res, 400, "Use lowercase letters, digits and dashes, up to 40 characters.");
-    const refusal = await opts.beforeCreateSpace?.(user);
-    if (refusal) return fail(res, 403, refusal);
+    const parent = typeof req.body?.parent === "string" ? req.body.parent.trim() : "";
+    const restricted = req.body?.restricted === true;
+    if (parent && !owner(user, parent)) return fail(res, 403, `Only owners of ${parent} can add spaces inside it.`);
+    if (!parent && restricted) return fail(res, 400, "Only a space inside another can be restricted.");
+    if (!parent) {
+      const refusal = await opts.beforeCreateSpace?.(user);
+      if (refusal) return fail(res, 403, refusal);
+    }
+    const path = parent ? `${parent}/${name}` : name;
     try {
-      createSharedSpace(cf, { path: name, owner: user, description: String(req.body?.description ?? "").slice(0, 200) });
-      ok(res, `Created ${name}. Invite people, then grant it to the tools that should see it.`);
-    } catch (e) { fail(res, 400, (e as Error).message.replace(/already exists/, "is taken. Try another name")); }
+      createSharedSpace(cf, { path, owner: user, restricted, description: String(req.body?.description ?? "").replace(/\s+/g, " ").trim().slice(0, 200) });
+      ok(res, parent ? `Created ${path}.${restricted ? ` Only the people you add see it, not everyone in ${parent}.` : ` Everyone in ${parent} sees it.`}`
+        : `Created ${name}. Invite people, then grant it to the tools that should see it.`);
+    } catch (e) { fail(res, 400, (e as Error).message.replace(/Space "(.*)" already exists/, "$1 is taken. Try another name")); }
   });
   router.delete("/spaces/:path", (req, res) => {
     const path = String(req.params.path);

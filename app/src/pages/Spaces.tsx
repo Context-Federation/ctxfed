@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, type SpaceInfo } from "../api";
+import { Building2 } from "lucide-react";
+import { api, type SpaceHealth, type SpaceInfo } from "../api";
 import { Button, Confirm, inputCls, Notice, Section, spaceName, TypedConfirm } from "../components/ui";
 
 const ROLE_HINT: Record<string, string> = { reader: "can read", editor: "can read and save", owner: "can also confirm rules and manage members" };
@@ -9,8 +10,14 @@ export function Spaces({ onChange }: { onChange: () => void }) {
   const [data, setData] = useState<{ spaces: SpaceInfo[]; invitations: { space: string; role: string; invited_by: string }[] } | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const load = () => api.get<typeof data>("/spaces").then(setData, (e: Error) => setError(e.message));
+  // Health lines load beside the list: the list never waits for them, and without them it still works.
+  const [health, setHealth] = useState<Map<string, SpaceHealth> | "error" | null>(null);
+  const load = () => Promise.all([
+    api.get<typeof data>("/spaces").then(setData, (e: Error) => setError(e.message)),
+    api.get<{ spaces: SpaceHealth[]; stale_days: number }>("/spaces/health").then((h) => setHealth(new Map(h.spaces.map((x) => [x.path, x]))), () => setHealth("error")),
+  ]);
   useEffect(() => { void load(); }, []);
+  const shared = data?.spaces.filter((s) => !s.personal) ?? [];
   const act = async (f: () => Promise<{ message?: string }>) => {
     setError(""); setNotice("");
     try { const r = await f(); if (r.message) setNotice(r.message); await load(); onChange(); } catch (e) { setError((e as Error).message); }
@@ -19,7 +26,11 @@ export function Spaces({ onChange }: { onChange: () => void }) {
 
   return (
     <div>
-      <h1 className="text-[28px] font-semibold tracking-tight">Spaces</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[28px] font-semibold tracking-tight">Spaces</h1>
+        {shared.length ? <Link to="/setup/company" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-rule bg-sheet px-4 text-sm font-medium hover:border-graphite sm:min-h-9">
+          <Building2 size={16} aria-hidden />Set up your company</Link> : null}
+      </div>
       <p className="mt-1 max-w-[65ch] text-graphite">Your personal space is only yours. Shared spaces, like a family or a team, have members: readers see, editors also save, owners also confirm rules and manage members.</p>
       <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
 
@@ -33,6 +44,13 @@ export function Spaces({ onChange }: { onChange: () => void }) {
             </li>))}</ul>
         </Section>) : null}
 
+      {data && !shared.length ? (
+        <section aria-labelledby="company-h" className="mt-6 rounded-lg border border-rule bg-sheet p-5">
+          <h2 id="company-h" className="text-[17px] font-semibold">Bring your company in</h2>
+          <p className="mt-1 max-w-[65ch] text-sm text-graphite">So far everything here is only yours. Set up a shared space for your company, with a space for engineering, go-to-market and anything else, and invite the people who work there. About two minutes.</p>
+          <Link to="/setup/company" className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9"><Building2 size={16} aria-hidden />Set up your company</Link>
+        </section>) : null}
+
       <Section id="yours" title="Your spaces">
         {data === null ? <div aria-busy className="h-16 rounded-md bg-sheet" /> : (
           <ul className="divide-y divide-rule rounded-md border border-rule bg-sheet">{data.spaces.map((s) => (
@@ -42,9 +60,11 @@ export function Spaces({ onChange }: { onChange: () => void }) {
                 <p className="text-[13px] text-graphite">{s.personal ? "Only you" : `You're ${s.inherited ? "an inherited " : "an "}${s.role}`}</p>
               </div>
               {s.description ? <p className="text-sm text-graphite">{s.description}</p> : null}
+              <HealthLine path={s.path} health={health} />
               <p className="mt-1 flex flex-wrap gap-x-4 text-sm"><Link to={`/spaces/${s.path}`} className="text-iris underline">Open overview</Link>
                 <Link to={`/?focus=${enc(`space:${s.path}`)}`} className="text-iris underline">See its brief</Link></p>
               {s.members ? <Members s={s} act={act} /> : null}
+              {s.members && s.path.includes("/") && !s.restricted ? <p className="mt-1 text-[12px] text-graphite">Everyone in {s.path.split("/").slice(0, -1).join("/")} can also see it.</p> : null}
               {s.members && s.role === "owner" && !s.inherited ? (
                 <TypedConfirm word={s.path} title={`Delete ${s.path}?`} action={`Delete ${s.path}`}
                   onConfirm={() => act(() => api.del(`/spaces/${enc(s.path)}?confirm=${enc(s.path)}`))}
@@ -66,6 +86,29 @@ export function Spaces({ onChange }: { onChange: () => void }) {
       </Section>
     </div>
   );
+}
+
+const n = (x: number, one: string, many = `${one}s`) => `${x} ${x === 1 ? one : many}`;
+
+/** The space's health in one line, linking to the overview's sections: the same figures as its top strip. */
+function HealthLine({ path, health }: { path: string; health: Map<string, SpaceHealth> | "error" | null }) {
+  if (health === null) return <div aria-hidden className="mt-1 h-4 w-64 max-w-full rounded bg-paper" />;
+  if (health === "error") return null;
+  const h = health.get(path);
+  if (!h) return null;
+  const to = (anchor: string) => `/spaces/${path}#${anchor}`;
+  const f = h.freshness;
+  const parts = [
+    { key: "fresh", text: f.active_projects ? `${f.fresh} of ${n(f.active_projects, "active project")} current` : "No active projects", warn: f.stale_statuses > 0, anchor: f.stale_statuses ? "gaps" : "standing" },
+    { key: "gaps", text: h.gaps ? n(h.gaps, "gap") : "No gaps", warn: false, anchor: "gaps" },
+    { key: "review", text: h.review ? `${h.review} to review` : "Nothing to review", warn: h.review > 0, anchor: "review" },
+    ...(h.documents === null ? [] : [{ key: "docs", text: n(h.documents, "document"), warn: false, anchor: "knowledge" }]),
+  ];
+  return (
+    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-graphite" data-health={path} aria-label={`Health of ${path}`}>
+      {parts.map((p, i) => <span key={p.key}>{i ? <span aria-hidden className="mr-3 text-rule">·</span> : null}
+        <Link to={to(p.anchor)} className={`underline-offset-2 hover:underline ${p.warn ? "font-medium text-k-decision" : ""}`} data-dynamic>{p.text}</Link></span>)}
+    </p>);
 }
 
 function Members({ s, act }: { s: SpaceInfo; act: (f: () => Promise<{ message?: string }>) => Promise<void> }) {

@@ -12,6 +12,8 @@ import { contextBrief } from "../brief.js";
 import type { CF } from "../cf.js";
 import { confirmedOf, proposedOf, skillRecords, versions } from "../skills/store.js";
 import { CFError, type Connection, type Entity, type Link, type Memory, type Role } from "../types.js";
+import { searchHits } from "../search.js";
+import { fold } from "../text.js";
 import { clock, isCurrent } from "../util.js";
 import { pendingSpaceInvites, spacesForUser } from "./accounts.js";
 import { skillsForReview } from "./api-skills.js";
@@ -39,37 +41,13 @@ type EntityRef = { id: string; label: string; type: string; space: string; updat
 
 const citesDocument = (m: Memory) => m.provenance.sources.some((s) => s.kind === "document");
 
-/** The overview of one space for one person, or a not_found CFError when they can't read it. */
-export function spaceOverview(cf: CF, user: string, path: string, opts: OverviewOptions = {}) {
-  const conn: Connection = { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false,
-                             trusted_for_rules: false, client: "web" };
-  const access = new Access(cf.store, conn);
-  const space = access.byPath(path);
-  if (!space || !access.readable.has(space.id)) throw new CFError("not_found", "That space doesn't exist or you can't see it.");
-  const role = access.role(user, space.id) as Role;
-  const p = access.path(space.id);
-  const now = clock.now().getTime();
-  const staleDays = Math.min(Math.max(Math.round(opts.staleDays ?? STALE_DAYS), 1), 365);
-  const staleBefore = new Date(now - staleDays * DAY).toISOString();
-  const activeAfter = new Date(now - ACTIVE_DAYS * DAY).toISOString();
+type Pending = ReturnType<typeof pendingFor>;
+type SkillsWaiting = ReturnType<typeof skillsForReview>;
 
-  // The space and its sub-spaces this person can read.
-  const tree = [...access.readable].filter((id) => access.isDescendantOrSelf(id, space.id));
-  const inTree = new Set(tree);
-  const subSpaces = tree.filter((id) => id !== space.id).map((id) => ({ path: access.path(id), description: access.byId.get(id)!.description ?? "" }))
-    .sort((a, b) => a.path.localeCompare(b.path));
-
-  // Members: everyone with a role on the space (their own or from a parent). Emails and invites for owners only.
-  const users = cf.store.users();
-  const direct = new Map(cf.store.members().filter((m) => m.space === space.id).map((m) => [m.user, m.role]));
-  const members = space.kind === "personal" ? [{ user, label: cf.store.user(user)?.label ?? user, role: "owner" as Role, inherited: false, you: true, email: null as string | null }]
-    : users.map((u) => ({ u, r: access.role(u.id, space.id) })).filter((x) => !!x.r)
-      .map(({ u, r }) => ({ user: u.id, label: u.label, role: r as Role, inherited: !direct.has(u.id), you: u.id === user,
-                            email: role === "owner" ? primaryEmail(cf, u.id) ?? null : null }))
-      .sort((a, b) => Number(b.you) - Number(a.you) || ["owner", "editor", "reader"].indexOf(a.role) - ["owner", "editor", "reader"].indexOf(b.role) || a.label.localeCompare(b.label));
-  const invites = space.kind === "shared" && role === "owner" ? pendingSpaceInvites(cf, p).map((i) => ({ email: i.email, role: i.role })) : [];
-
-  // Records in the tree.
+/** The records of a space and its readable sub-spaces, with the gaps and freshness figures the overview and the
+ *  Spaces list share. Only what `access` can read is counted. */
+function figures(cf: CF, access: Access, user: string, spaceId: string, staleBefore: string, activeAfter: string) {
+  const tree = [...access.readable].filter((id) => access.isDescendantOrSelf(id, spaceId));
   const meId = cf.store.user(user)!.me;
   const entities = (cf.store.entities(tree) as Entity[]).filter((e) => isCurrent(e) && e.id !== meId);
   const entityIds = new Set(entities.map((e) => e.id));
@@ -88,14 +66,6 @@ export function spaceOverview(cf: CF, user: string, path: string, opts: Overview
   const statusOf = (id: string) => (about.get(id) ?? []).filter((m) => m.kind === "status" && m.about[0] === id).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
   const nextOf = (id: string) => (about.get(id) ?? []).some((m) => m.kind === "handoff" && m.about[0] === id);
 
-  // Entities by type, biggest groups first; inside each, the most recently updated first.
-  const byType = new Map<string, Entity[]>();
-  for (const e of entities) byType.set(e.type, [...(byType.get(e.type) ?? []), e]);
-  const types = [...byType.entries()].map(([type, es]) => {
-    const refs = es.map((e) => ({ ...ref(e), memories: about.get(e.id)?.length ?? 0 })).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-    return { type, count: es.length, last_updated: refs[0].updated_at, items: refs.slice(0, TYPE_ITEMS) };
-  }).sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
-
   // Gaps worth filling (each a list, never a score).
   const projects = entities.filter((e) => e.type === "project" || e.type === "repo");
   const activeProjects = projects.filter((e) => statusOf(e.id) || nextOf(e.id) || lastUpdated(e) >= activeAfter);
@@ -106,10 +76,155 @@ export function spaceOverview(cf: CF, user: string, path: string, opts: Overview
   const gaps = {
     no_description: gap(entities.filter((e) => !e.description?.trim())),
     no_status: gap(projects.filter((e) => !statusOf(e.id))),
-    stale_status: { count: staleStatuses.length, items: staleStatuses.sort((a, b) => a.updated_at.localeCompare(b.updated_at)).slice(0, GAP_ITEMS)
+    stale_status: { count: staleStatuses.length, items: [...staleStatuses].sort((a, b) => a.updated_at.localeCompare(b.updated_at)).slice(0, GAP_ITEMS)
       .map((m) => ({ ...ref(byIdE.get(m.about[0])!), status: { id: m.id, text: m.text, updated_at: m.updated_at } })) },
     no_links: gap(entities.filter((e) => !linked.has(e.id))),
   };
+  const freshness = { active_projects: activeProjects.length,
+                      fresh: activeProjects.filter((e) => { const s = statusOf(e.id); return !!s && s.updated_at >= staleBefore; }).length,
+                      stale_statuses: staleStatuses.length };
+  return { tree, entities, entityIds, memories, confirmed, links, readableEntities, about, ref, staleStatuses, gaps, freshness };
+}
+
+/** What waits for this person's decision in a space's tree: proposals, moves into or out of it, and skill versions. */
+function waitingIn(p: string, pending: Pending, skills: SkillsWaiting) {
+  const inTreePath = (sp: string) => sp === p || sp.startsWith(`${p}/`);
+  return [
+    ...pending.proposed.filter((x) => inTreePath(x.space)).map((x) => ({ id: x.id, what: "proposal" as const, text: x.text, kind: x.kind, space: x.space, at: x.at,
+                                                                     from_document: "citation" in x })),
+    ...pending.moves.filter((x) => inTreePath(x.to) || inTreePath(x.from)).map((x) => ({ id: x.id, what: "move" as const, text: x.label, kind: "move", space: x.to, at: "", from_document: false })),
+    ...skills.filter((x) => inTreePath(x.space)).map((x) => ({ id: x.skill, what: "skill" as const, text: x.name, kind: "skill", space: x.space, at: x.at,
+                                                              from_document: false, version: x.version })),
+  ];
+}
+
+const webAccess = (cf: CF, user: string) => new Access(cf.store, { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~",
+                                                                     elicitation: false, trusted_for_rules: false, client: "web" });
+
+/**
+ * One compact line per space for the Spaces list (GET /api/v1/spaces/health): freshness, gaps, what waits for this
+ * person and the documents, the same figures the overview shows. Each space counts itself and the sub-spaces this
+ * person can read, nothing else, so a restricted sub-space they aren't in adds nothing.
+ */
+export function spacesHealth(cf: CF, user: string, opts: { staleDays?: number } = {}) {
+  const access = webAccess(cf, user);
+  const now = clock.now().getTime();
+  const staleDays = Math.min(Math.max(Math.round(opts.staleDays ?? STALE_DAYS), 1), 365);
+  const staleBefore = new Date(now - staleDays * DAY).toISOString();
+  const activeAfter = new Date(now - ACTIVE_DAYS * DAY).toISOString();
+  const pending = pendingFor(cf, user);
+  const skills = skillsForReview(cf, user);
+  let knowledgeOk = true;
+  try { cf.hooks.beforeKnowledge?.({ action: "read", user }); } catch { knowledgeOk = false; }
+  const spaces = [...access.readable].map((id) => {
+    const p = access.path(id);
+    const f = figures(cf, access, user, id, staleBefore, activeAfter);
+    const g = f.gaps;
+    return { path: p, freshness: f.freshness,
+             gaps: g.no_description.count + g.no_status.count + g.no_links.count + g.stale_status.count,
+             review: waitingIn(p, pending, skills).length,
+             documents: knowledgeOk ? cf.knowledge.usage(f.tree).documents : null };
+  }).sort((a, b) => Number(!a.path.startsWith("~")) - Number(!b.path.startsWith("~")) || a.path.localeCompare(b.path));
+  return { stale_days: staleDays, spaces };
+}
+
+const SUGGEST_MAX = 100;
+
+/**
+ * Personal items that look as if they belong in a shared space (Company brain design §2.2, step 2), for its owners:
+ * things in their personal space whose name matches the space's name (or its parents'), what is saved about them or
+ * linked to them, and what a search on the space's name and description finds there. Only a suggestion: nothing
+ * moves until the owner picks items and moves them with the bulk move, so moves that widen who can see them wait in
+ * Review. Items with a move already waiting, the person's own entity and memories mainly about them are left out.
+ */
+export function moveSuggestions(cf: CF, user: string, path: string) {
+  const access = webAccess(cf, user);
+  const space = access.byPath(path);
+  if (!space || !access.readable.has(space.id)) throw new CFError("not_found", "That space doesn't exist or you can't see it.");
+  if (space.kind !== "shared") throw new CFError("invalid_input", "Only shared spaces take items from your personal space.");
+  if (access.role(user, space.id) !== "owner") throw new CFError("forbidden_space", "Only owners of this space see what could move here.");
+  const personal = [...access.readable].filter((id) => access.root(id).kind === "personal");
+  const meId = cf.store.user(user)!.me;
+  const waiting = new Set(cf.store.pendingMoves().map((m) => m.record));
+  const entities = (cf.store.entities(personal) as Entity[]).filter((e) => isCurrent(e) && e.id !== meId && !waiting.has(e.id));
+  const memories = (cf.store.memories(personal) as Memory[]).filter((m) => isCurrent(m) && m.about[0] !== meId && !waiting.has(m.id));
+  const byId = new Map<string, Entity>([...entities].map((e) => [e.id, e]));
+
+  // Names to look for: this space's slug and name, and its parents' (a company's sub-space is about the company too).
+  const names = new Set<string>();
+  for (const id of access.chain(space.id)) { const s = access.byId.get(id)!; names.add(fold(s.slug)); names.add(fold(s.name)); }
+  const norm = (t: string) => fold(t).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const matches = (e: Entity) => [e.label, ...(e.aliases ?? [])].some((l) => { const w = ` ${norm(l)} `; return [...names].some((n) => n && w.includes(` ${norm(n)} `)); });
+
+  const reasons = new Map<string, string>();
+  const add = (id: string, why: string) => { if (!reasons.has(id)) reasons.set(id, why); };
+  const named = entities.filter(matches);
+  for (const e of named) add(e.id, `Named like ${space.name}`);
+  const namedIds = new Set(named.map((e) => e.id));
+  // One hop: things linked to a matching entity (a project of the company, a person who works there).
+  for (const l of cf.store.links(personal) as Link[]) {
+    if (!isCurrent(l)) continue;
+    if (namedIds.has(l.from) && byId.has(l.to)) add(l.to, `Linked to ${byId.get(l.from)!.label}`);
+    if (namedIds.has(l.to) && byId.has(l.from)) add(l.from, `Linked to ${byId.get(l.to)!.label}`);
+  }
+  const relevant = new Set(reasons.keys());
+  for (const m of memories) { const a = m.about.find((x) => relevant.has(x)); if (a) add(m.id, `About ${byId.get(a)!.label}`); }
+
+  // Search the personal space for the space's name and description (words only, top hits).
+  const ctx = cf.ctx({ user, granted: ["~"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
+  const ok = new Set([...entities.map((e) => e.id), ...memories.map((m) => m.id)]);
+  for (const q of [...new Set([space.name, space.description ?? ""].map((x) => x.trim()).filter(Boolean))]) {
+    try {
+      for (const h of searchHits(ctx, { query: q, spaces: ["~"] }).filter((x) => x.lex > 0).slice(0, 20)) if (ok.has(h.id)) add(h.id, `Matches "${q}"`);
+    } catch { /* a query with no words */ }
+  }
+
+  const items = [...reasons.entries()].map(([id, reason]) => {
+    const e = byId.get(id);
+    if (e) return { id, record: "entity" as const, type: e.type, text: e.label, space: access.path(e.space), reason, updated_at: e.updated_at };
+    const m = memories.find((x) => x.id === id)!;
+    return { id, record: "memory" as const, type: m.kind, text: m.text, space: access.path(m.space), reason, updated_at: m.updated_at };
+  }).sort((a, b) => Number(b.record === "entity") - Number(a.record === "entity") || b.updated_at.localeCompare(a.updated_at));
+  return { space: access.path(space.id), total: items.length, items: items.slice(0, SUGGEST_MAX) };
+}
+
+/** The overview of one space for one person, or a not_found CFError when they can't read it. */
+export function spaceOverview(cf: CF, user: string, path: string, opts: OverviewOptions = {}) {
+  const conn: Connection = { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false,
+                             trusted_for_rules: false, client: "web" };
+  const access = new Access(cf.store, conn);
+  const space = access.byPath(path);
+  if (!space || !access.readable.has(space.id)) throw new CFError("not_found", "That space doesn't exist or you can't see it.");
+  const role = access.role(user, space.id) as Role;
+  const p = access.path(space.id);
+  const now = clock.now().getTime();
+  const staleDays = Math.min(Math.max(Math.round(opts.staleDays ?? STALE_DAYS), 1), 365);
+  const staleBefore = new Date(now - staleDays * DAY).toISOString();
+  const activeAfter = new Date(now - ACTIVE_DAYS * DAY).toISOString();
+
+  const f = figures(cf, access, user, space.id, staleBefore, activeAfter);
+  const { tree, entities, memories, confirmed, links, readableEntities, about, staleStatuses, gaps } = f;
+  const subSpaces = tree.filter((id) => id !== space.id).map((id) => ({ path: access.path(id), description: access.byId.get(id)!.description ?? "" }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  // Members: everyone with a role on the space (their own or from a parent). Emails and invites for owners only.
+  const users = cf.store.users();
+  const direct = new Map(cf.store.members().filter((m) => m.space === space.id).map((m) => [m.user, m.role]));
+  const members = space.kind === "personal" ? [{ user, label: cf.store.user(user)?.label ?? user, role: "owner" as Role, inherited: false, you: true, email: null as string | null }]
+    : users.map((u) => ({ u, r: access.role(u.id, space.id) })).filter((x) => !!x.r)
+      .map(({ u, r }) => ({ user: u.id, label: u.label, role: r as Role, inherited: !direct.has(u.id), you: u.id === user,
+                            email: role === "owner" ? primaryEmail(cf, u.id) ?? null : null }))
+      .sort((a, b) => Number(b.you) - Number(a.you) || ["owner", "editor", "reader"].indexOf(a.role) - ["owner", "editor", "reader"].indexOf(b.role) || a.label.localeCompare(b.label));
+  const invites = space.kind === "shared" && role === "owner" ? pendingSpaceInvites(cf, p).map((i) => ({ email: i.email, role: i.role })) : [];
+
+  const ref = f.ref;
+  // Entities by type, biggest groups first; inside each, the most recently updated first.
+  const byType = new Map<string, Entity[]>();
+  for (const e of entities) byType.set(e.type, [...(byType.get(e.type) ?? []), e]);
+  const types = [...byType.entries()].map(([type, es]) => {
+    const refs = es.map((e) => ({ ...ref(e), memories: about.get(e.id)?.length ?? 0 })).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    return { type, count: es.length, last_updated: refs[0].updated_at, items: refs.slice(0, TYPE_ITEMS) };
+  }).sort((a, b) => b.count - a.count || a.type.localeCompare(b.type));
 
   // Where things stand: the space-focused brief's own lines (the same data agents get), with their age.
   const brief = contextBrief(cf.ctx(conn), { focus: `space:${p}`, max_tokens: 4000 });
@@ -124,15 +239,7 @@ export function spaceOverview(cf: CF, user: string, path: string, opts: Overview
   const decisions = focusItems.filter((i) => i.kind === "decision").map((i) => ({ id: i.id, text: i.text, space: i.space, updated_at: age(i.id) }));
 
   // Review: what waits for this person in the tree, and how much waits in total (for anyone who may decide).
-  const inTreePath = (sp: string) => sp === p || sp.startsWith(`${p}/`);
-  const pending = pendingFor(cf, user);
-  const forYou = [
-    ...pending.proposed.filter((x) => inTreePath(x.space)).map((x) => ({ id: x.id, what: "proposal" as const, text: x.text, kind: x.kind, space: x.space, at: x.at,
-                                                                     from_document: "citation" in x })),
-    ...pending.moves.filter((x) => inTreePath(x.to) || inTreePath(x.from)).map((x) => ({ id: x.id, what: "move" as const, text: x.label, kind: "move", space: x.to, at: "", from_document: false })),
-    ...skillsForReview(cf, user).filter((x) => inTreePath(x.space)).map((x) => ({ id: x.skill, what: "skill" as const, text: x.name, kind: "skill", space: x.space, at: x.at,
-                                                                             from_document: false, version: x.version })),
-  ];
+  const forYou = waitingIn(p, pendingFor(cf, user), skillsForReview(cf, user));
   const proposedInTree = memories.filter((m) => m.state === "proposed");
   const oldest = [...proposedInTree.map((m) => m.created_at), ...forYou.map((x) => x.at).filter(Boolean)].sort()[0] ?? null;
 
@@ -210,8 +317,7 @@ export function spaceOverview(cf: CF, user: string, path: string, opts: Overview
     members, invites, sub_spaces: subSpaces,
     standing, decisions, stale_days: staleDays,
     health: {
-      freshness: { active_projects: activeProjects.length, fresh: activeProjects.filter((e) => { const s = statusOf(e.id); return !!s && s.updated_at >= staleBefore; }).length,
-                   stale_statuses: staleStatuses.length },
+      freshness: f.freshness,
       coverage: { no_description: gaps.no_description.count, no_status: gaps.no_status.count, no_links: gaps.no_links.count },
       review: { for_you: forYou.length, proposed: proposedInTree.length, oldest_at: oldest },
     },

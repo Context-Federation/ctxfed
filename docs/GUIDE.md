@@ -79,9 +79,35 @@ in documents (a source or uploads), draft memories from them (a source set to dr
 the space. Each person can hide it. When a product's plan doesn't include the knowledge library, those steps and the
 Knowledge section say so instead of failing.
 
+Owners of a new shared space also see **Move your existing items**: things in their personal space that look as if
+they belong there (named like the space or its parent, linked to such a thing, saved about one of them, or found by a
+search on the space's name and description). Nothing is ticked or moved on its own: the owner picks items and moves
+them with the bulk move, and because everyone in the space would then see them, the moves wait in Review as one group.
+Things already waiting to move, your own entity and memories mainly about you are never suggested.
+
 JSON API: `GET /api/v1/spaces/<path>/overview` (`?stale_days=` changes the 30 days), `PATCH /api/v1/spaces/<path>`
-with `{ "description": "…" }` (owners, up to 200 characters), and `GET /api/v1/graph?space=<path>`. Paths with a
-slash are URL-encoded (`novapay%2Fengineering`).
+with `{ "description": "…" }` (owners, up to 200 characters), `GET /api/v1/graph?space=<path>`,
+`GET /api/v1/spaces/health` (one line per space: freshness, gaps, what waits for you and documents, counted like the
+overview) and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with a slash are URL-encoded
+(`novapay%2Fengineering`).
+
+### Set up your company
+
+**Set up your company** (on Spaces, and offered to anyone without a shared space yet) makes a company's spaces in
+three short steps: the company's name (its space name is suggested from it), the spaces inside it (suggested:
+`<company>/engineering`, `<company>/go-to-market` and, off by default, a restricted `<company>/leadership`; each with
+an editable description, untick any, add others), and invites per space with a role. It then opens the company
+space's overview and its checklist. Everyone in the company space also sees the spaces inside it, except restricted
+ones, which only the people added to them see. If something fails part-way (a taken name, a plan limit), it says
+where it stopped and Try again carries on from there.
+
+It uses the same calls as the Spaces page: `POST /api/v1/spaces` with `{ "name", "description" }` makes a top-level
+space (a product's `beforeCreateSpace` may refuse it), and with `"parent": "<path>"` (owners of the parent) and
+optionally `"restricted": true` a space inside another; `POST /api/v1/spaces/<path>/invites` invites. Owners of a
+space own the spaces inside it that aren't restricted, so they can invite to them too.
+
+The Spaces list shows a health line under each space (how many active projects have a current status, gaps, what
+waits for your review, documents), each linking to that part of the overview.
 
 **Protocol details**
 

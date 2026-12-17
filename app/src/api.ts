@@ -185,3 +185,8 @@ export interface SpaceOverview {
   checklist: ChecklistStep[] | null;
   you_connected: number | null;
 }
+
+/** One compact health line per space for the Spaces list (GET /spaces/health): the overview's figures. */
+export interface SpaceHealth { path: string; freshness: { active_projects: number; fresh: number; stale_statuses: number }; gaps: number; review: number; documents: number | null }
+/** A personal item that looks as if it belongs in a shared space (GET /spaces/:path/move-suggestions). */
+export interface MoveSuggestion { id: string; record: "entity" | "memory"; type: string; text: string; space: string; reason: string; updated_at: string }

@@ -169,3 +169,80 @@ describe("space overview", () => {
     close();
   });
 });
+
+describe("company set-up, health lines and moving personal items", () => {
+  it("creates sub-spaces under a space the person owns, restricted ones too, and lets inherited owners invite", async () => {
+    const { cf, api, close } = await setup();
+    const mk = (user: string, body: Record<string, unknown>) => api(user, "/spaces", { method: "POST", body });
+    expect((await mk("sarah", { name: "engineering", parent: "novapay", description: "Repos and runbooks" })).status).toBe(200);
+    const lead = await mk("sarah", { name: "leadership", parent: "novapay", restricted: true });
+    expect(lead.status).toBe(200);
+    expect(lead.body.message).toMatch(/Only the people you add see it/);
+    // Only owners of the parent add spaces inside it; a root can't be restricted.
+    expect((await mk("rob", { name: "sales", parent: "novapay" })).status).toBe(403);
+    expect((await mk("sarah", { name: "solo", restricted: true })).status).toBe(400);
+    expect((await mk("sarah", { name: "engineering", parent: "novapay" })).body.message).toBe("novapay/engineering is taken. Try another name");
+    const spaces = cf.store.spaces();
+    const eng = spaces.find((s) => s.slug === "engineering")!, ld = spaces.find((s) => s.slug === "leadership")!;
+    expect([eng.inherit_members, ld.inherit_members]).toEqual([true, false]);
+    expect(eng.description).toBe("Repos and runbooks");
+    // Rob (editor of novapay) sees engineering, not leadership.
+    const robs = (await api("rob", "/spaces")).body.spaces.map((s: { path: string }) => s.path);
+    expect(robs).toContain("novapay/engineering");
+    expect(robs).not.toContain("novapay/leadership");
+    // Sarah owns engineering through novapay: she can invite to it without a role of her own there.
+    expect((await api("sarah", `/spaces/${encodeURIComponent("novapay/engineering")}/invites`, { method: "POST", body: { email: "ana@example.com", role: "reader" } })).status).toBe(200);
+    expect((await api("rob", `/spaces/${encodeURIComponent("novapay/engineering")}/invites`, { method: "POST", body: { email: "x@example.com" } })).status).toBe(403);
+    close();
+  });
+
+  it("gives each space a health line with the overview's own figures, counting only what the person can read", async () => {
+    const { api, close } = await setup();
+    const h = (await api("sarah", "/spaces/health")).body;
+    const byPath = (b: Record<string, any>) => Object.fromEntries(b.spaces.map((s: { path: string }) => [s.path, s]));
+    const o = (await api("sarah", overview)).body;
+    const novapay = byPath(h).novapay as Record<string, any>;
+    expect(novapay.freshness).toEqual(o.health.freshness);
+    expect(novapay.gaps).toBe(o.gaps.no_description.count + o.gaps.no_status.count + o.gaps.no_links.count + o.gaps.stale_status.count);
+    expect(novapay.review).toBe(o.health.review.for_you);
+    expect(novapay.documents).toBe(o.knowledge.documents);
+    expect(Object.keys(byPath(h))).toEqual(["~", "novapay", "novapay/board"]);
+    // Rob can't read the board: no line for it, and novapay's figures leave it out.
+    const rob = byPath((await api("rob", "/spaces/health")).body) as Record<string, any>;
+    expect(Object.keys(rob)).toEqual(["~", "novapay"]);
+    expect(rob.novapay.freshness.active_projects).toBe(novapay.freshness.active_projects - 1);
+    expect(JSON.stringify(rob)).not.toMatch(/board/);
+    close();
+  });
+
+  it("suggests personal items that look like the space's to its owners, and moving them waits in Review", async () => {
+    const { cf, api, close } = await setup();
+    await cf.callTool(conn("sarah", ["~"]), "remember", {
+      entities: [{ handle: "n", type: "organization", label: "NovaPay Ltd" }, { handle: "l", type: "project", label: "Ledger" }, { handle: "g", type: "project", label: "Garden" }, { handle: "w", type: "topic", label: "Invoices" }],
+      links: [{ from: "l", type: "part_of", to: "n" }],
+      memories: [{ kind: "status", text: "Ledger is waiting for the audit.", about: ["l"] }, { kind: "fact", text: "The garden needs new soil.", about: ["g"] },
+                 { kind: "preference", text: "Prefers short stand-ups.", about: ["me"] }, { kind: "fact", text: "Novapay invoices are paid within 30 days.", about: ["w"] }] });
+    const r = await api("sarah", "/spaces/novapay/move-suggestions");
+    expect(r.status).toBe(200);
+    const texts = r.body.items.map((i: { text: string }) => i.text);
+    expect(texts).toEqual(expect.arrayContaining(["NovaPay Ltd", "Ledger", "Ledger is waiting for the audit.", "Novapay invoices are paid within 30 days."]));
+    expect(texts).not.toContain("Garden");
+    expect(texts).not.toContain("The garden needs new soil.");
+    expect(texts).not.toContain("Prefers short stand-ups.");
+    expect(r.body.items.find((i: { text: string }) => i.text === "Ledger").reason).toBe("Linked to NovaPay Ltd");
+    // Owners only; never someone else's personal items.
+    expect((await api("rob", "/spaces/novapay/move-suggestions")).status).toBe(403);
+    expect((await api("eve", "/spaces/novapay/move-suggestions")).status).toBe(404);
+    expect((await api("sarah", "/spaces/~/move-suggestions")).status).toBe(400);
+    // Nothing has moved; moving goes through the bulk move, and widening moves wait in Review as one group.
+    const ids = r.body.items.map((i: { id: string }) => i.id);
+    expect(ids.every((id: string) => cf.store.get(id)!.space === cf.store.user("sarah")!.root_space)).toBe(true);
+    const b = await api("sarah", "/bulk", { method: "POST", body: { ids, move_to: "novapay" } });
+    expect(b.status).toBe(200);
+    expect(b.body.moved.proposed).toBe(ids.length);
+    expect(b.body.review_group).toBeTruthy();
+    // Waiting moves aren't suggested again.
+    expect((await api("sarah", "/spaces/novapay/move-suggestions")).body.items).toEqual([]);
+    close();
+  });
+});

@@ -14,7 +14,7 @@ import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
-import { setSpaceDescription, spaceOverview } from "./overview.js";
+import { moveSuggestions, setSpaceDescription, spaceOverview, spacesHealth } from "./overview.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountKnowledgeApi } from "./api-knowledge.js";
 import { mountSourcesApi } from "./api-sources.js";
@@ -351,6 +351,19 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
         connections: opts.provider ? (u) => opts.provider!.listConnections(u) : undefined }));
     } catch (e) {
       if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : 400, e.message, e.code);
+      throw e;
+    }
+  });
+  // A compact health line per space for the Spaces list: the overview's own figures, counted the same way.
+  router.get("/spaces/health", (req, res) => {
+    const stale = Number(req.query.stale_days);
+    res.json(spacesHealth(cf, me(res), { staleDays: Number.isFinite(stale) && stale > 0 ? stale : undefined }));
+  });
+  // Personal items that look as if they belong in a shared space, for its owners to pick and move (nothing moves here).
+  router.get("/spaces/:path/move-suggestions", (req, res) => {
+    try { res.json(moveSuggestions(cf, me(res), String(req.params.path))); }
+    catch (e) {
+      if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : e.code === "forbidden_space" ? 403 : 400, e.message, e.code);
       throw e;
     }
   });

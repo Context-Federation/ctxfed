@@ -7,6 +7,19 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Set up your company (`/app/setup/company`, from Spaces and offered to anyone without a shared space): the company's
+  name, then suggested spaces inside it (`engineering`, `go-to-market`, an optional restricted `leadership`; editable
+  descriptions, untick any, add others), then invites per space with a role, landing on the company space's overview
+  and its checklist. Stops where something fails and carries on from there on Try again. `POST /api/v1/spaces` takes
+  `parent` (owners of the parent; `beforeCreateSpace` runs for top-level spaces only) and `restricted`.
+- Move your existing items: on a shared space's overview, its owners see personal items that look as if they belong
+  there (named like the space or its parents, linked to such a thing, saved about one, or found by a search on the
+  space's name and description), tick what should move and move it with the bulk move, so the moves wait in Review as
+  one group. Never automatic. `GET /api/v1/spaces/<path>/move-suggestions`.
+- Health lines on the Spaces list: per space, active projects with a current status, gaps, what waits for your review
+  and documents, the overview's own figures counted only over what you can read, each linking to that part of the
+  overview. `GET /api/v1/spaces/health`.
+
 - Space overview (`/app/spaces/<path>`): one page per space with its description (owners edit it), members and roles,
   freshness, gaps, review and library figures, where things stand from the space-focused brief (stale statuses
   flagged), what it knows about grouped by type with freshness, gaps as lists, knowledge and sources with sync state
@@ -129,6 +142,8 @@ All notable changes to this project are listed here. The format follows
 - The daily purge deletes dynamically registered (DCR) clients nothing has used for 7 days.
 
 ### Fixed
+- Owners of a space can invite to, and manage members of, the spaces inside it that aren't restricted (they own them
+  through the parent); before, only a role set on the sub-space itself counted.
 - `ctxfed sessions login --url <server>`, `--label`, `--tool`, `--every`, `--session` and `--cwd` now take a value
   after a space, as the help shows.
 

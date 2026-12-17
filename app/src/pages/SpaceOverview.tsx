@@ -1,7 +1,7 @@
 import { Check, ChevronRight, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
-import { api, ApiError, kindName, type ChecklistStep, type Me, type OverviewEntity, type SpaceOverview } from "../api";
+import { Link, useLocation, useParams } from "react-router-dom";
+import { api, ApiError, kindName, type ChecklistStep, type Me, type MoveSuggestion, type OverviewEntity, type SpaceOverview } from "../api";
 import { Button, inputCls, KindMark, Notice, spaceName } from "../components/ui";
 
 const TYPE: Record<string, [string, string]> = { project: ["Projects", "Project"], repo: ["Repositories", "Repository"], person: ["People", "Person"],
@@ -52,7 +52,12 @@ export function SpaceOverviewPage({ me }: { me: Me }) {
   const [describing, setDescribing] = useState(false);
   const load = () => api.get<SpaceOverview>(`/spaces/${enc(path)}/overview`).then((d) => { setData(d); setError(null); },
     (e: ApiError) => setError({ message: e.message, status: e.status }));
-  useEffect(() => { setData(null); setError(null); setNotice(""); void load(); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+  const location = useLocation();
+  const arrived = (location.state as { notice?: string } | null)?.notice ?? "";
+  useEffect(() => { setData(null); setError(null); setNotice(arrived); void load(); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Links from the Spaces list point at a section (#gaps, #review): go there once the page has drawn.
+  const loaded = !!data;
+  useEffect(() => { if (loaded && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, [loaded, location.hash]);
 
   if (error && !data) return (
     <div className="max-w-[60ch]">
@@ -92,6 +97,7 @@ export function SpaceOverviewPage({ me }: { me: Me }) {
       <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error.message}</Notice> : null}</div>
 
       {d.checklist ? <Checklist d={d} me={me} onDescribe={() => { setDescribing(true); window.scrollTo({ top: 0 }); }} /> : null}
+      {d.you.can_edit && !d.space.personal ? <MoveYourItems path={d.space.path} onMoved={(m) => { setNotice(m); void load(); }} /> : null}
 
       <section aria-label="Health" className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Figure label="Freshness" value={d.health.freshness.active_projects ? `${d.health.freshness.fresh} of ${d.health.freshness.active_projects}` : "None"}
@@ -328,6 +334,71 @@ function Checklist({ d, me, onDescribe }: { d: SpaceOverview; me: Me; onDescribe
               : s === next && !canAct(s) && !(s.id === "drafting" && d.you.role !== "reader") ? <p className="mt-1 text-[13px] text-graphite">An owner of this space does this step.</p> : null}
           </div>
         </li>))}</ol>
+    </section>
+  );
+}
+
+const RECORD_TYPE: Record<string, string> = { project: "Project", repo: "Repository", person: "Person", organization: "Organisation", system: "System", tool: "Tool",
+  place: "Place", topic: "Topic", concept: "Topic", event: "Event", customer: "Customer" };
+
+/**
+ * "Move your existing items" (Company brain design §2.2, step 2): personal items that look as if they belong here, for
+ * the owner to pick. Nothing is ticked or moved on its own; the move is the bulk move, so moves that let more people
+ * see something wait in Review as one group.
+ */
+function MoveYourItems({ path, onMoved }: { path: string; onMoved: (message: string) => void }) {
+  const key = `cf.space.moveItems.hidden:${path}`;
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(key) === "1"; } catch { return false; } });
+  const [data, setData] = useState<{ items: MoveSuggestion[]; total: number } | null>(null);
+  const [error, setError] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [moveError, setMoveError] = useState("");
+  const [open, setOpen] = useState(false);
+  const load = () => api.get<{ items: MoveSuggestion[]; total: number }>(`/spaces/${enc(path)}/move-suggestions`)
+    .then((r) => { setData(r); setError(""); setPicked(new Set()); }, (e: Error) => setError(e.message));
+  useEffect(() => { if (!hidden) void load(); }, [path, hidden]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (hidden) return null;
+  if (error) return <div className="mt-6"><Notice tone="error">Couldn't look for items to move: {error} <Button variant="plain" className="ml-1 underline" onClick={() => void load()}>Try again</Button></Notice></div>;
+  if (!data) return <div aria-busy aria-label="Looking for items to move" className="mt-6 h-20 rounded-lg bg-sheet" />;
+  if (!data.items.length) return null;
+  const hide = () => { setHidden(true); try { localStorage.setItem(key, "1"); } catch { /* storage off */ } };
+  const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const all = picked.size === data.items.length;
+  const move = async () => {
+    setBusy(true); setMoveError("");
+    try {
+      const r = await api.bulk({ ids: [...picked], move_to: path });
+      const waiting = r.moved.proposed, done = r.moved.done;
+      onMoved(waiting ? `${plural(waiting, "item")} will move to ${path} once you confirm in Review: more people will see ${waiting === 1 ? "it" : "them"} there.${done ? ` ${plural(done, "item")} moved now.` : ""}`
+        : `Moved ${plural(done, "item")} to ${path}.`);
+      await load();
+    } catch (e) { setMoveError((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <section aria-labelledby="mv-h" className="mt-6 rounded-lg border border-rule bg-sheet p-5" data-move-suggestions>
+      <div className="flex items-start justify-between gap-3">
+        <div><h2 id="mv-h" className="text-[17px] font-semibold">Move your existing items</h2>
+          <p className="mt-0.5 max-w-[65ch] text-sm text-graphite">{plural(data.total, "item")} in your personal space {data.total === 1 ? "looks" : "look"} as if {data.total === 1 ? "it belongs" : "they belong"} in {path}. Pick what should move: everyone in {path} will see it, so the moves wait for you to confirm in Review.</p></div>
+        <button onClick={hide} aria-label="Hide these suggestions" title="Hide" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-graphite hover:text-ink lg:h-9 lg:w-9"><X size={18} /></button>
+      </div>
+      {!open ? <Button className="mt-3" onClick={() => setOpen(true)} aria-expanded={false}>Review the {plural(data.items.length, "item")}</Button> : <>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-2">
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm sm:min-h-0"><input type="checkbox" checked={all} onChange={() => setPicked(all ? new Set() : new Set(data.items.map((i) => i.id)))} className="h-4 w-4 accent-[var(--color-iris)]" />Select all</label>
+          <span className="text-[13px] text-graphite" aria-live="polite">{picked.size} selected</span>
+        </div>
+        <ul className="max-h-[420px] divide-y divide-rule overflow-y-auto">{data.items.map((i) => (
+          <li key={i.id}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
+            <input type="checkbox" checked={picked.has(i.id)} onChange={() => toggle(i.id)} className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-iris)]" />
+            <span className="min-w-0"><span className="block text-sm">{i.text}</span>
+              <span className="block text-[12px] text-graphite">{i.record === "entity" ? RECORD_TYPE[i.type] ?? i.type : kindName(i.type)} · {spaceName(i.space)} · {i.reason}</span></span>
+          </label></li>))}</ul>
+        {data.total > data.items.length ? <p className="mt-2 text-[12px] text-graphite">Showing the first {data.items.length}. Move these, and the rest show up next.</p> : null}
+        {moveError ? <div className="mt-3"><Notice tone="error">{moveError}</Notice></div> : null}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="primary" disabled={!picked.size || busy} onClick={() => void move()}>{busy ? "Moving…" : picked.size ? `Move ${plural(picked.size, "item")} to ${path}` : "Pick items to move"}</Button>
+          <Button onClick={() => setOpen(false)}>Close</Button>
+        </div></>}
     </section>
   );
 }

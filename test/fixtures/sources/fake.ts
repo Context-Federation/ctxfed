@@ -1,4 +1,4 @@
-// Recorded GitHub and Linear answers (github.json, linear.json) served by an injectable fetch, so source tests never
+// Recorded GitHub, Linear and Twenty answers (github.json, linear.json, twenty.json) served by an injectable fetch, so source tests never
 // touch the network. The Linear fake applies the filters the profile sends (team, project, updatedAt, ids, archived),
 // as Linear's API does. Every request is recorded for assertions.
 import { readFileSync } from "node:fs";
@@ -10,8 +10,9 @@ export interface Seen { method: string; url: string; headers: Record<string, str
 export function fakeUpstreams() {
   const gh = load("github.json");
   const ln = load("linear.json");
+  const tw = load("twenty.json");
   const seen: Seen[] = [];
-  const state = { gh, ln, etag: '"e1"', ghStatus: 0 as number, lnStatus: 0 as number, lnError: "" as string, privateRepo: false, token: "github_pat_TESTONLY", linearKey: "lin_api_TESTONLY" };
+  const state = { gh, ln, tw, twentyKey: "twenty_TESTONLY_key", twStatus: 0 as number, twMetadata: true, twPage: 60, etag: '"e1"', ghStatus: 0 as number, lnStatus: 0 as number, lnError: "" as string, privateRepo: false, token: "github_pat_TESTONLY", linearKey: "lin_api_TESTONLY" };
 
   const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
@@ -88,6 +89,37 @@ export function fakeUpstreams() {
     return json({ errors: [{ message: "unknown query" }] }, 400);
   }
 
+  // Twenty's REST API: GET /rest/<objects>?limit&depth&filter&starting_after, with the filter syntax field[op]:value
+  // (gt, in, eq, is), soft-deleted records only when the filter names deletedAt, and cursor pagination.
+  function twenty(url: URL, headers: Record<string, string>): Response {
+    if (state.twStatus) return json({ statusCode: state.twStatus, messages: ["x"] }, state.twStatus);
+    if (headers.authorization !== `Bearer ${state.twentyKey}`) return json({ statusCode: 401, messages: ["Token invalid."] }, 401);
+    if (url.pathname === "/rest/metadata/objects") return state.twMetadata ? json(state.tw.metadata) : json({ statusCode: 403 }, 403);
+    const m = /^\/rest\/(\w+)$/.exec(url.pathname);
+    const rows = m ? state.tw[m[1]] as Record<string, unknown>[] | undefined : undefined;
+    if (!m || !rows) return json({ statusCode: 404 }, 404);
+    if (url.searchParams.get("depth") !== "0") return json({ statusCode: 400, messages: ["test fake expects depth=0"] }, 400);
+    const filter = url.searchParams.get("filter") ?? "";
+    const conds = [...filter.matchAll(/(\w+)\[(\w+)\]:(\[[^\]]*\]|"[^"]*"|\w+)/g)].map((c) => ({ field: c[1], op: c[2], value: JSON.parse(c[3].startsWith("[") || c[3].startsWith('"') ? c[3] : JSON.stringify(c[3])) }));
+    if (filter && conds.length === 0) return json({ statusCode: 400, messages: ["bad filter"] }, 400);
+    for (const c of conds) if (rows.length && !(c.field in rows[0])) return json({ statusCode: 400, messages: [`Unknown field ${c.field}`] }, 400);
+    const withDeleted = conds.some((c) => c.field === "deletedAt");
+    const ok = (r: Record<string, unknown>) => (withDeleted || !r.deletedAt) && conds.every((c) => {
+      const v = r[c.field];
+      if (c.op === "gt") return typeof v === "string" && v > c.value;
+      if (c.op === "in") return (c.value as string[]).includes(v as string);
+      if (c.op === "eq") return v === c.value;
+      if (c.op === "is") return c.value === "NULL" ? v == null : v != null;
+      return false;
+    });
+    const all = rows.filter(ok);
+    const limit = Math.min(Number(url.searchParams.get("limit") ?? 60), 60, state.twPage);
+    const start = url.searchParams.has("starting_after") ? Number(Buffer.from(url.searchParams.get("starting_after")!, "base64").toString()) : 0;
+    const page = all.slice(start, start + limit);
+    const end = start + page.length;
+    return json({ data: { [m[1]]: page }, pageInfo: { hasNextPage: end < all.length, startCursor: Buffer.from(String(start)).toString("base64"), endCursor: Buffer.from(String(end)).toString("base64") }, totalCount: all.length });
+  }
+
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     const headers = Object.fromEntries(Object.entries((init?.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]));
@@ -96,6 +128,7 @@ export function fakeUpstreams() {
     seen.push({ method, url: url.href, headers, ...(body ? { body } : {}) });
     if (url.hostname === "api.linear.app") return linear(headers, body);
     if (url.hostname === "api.github.com" || url.hostname === "raw.githubusercontent.com") return github(url, headers);
+    if (url.hostname === "crm.novapay.example") return twenty(url, headers);
     throw new TypeError("fetch failed: no recorded answer for " + url.hostname);
   }) as typeof fetch;
 

@@ -22,17 +22,25 @@ export function normalise(s: string): Normalised {
   return { text, invisible_removed: invisible };
 }
 
-/** Media types whose text is kept as is (after normalisation). HTML, PDF and Office files are not converted yet. */
-const TEXT_TYPES = new Set(["text/markdown", "text/x-markdown", "text/plain"]);
-const TEXT_EXT = /\.(md|markdown|mdx|txt|text)$/i;
+export type MediaType = "text/markdown" | "text/plain" | "text/html" | "application/pdf";
 
-/** The media type of an upload from its declared type and file name, or undefined when it isn't supported. */
-export function mediaType(name: string, declared?: string): "text/markdown" | "text/plain" | undefined {
-  const d = (declared ?? "").split(";")[0].trim().toLowerCase();
-  if (/\.(md|markdown|mdx)$/i.test(name) || d === "text/markdown" || d === "text/x-markdown") return "text/markdown";
-  if (/\.(txt|text)$/i.test(name) || d === "text/plain") return "text/plain";
-  if (!TEXT_EXT.test(name) && TEXT_TYPES.has(d)) return d === "text/plain" ? "text/plain" : "text/markdown";
-  return undefined;
+const BY_EXT: Record<string, MediaType> = { md: "text/markdown", markdown: "text/markdown", mdx: "text/markdown", txt: "text/plain", text: "text/plain",
+  html: "text/html", htm: "text/html", xhtml: "text/html", pdf: "application/pdf" };
+const BY_TYPE: Record<string, MediaType> = { "text/markdown": "text/markdown", "text/x-markdown": "text/markdown", "text/plain": "text/plain",
+  "text/html": "text/html", "application/xhtml+xml": "text/html", "application/pdf": "application/pdf" };
+
+/** The media type of an upload from its file name, else its declared type; undefined when it isn't supported. */
+export function mediaType(name: string, declared?: string): MediaType | undefined {
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toLowerCase();
+  if (ext && BY_EXT[ext]) return BY_EXT[ext];
+  return BY_TYPE[(declared ?? "").split(";")[0].trim().toLowerCase()];
+}
+
+/** Why a file can't be added, in words a person can act on. */
+export function unsupportedMessage(name: string): string {
+  if (/\.(docx?|pptx?|xlsx?|odt|odp|ods|rtf|pages|key|numbers)$/i.test(name))
+    return "Word, PowerPoint, Excel and other office files aren't read yet. Save it as PDF (or Markdown), then add that.";
+  return "Only Markdown (.md), plain text (.txt), HTML (.html) and PDF (.pdf) files can be added.";
 }
 
 export class ReadError extends Error {
@@ -77,7 +85,7 @@ export async function readText(stream: AsyncIterable<Uint8Array | string> | Iter
     const buf = typeof c === "string" ? Buffer.from(c, "utf8") : c;
     bytes += buf.length;
     if (bytes > opts.maxBytes) throw new ReadError("limit_exceeded", `The file is larger than ${Math.round(opts.maxBytes / 1048576)} MB.`);
-    if (buf.includes(0)) throw new ReadError("conversion_failed", "This looks like a binary file. Only Markdown and plain text can be added so far.");
+    if (buf.includes(0)) throw new ReadError("conversion_failed", "This looks like a binary file. Only Markdown, plain text, HTML and PDF files can be added.");
     hash.update(buf);
     take(decoder.decode(buf, { stream: true }), false);
   }
@@ -96,3 +104,29 @@ export function redact(text: string): { text: string; redactions: number; kinds:
 }
 
 export const sha256Hex = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+
+export interface ReadOriginal extends ReadText {
+  /** For a PDF: one text per page ("" for a page without text); `text` is then empty. */
+  pages?: string[];
+}
+
+/**
+ * Reads an upload of a supported media type (§4.1): Markdown and text as they are, HTML converted to Markdown, PDF as
+ * its text layer page by page (the PDF reader loads only when a PDF arrives). Throws ReadError with a message for people.
+ */
+export async function readOriginal(mime: MediaType, stream: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>, opts: { maxBytes: number; keepChars: number }): Promise<ReadOriginal> {
+  if (mime === "application/pdf") {
+    const { readPdf } = await import("./pdf.js");
+    const p = await readPdf(stream, opts);
+    return { text: "", pages: p.pages, cut: p.cut, bytes: p.bytes, sha256: p.sha256, invisible_removed: 0 };
+  }
+  if (mime === "text/html") {
+    // The page's source is kept up to 4 times the text limit: markup is mostly tags.
+    const r = await readText(stream, { maxBytes: opts.maxBytes, keepChars: opts.keepChars * 4 });
+    const { htmlToMarkdown } = await import("./html.js");
+    const n = normalise(htmlToMarkdown(r.text));
+    const cut = r.cut || n.text.length > opts.keepChars;
+    return { ...r, text: n.text.slice(0, opts.keepChars), cut, invisible_removed: r.invisible_removed + n.invisible_removed };
+  }
+  return readText(stream, opts);
+}

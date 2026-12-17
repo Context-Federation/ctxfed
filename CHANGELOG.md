@@ -7,6 +7,18 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Twenty CRM as a knowledge source (knowledge library spec §6.4): one document per company with its people (names and
+  job titles only), opportunities, notes and tasks, read-only over Twenty's REST API with an API key, on Twenty's
+  cloud or a self-hosted workspace. Incremental by `updatedAt` and `deletedAt` (only the documents of changed records
+  are rebuilt), a daily full listing removes deleted records, select values as labels, extra fields per object. Email
+  addresses, phone numbers and other personal fields of people are never rendered. Hosts people choose must be public
+  https (no private or metadata addresses, no redirects) unless `CF_SOURCES_PRIVATE_HOSTS=1`. In the Sources section
+  of the Knowledge page, the JSON API and `ctxfed sources add twenty <url>`.
+- PDF and HTML in the knowledge library (spec §4.1, §4.3.7): PDFs are read page by page with `unpdf` (MIT, loaded only
+  when a PDF arrives) and each passage carries the page it starts on (`page` in `search_knowledge` and `get_document`,
+  `p. 4` beside the anchor, shown in the app); scans without a text layer and password-protected PDFs are refused with
+  a message (no OCR). HTML becomes Markdown without running or fetching anything. Office files are refused with a
+  message to save them as PDF. Conformance fixture K14.
 - Draft now (knowledge library spec §9.1): on servers that draft (`serverProposals`), editors and owners can ask for
   drafts from a source or one document now, from the Sources section or the document view
   (`POST /api/v1/knowledge/sources/:id/draft`, `POST /api/v1/knowledge/documents/:id/draft`, `cf.requestDrafting`).

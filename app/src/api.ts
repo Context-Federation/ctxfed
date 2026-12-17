@@ -73,7 +73,7 @@ export interface KnowledgeSourceItem { id: string; kind: string; name: string; s
   credential: null | { account: string; scopes: string[]; owner: string }; config: Record<string, unknown>; propose: "off" | "manual" | "on_change" }
 export interface SourcesData { enabled: boolean; visible: boolean; message?: string; can_manage?: boolean; members?: number; space?: string; schedules?: number[]; server_proposals?: boolean;
   kinds: { kind: string; label: string; credential: null | { required: boolean; scopes: string[]; hint: string } }[]; sources: KnowledgeSourceItem[] }
-export interface KnowledgeChunk { anchor: string; heading_path: string[]; hash: string; tokens: number; text: string }
+export interface KnowledgeChunk { anchor: string; heading_path: string[]; hash: string; tokens: number; text: string; page?: number }
 
 export interface SessionInfo {
   id: string; title: string | null; summary?: string | null; created_at: string; updated_at: string; space: string;

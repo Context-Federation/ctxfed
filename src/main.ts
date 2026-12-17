@@ -36,15 +36,16 @@ Usage:
 
 Knowledge library (long documents per space, read by AI tools with search_knowledge and get_document):
   ctxfed knowledge import <file|folder> --space <path> [--mirror]
-                                        Add Markdown and text files (PDF and HTML aren't read yet); only changed
-                                        files are stored again. --mirror: also delete uploads no longer in the folder
+                                        Add Markdown, text, HTML and PDF files (Office files: save as PDF first); only
+                                        changed files are stored again. --mirror: also delete uploads no longer in the folder
   ctxfed knowledge list [--space <path>]
   ctxfed knowledge delete <doc_id>
   ctxfed sources add github <owner/repo> --space <path> [--ref main] [--include "docs/**/*.md,README*"] [--every 360] [--token]
   ctxfed sources add linear --team ENG [--project <name>] --space <path> [--every 360]
-                                        Keep a space's documents in step with a repository or Linear (read-only).
-                                        --token asks for a read-only token for a private repo; Linear always asks
-                                        for an API key. Needs CF_SOURCES_KEY (32 bytes, base64: openssl rand -base64 32)
+  ctxfed sources add twenty <https://crm.example.com> --space <path> [--objects company,person,opportunity,note,task]
+                                        Keep a space's documents in step with a repository, Linear or Twenty CRM (read-only).
+                                        --token asks for a read-only token for a private repo; Linear and Twenty
+                                        always ask for an API key. Needs CF_SOURCES_KEY (32 bytes, base64: openssl rand -base64 32)
   ctxfed sources list [--space <path>]  Sources, their state, last sync and last error
   ctxfed sources sync <src_id>          Sync now and print the run report
   ctxfed sources remove <src_id>        Remove a source with its documents and saved credential

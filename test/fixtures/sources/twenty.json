@@ -1,0 +1,57 @@
+{
+  "metadata": { "data": { "objects": [
+    { "nameSingular": "opportunity", "fields": [
+      { "name": "stage", "options": [ { "value": "NEW", "label": "Lead" }, { "value": "PROPOSAL", "label": "Offer sent" }, { "value": "DESIGN_PARTNER", "label": "Design partner (free)" }, { "value": "CUSTOMER", "label": "Customer" } ] },
+      { "name": "name", "options": null } ] },
+    { "nameSingular": "task", "fields": [
+      { "name": "status", "options": [ { "value": "TODO", "label": "To do" }, { "value": "IN_PROGRESS", "label": "In progress" }, { "value": "DONE", "label": "Done" } ] } ] },
+    { "nameSingular": "workspaceMember", "fields": [] }
+  ] } },
+  "companies": [
+    { "id": "c0000000-0000-4000-8000-000000000001", "name": "Acme Legal", "domainName": { "primaryLinkUrl": "https://acme-legal.example", "primaryLinkLabel": "" },
+      "employees": 40, "address": { "addressStreet1": "1 Fleet Street", "addressCity": "London", "addressCountry": "United Kingdom" }, "idealCustomerProfile": true,
+      "annualRecurringRevenue": { "amountMicros": null, "currencyCode": "GBP" }, "tier": "GOLD", "linkedinLink": { "primaryLinkUrl": "https://linkedin.example/acme" },
+      "createdAt": "2026-11-01T09:00:00.000Z", "updatedAt": "2026-12-01T09:00:00.000Z", "deletedAt": null },
+    { "id": "c0000000-0000-4000-8000-000000000002", "name": "Birch & Co", "domainName": { "primaryLinkUrl": "" }, "employees": null, "address": null,
+      "idealCustomerProfile": false, "createdAt": "2026-11-02T09:00:00.000Z", "updatedAt": "2026-12-02T09:00:00.000Z", "deletedAt": null }
+  ],
+  "people": [
+    { "id": "p0000000-0000-4000-8000-000000000001", "name": { "firstName": "Jane", "lastName": "Doe" }, "jobTitle": "Managing Partner",
+      "emails": { "primaryEmail": "jane.doe@acme-legal.example", "additionalEmails": [] }, "phones": { "primaryPhoneNumber": "7700900123", "primaryPhoneCallingCode": "+44" },
+      "city": "Bristol", "companyId": "c0000000-0000-4000-8000-000000000001", "createdAt": "2026-11-01T10:00:00.000Z", "updatedAt": "2026-12-01T10:00:00.000Z", "deletedAt": null },
+    { "id": "p0000000-0000-4000-8000-000000000002", "name": { "firstName": "Tom", "lastName": "Lee" }, "jobTitle": "Head of Operations",
+      "emails": { "primaryEmail": "tom@birch.example" }, "phones": { "primaryPhoneNumber": "" }, "companyId": "c0000000-0000-4000-8000-000000000002",
+      "createdAt": "2026-11-02T10:00:00.000Z", "updatedAt": "2026-12-02T10:00:00.000Z", "deletedAt": null },
+    { "id": "p0000000-0000-4000-8000-000000000003", "name": { "firstName": "Free", "lastName": "Agent" }, "jobTitle": "Consultant",
+      "emails": { "primaryEmail": "free@agent.example" }, "companyId": null, "createdAt": "2026-11-03T10:00:00.000Z", "updatedAt": "2026-12-03T10:00:00.000Z", "deletedAt": null }
+  ],
+  "opportunities": [
+    { "id": "o0000000-0000-4000-8000-000000000001", "name": "Acme pilot", "stage": "DESIGN_PARTNER", "amount": { "amountMicros": 12000000000, "currencyCode": "GBP" },
+      "closeDate": "2027-01-31T00:00:00.000Z", "companyId": "c0000000-0000-4000-8000-000000000001", "pointOfContactId": "p0000000-0000-4000-8000-000000000001",
+      "createdAt": "2026-11-05T09:00:00.000Z", "updatedAt": "2026-12-05T09:00:00.000Z", "deletedAt": null },
+    { "id": "o0000000-0000-4000-8000-000000000002", "name": "Conference sponsorship", "stage": "NEW", "amount": { "amountMicros": null, "currencyCode": "EUR" },
+      "closeDate": null, "companyId": null, "pointOfContactId": null, "createdAt": "2026-11-06T09:00:00.000Z", "updatedAt": "2026-12-06T09:00:00.000Z", "deletedAt": null }
+  ],
+  "notes": [
+    { "id": "n0000000-0000-4000-8000-000000000001", "title": "Kick-off call", "bodyV2": { "markdown": "Jane wants contract review first. Call her on +44 7700 900123.", "blocknote": "[]" },
+      "createdAt": "2026-12-03T09:00:00.000Z", "updatedAt": "2026-12-03T09:00:00.000Z", "deletedAt": null },
+    { "id": "n0000000-0000-4000-8000-000000000002", "title": "Intro", "bodyV2": { "markdown": "Met Tom at the legal tech meetup.", "blocknote": "[]" },
+      "createdAt": "2026-12-04T09:00:00.000Z", "updatedAt": "2026-12-04T09:00:00.000Z", "deletedAt": null },
+    { "id": "n0000000-0000-4000-8000-000000000003", "title": "Pricing idea", "bodyV2": { "markdown": "Per-seat pricing for small firms.", "blocknote": "[]" },
+      "createdAt": "2026-12-05T09:00:00.000Z", "updatedAt": "2026-12-05T09:00:00.000Z", "deletedAt": null }
+  ],
+  "noteTargets": [
+    { "id": "nt000000-0000-4000-8000-000000000001", "noteId": "n0000000-0000-4000-8000-000000000001", "targetOpportunityId": "o0000000-0000-4000-8000-000000000001", "targetCompanyId": null, "targetPersonId": null,
+      "createdAt": "2026-12-03T09:00:00.000Z", "updatedAt": "2026-12-03T09:00:00.000Z", "deletedAt": null },
+    { "id": "nt000000-0000-4000-8000-000000000002", "noteId": "n0000000-0000-4000-8000-000000000002", "targetPersonId": "p0000000-0000-4000-8000-000000000002", "targetCompanyId": null, "targetOpportunityId": null,
+      "createdAt": "2026-12-04T09:00:00.000Z", "updatedAt": "2026-12-04T09:00:00.000Z", "deletedAt": null }
+  ],
+  "tasks": [
+    { "id": "t0000000-0000-4000-8000-000000000001", "title": "Send the DPA", "bodyV2": { "markdown": "Use the 2026 template." }, "status": "DONE", "dueAt": "2026-12-10T17:00:00.000Z",
+      "createdAt": "2026-12-03T11:00:00.000Z", "updatedAt": "2026-12-08T11:00:00.000Z", "deletedAt": null }
+  ],
+  "taskTargets": [
+    { "id": "tt000000-0000-4000-8000-000000000001", "taskId": "t0000000-0000-4000-8000-000000000001", "targetCompanyId": "c0000000-0000-4000-8000-000000000001", "targetPersonId": null, "targetOpportunityId": null,
+      "createdAt": "2026-12-03T11:00:00.000Z", "updatedAt": "2026-12-03T11:00:00.000Z", "deletedAt": null }
+  ]
+}

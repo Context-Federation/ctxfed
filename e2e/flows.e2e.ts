@@ -2,6 +2,7 @@
 import { expect, signIn, test } from "./fixtures";
 import { sourcesFromEnv } from "../dist/knowledge/sources.js";
 import { fakeUpstreams } from "../test/fixtures/sources/fake";
+import { makePdf } from "../test/fixtures/pdf";
 
 const SOURCES_KEY = Buffer.alloc(32, 7).toString("base64");
 
@@ -290,6 +291,22 @@ test.describe("knowledge", () => {
     await expect(app.getByRole("button", { name: /^on call/i })).toHaveCount(0);
   });
 
+  test("a PDF is read page by page, each passage shows its page; a scan is refused with the reason", async ({ app, world }) => {
+    await app.goto(`${world.base}/app/knowledge?space=novapay`);
+    await app.getByLabel("Files").setInputFiles({ name: "expense-policy.pdf", mimeType: "application/pdf",
+      buffer: makePdf([["# Expense policy", "This policy covers travel and equipment."], null, ["## Refunds", "Approved expenses are refunded within 14 days."]]) });
+    await app.getByRole("button", { name: "Add files" }).click();
+    await expect(app.getByRole("status")).toContainText("expense-policy.pdf: Added.");
+    await app.getByRole("button", { name: /^expense policy/i }).click();
+    const sheet = app.getByRole("dialog");
+    await expect(sheet.getByText("Approved expenses are refunded within 14 days.")).toBeVisible();
+    await expect(sheet.getByText(/c2 · page 3 · Expense policy \/ Refunds/)).toBeVisible();
+    await app.keyboard.press("Escape");
+    await app.getByLabel("Files").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: makePdf([null]) });
+    await app.getByRole("button", { name: "Add files" }).click();
+    await expect(app.getByText(/no text layer.*OCR/).first()).toBeVisible();
+  });
+
   test("a reader of a space can read its documents but not add any", async ({ page, world }) => {
     world.cf.store.setMember(world.cf.store.spaces().find((s) => s.slug === "novapay")!.id, "rob", "reader");
     await signIn(page, world.base, "rob");
@@ -327,6 +344,30 @@ test.describe("knowledge sources", () => {
     await app.getByRole("button", { name: "Remove source" }).click();
     await expect(app.getByRole("status")).toContainText("Removed, with its 6 documents");
     await expect(app.getByRole("button", { name: /^RFC 0001: Ledger/ })).toHaveCount(0);
+  });
+
+  test("an owner connects Twenty CRM: one document per company, people by name and job title only", async ({ app, world }) => {
+    const up = fakeUpstreams();
+    sourcesFromEnv(world.cf, { fetch: up.fetch }, { CF_SOURCES_KEY: SOURCES_KEY });
+    await app.goto(`${world.base}/app/knowledge?space=novapay`);
+    const sources = app.getByRole("region", { name: "Sources" });
+    await sources.getByRole("button", { name: "Connect a source" }).click();
+    await sources.getByLabel("Kind").selectOption("twenty");
+    await sources.getByRole("button", { name: "Connect source" }).click();
+    await expect(sources.getByRole("alert")).toContainText("Enter the workspace's address and an API key");
+    await sources.getByLabel("Workspace address").fill("https://crm.novapay.example");
+    await sources.getByLabel("Tasks").uncheck();
+    await sources.getByLabel("API key").fill(up.state.twentyKey);
+    await sources.getByRole("button", { name: "Connect source" }).click();
+    await expect(app.getByRole("status")).toContainText("Connected.");
+    await expect(sources.getByText("4 documents")).toBeVisible();
+    await expect(sources.getByText(/Twenty: crm.novapay.example; company, person, opportunity, note/)).toBeVisible();
+    await app.getByRole("button", { name: /^Acme Legal/ }).click();
+    const sheet = app.getByRole("dialog");
+    await expect(sheet.getByText(/Jane Doe, Managing Partner/)).toBeVisible();
+    await expect(sheet.getByText(/Send the DPA/)).toHaveCount(0);
+    await expect(sheet.getByText(/jane\.doe@/)).toHaveCount(0);
+    await expect(sheet.getByRole("link", { name: "Open in Twenty" })).toHaveAttribute("href", "https://crm.novapay.example/object/company/c0000000-0000-4000-8000-000000000001");
   });
 
   test("an editor runs sources but can't connect one; a reader doesn't see them; without a key they're off", async ({ page, world }) => {

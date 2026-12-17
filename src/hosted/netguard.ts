@@ -28,7 +28,7 @@ export function isPublicAddress(address: string): boolean {
   return !blocked.check(address, family === 4 ? "ipv4" : "ipv6");
 }
 
-export class BlockedAddressError extends Error {}
+export class BlockedAddressError extends Error { override name = "BlockedAddressError"; }
 
 type LookupCb = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
 
@@ -75,3 +75,39 @@ export function guardedGetText(url: string, opts: { timeoutMs?: number; maxBytes
     req.end();
   });
 }
+
+/**
+ * A fetch for hosts a person chose (a self-hosted CRM's URL, Knowledge Library §6.4): https only, public addresses only
+ * (checked on the address connected to), no redirects (a 3xx comes back as it is). The body streams, so callers bound it.
+ */
+export const guardedFetch = (async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+  const u = new URL(typeof input === "string" || input instanceof URL ? String(input) : input.url);
+  if (u.protocol !== "https:") throw new BlockedAddressError("Only https addresses can be used");
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host) && !isPublicAddress(host)) throw new BlockedAddressError(`${host} is not a public address`);
+  const headers: Record<string, string> = {};
+  new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
+  const signal = init.signal ?? undefined;
+  if (signal?.aborted) throw signal.reason ?? new Error("aborted");
+  return new Promise<Response>((resolve, reject) => {
+    const req = request(u, { method: init.method ?? "GET", lookup: guardedLookup as never, headers, signal }, (res) => {
+      const out = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) out.set(k, Array.isArray(v) ? v.join(", ") : String(v));
+      const status = res.statusCode ?? 0;
+      const empty = status === 204 || status === 304 || (init.method ?? "GET") === "HEAD";
+      if (empty) res.resume();
+      const body = empty ? null : new ReadableStream<Uint8Array>({
+        start(c) {
+          res.on("data", (b: Buffer) => c.enqueue(new Uint8Array(b.buffer, b.byteOffset, b.byteLength)));
+          res.on("end", () => c.close());
+          res.on("error", (e) => c.error(e));
+        },
+        cancel() { res.destroy(); },
+      });
+      resolve(new Response(body, { status: status < 200 || status > 599 ? 502 : status, headers: out }));
+    });
+    req.on("error", reject);
+    if (typeof init.body === "string") req.write(init.body);
+    req.end();
+  });
+}) as typeof fetch;

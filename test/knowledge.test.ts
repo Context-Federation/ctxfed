@@ -274,7 +274,10 @@ describe("imports (§6.1)", () => {
     expect(upBody).toMatchObject({ ok: true, change: "added", redactions: 1 });
     expect(upBody.message).toContain("rotate");
     expect(await (await put(sarah, s.csrf, "deploy.md", RUNBOOK + "Token: AKIAIOSFODNN7EXAMPLE\n")).json()).toMatchObject({ change: "unchanged" });
-    expect((await put(sarah, s.csrf, "slides.pdf", "%PDF-1.7")).status).toBe(403);
+    const office = await put(sarah, s.csrf, "slides.pptx", "PK");
+    expect(office.status).toBe(403);
+    expect((await office.json() as { message: string }).message).toMatch(/save it as PDF/i);
+    expect((await put(sarah, s.csrf, "broken.pdf", "%PDF-1.7")).status).toBe(400);
     expect((await put(rob, r.csrf, "x.md", "# x")).status).toBe(403);
     const json = await fetch(`${base}/api/v1/knowledge/documents`, { method: "POST", headers: { cookie: sarah, "x-csrf-token": s.csrf, "content-type": "application/json" },
       body: JSON.stringify({ space: "acme", name: "notes/team.txt", text: "Team notes about the offsite." }) });

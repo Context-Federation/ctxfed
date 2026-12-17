@@ -9,6 +9,8 @@ import { createHostedApp } from "../src/hosted/server.js";
 import { EncryptedCredentialStore, parseSourcesKey, sourcesKeyFromEnv } from "../src/knowledge/credentials.js";
 import { globRegExp, matchesAny } from "../src/knowledge/glob.js";
 import { parseRepo } from "../src/knowledge/profiles/github.js";
+import { parseBaseUrl } from "../src/knowledge/profiles/twenty.js";
+import { guardedFetch } from "../src/hosted/netguard.js";
 import { sourcesFromEnv } from "../src/knowledge/sources.js";
 import { CFError, type Connection } from "../src/types.js";
 import { fakeUpstreams } from "./fixtures/sources/fake.js";
@@ -289,7 +291,7 @@ describe("the runner and who may do what (§3.4, §7.2, §7.4, §7.5)", () => {
     await sources.idle();
     expect(ops).toEqual(["add:linear", "add:github", "run:github"]);
     const r = await cf.readResource(conn("sarah", ["novapay"]), "cf://server");
-    expect(JSON.parse(r.text)["dev.contextfederation/context"].knowledge.source_kinds).toEqual(["upload", "github", "linear"]);
+    expect(JSON.parse(r.text)["dev.contextfederation/context"].knowledge.source_kinds).toEqual(["upload", "github", "linear", "twenty"]);
   });
 
   it("documents from sources are found by search_knowledge with their source", async () => {
@@ -299,6 +301,158 @@ describe("the runner and who may do what (§3.4, §7.2, §7.4, §7.5)", () => {
     const r = await cf.callTool(conn("mia", ["novapay"]), "search_knowledge", { query: "double-entry ledger" });
     const hit = (r.structuredContent as { results: { document: { title: string; source: { kind: string; url: string } } }[] }).results[0];
     expect(hit.document).toMatchObject({ title: "RFC 0001: Ledger", source: { kind: "github", url: "https://github.com/novapay/expense-api/blob/main/rfc/0001-ledger.md" } });
+  });
+});
+
+describe("twenty profile (§6.4)", () => {
+  const C1 = "c0000000-0000-4000-8000-000000000001", C2 = "c0000000-0000-4000-8000-000000000002";
+  const O2 = "o0000000-0000-4000-8000-000000000002", N3 = "n0000000-0000-4000-8000-000000000003";
+  const BASE = "https://crm.novapay.example";
+  const add = (sources: ReturnType<typeof world>["sources"], up: ReturnType<typeof world>["up"], config: Record<string, unknown> = {}) =>
+    sources.add("sarah", { space: "novapay", kind: "twenty", config: { base_url: "crm.novapay.example/settings", ...config }, secret: up.state.twentyKey });
+  const textOf = (cf: CF, source: string, item: string) => {
+    const d = docsOf(cf, source).find((x) => x.source.item_id === item);
+    return d ? cf.knowledge.chunks(d.id).map((c) => c.text).join("") : undefined;
+  };
+
+  it("checks the config and the key before connecting", async () => {
+    const { up, sources } = world();
+    expect(parseBaseUrl("crm.queri.law")).toBe("https://crm.queri.law");
+    expect(parseBaseUrl("https://crm.example.com/objects/companies?x=1")).toBeUndefined();
+    expect(parseBaseUrl("ftp://crm.example.com")).toBeUndefined();
+    await expect(sources.add("sarah", { space: "novapay", kind: "twenty", config: { base_url: BASE } })).rejects.toThrow(/needs a credential/);
+    await expect(sources.add("sarah", { space: "novapay", kind: "twenty", config: { base_url: BASE }, secret: "wrong" })).rejects.toThrow(/refused the API key/);
+    await expect(add(sources, up, { objects: ["person", "note"] })).rejects.toThrow(/must include company/);
+    await expect(add(sources, up, { objects: ["company", "invoice"] })).rejects.toThrow(/any of company/);
+    await expect(add(sources, up, { fields: { company: ["ok", "bad name"] } })).rejects.toThrow(/valid entry/);
+  });
+
+  it("writes one document per company with its people, opportunities, notes and tasks, and never emails or phone numbers", async () => {
+    const { cf, up, sources } = world();
+    up.state.twPage = 1;                                    // one record per page: pagination is followed
+    const v = await add(sources, up, { fields: { company: ["tier", "linkedinLink"], person: ["emails", "city"] } });
+    expect(v).toMatchObject({ kind: "twenty", name: "Twenty crm.novapay.example", config: { base_url: BASE, objects: ["company", "person", "opportunity", "note", "task"] },
+      credential: { kind: "api_key", account: "crm.novapay.example (Twenty)" } });
+    await sources.idle();
+    const run = cf.knowledge.runs(v.id)[0];
+    expect(run).toMatchObject({ outcome: "ok", full_listing: true, counts: { added: 4 } });
+    expect(docsOf(cf, v.id).map((d) => d.source.item_id).sort()).toEqual([`company:${C1}`, `company:${C2}`, `note:${N3}`, `opportunity:${O2}`]);
+    const acme = textOf(cf, v.id, `company:${C1}`)!;
+    expect(acme).toBe(`# Acme Legal
+
+- Website: https://acme-legal.example
+- Employees: 40
+- Location: London, United Kingdom
+- Ideal customer profile: yes
+- Tier: Gold
+
+## People
+
+- Jane Doe, Managing Partner
+
+## Opportunities
+
+### Acme pilot
+
+- Stage: Design partner (free)
+- Amount: 12,000 GBP
+- Close date: 2027-01-31
+- Point of contact: Jane Doe
+
+## Notes
+
+### Kick-off call, 2026-12-03
+
+About: Acme pilot
+
+Jane wants contract review first. Call her on +44 7700 900123.
+
+## Tasks
+
+### Send the DPA (Done, due 2026-12-10)
+
+Use the 2026 template.
+`);
+    for (const t of ["jane.doe@", "7700900123", "Bristol", "Fleet Street", "linkedin.example"]) expect(acme).not.toContain(t);
+    const doc = docsOf(cf, v.id).find((d) => d.source.item_id === `company:${C1}`)!;
+    expect(doc).toMatchObject({ title: "Acme Legal", mime: "text/markdown", source: { url: `${BASE}/object/company/${C1}`, updated_at_source: "2026-12-08T11:00:00.000Z" } });
+    expect(doc.source.version).toMatch(/^sha256:[0-9a-f]{16}$/);
+    expect(textOf(cf, v.id, `company:${C2}`)).toContain("## People\n\n- Tom Lee, Head of Operations\n\n## Notes\n\n### Intro, 2026-12-04\n\nAbout: Tom Lee\n\nMet Tom");
+    expect(textOf(cf, v.id, `opportunity:${O2}`)).toBe("# Conference sponsorship\n\n- Stage: Lead\n");
+    expect(JSON.stringify(docsOf(cf, v.id))).not.toContain("Free Agent");   // people without a company aren't imported
+    expect(up.seen.filter((x) => x.url.startsWith(BASE)).every((x) => x.method === "GET" && x.headers.authorization === `Bearer ${up.state.twentyKey}`)).toBe(true);
+    expect(up.seen.some((x) => x.url.includes("starting_after="))).toBe(true);
+  });
+
+  it("syncs incrementally: only documents with changed records are fetched again; moves and soft deletes are followed", async () => {
+    const { cf, up, sources } = world();
+    const v = await add(sources, up);
+    await sources.idle();
+    const ids = Object.fromEntries(docsOf(cf, v.id).map((d) => [d.source.item_id, d.id]));
+    let before = up.seen.length;
+    const quiet = await sources.syncNow("sarah", v.id, { wait: true });
+    expect(quiet).toMatchObject({ outcome: "ok", full_listing: false, counts: { added: 0, updated: 0, removed: 0 } });
+    expect(up.seen.length - before).toBe(15);                          // metadata, then changed and deleted per object
+    expect(up.seen.slice(before).every((x) => x.url.includes("/rest/metadata/") || decodeURIComponent(x.url).includes('[gt]:"2026-12-08T11:00:00.000Z"'))).toBe(true);
+
+    // A note edited, a loose note linked to Birch, the loose opportunity deleted.
+    const tw = up.state.tw;
+    tw.notes[1].bodyV2.markdown = "Met Tom at the meetup. He runs a team of six.";
+    tw.notes[1].updatedAt = "2026-12-10T09:00:00.000Z";
+    tw.noteTargets.push({ id: "nt000000-0000-4000-8000-000000000003", noteId: N3, targetCompanyId: C2, targetPersonId: null, targetOpportunityId: null,
+      createdAt: "2026-12-11T09:00:00.000Z", updatedAt: "2026-12-11T09:00:00.000Z", deletedAt: null });
+    tw.opportunities[1].deletedAt = "2026-12-12T09:00:00.000Z";
+    before = up.seen.length;
+    const r = await sources.syncNow("sarah", v.id, { wait: true });
+    expect(r!.counts).toMatchObject({ updated: 1, removed: 2, added: 0 });
+    expect(r!.documents.filter((d) => d.change === "removed").map((d) => d.item_id).sort()).toEqual([`note:${N3}`, `opportunity:${O2}`]);
+    const birch = textOf(cf, v.id, `company:${C2}`)!;
+    expect(birch).toContain("He runs a team of six.");
+    expect(birch).toContain("### Pricing idea, 2026-12-05");
+    expect(docsOf(cf, v.id).find((d) => d.source.item_id === `company:${C2}`)!.id).toBe(ids[`company:${C2}`]);
+    expect(up.seen.slice(before).some((x) => decodeURIComponent(x.url).includes(C1) && x.url.includes("/rest/companies"))).toBe(false);   // Acme untouched
+
+    // Nothing changed: the next run fetches nothing more and keeps everything.
+    expect((await sources.syncNow("sarah", v.id, { wait: true }))!.counts).toMatchObject({ updated: 0, removed: 0 });
+  });
+
+  it("a daily full listing removes companies deleted for good; leaving out people leaves out points of contact too", async () => {
+    const { cf, up, sources } = world();
+    const v = await add(sources, up, { objects: ["company", "opportunity", "note", "task"] });
+    await sources.idle();
+    const acme = textOf(cf, v.id, `company:${C1}`)!;
+    for (const t of ["Jane Doe", "Point of contact", "## People"]) expect(acme).not.toContain(t);
+    up.state.tw.companies = up.state.tw.companies.filter((c: { id: string }) => c.id !== C2);
+    const cur = cf.knowledge.cursor(v.id) as { p: unknown; full_at: string };
+    cf.knowledge.setCursor(v.id, { ...cur, full_at: "2020-01-01T00:00:00.000Z" });
+    const r = await sources.syncNow("sarah", v.id, { wait: true });
+    expect(r).toMatchObject({ full_listing: true, counts: { removed: 1 } });
+    expect(docsOf(cf, v.id).map((d) => d.source.item_id)).not.toContain(`company:${C2}`);
+  });
+
+  it("shows select values as words when the key can't read metadata, and stops on a revoked key", async () => {
+    const { cf, up, sources } = world();
+    up.state.twMetadata = false;
+    const v = await add(sources, up);
+    await sources.idle();
+    expect(textOf(cf, v.id, `company:${C1}`)).toContain("- Stage: Design partner\n");
+    up.state.twentyKey = "rotated";
+    const r = await sources.syncNow("sarah", v.id, { wait: true });
+    expect(r).toMatchObject({ outcome: "failed", errors: [{ code: "source_auth" }] });
+    expect(cf.knowledge.source(v.id)!.state).toBe("error");
+    expect(docsOf(cf, v.id)).toHaveLength(4);
+  });
+
+  it("refuses private, loopback and plain http hosts when people choose the host", async () => {
+    await expect(guardedFetch("https://127.0.0.1/rest/companies")).rejects.toThrow(/not a public address/);
+    await expect(guardedFetch("https://[::1]/")).rejects.toThrow(/not a public address/);
+    await expect(guardedFetch("http://crm.example.com/")).rejects.toThrow(/https/);
+    await expect(guardedFetch("https://localhost/")).rejects.toThrow(/non-public/);
+    const cf = new CF();
+    addUser(cf, "sarah", "Sarah Chen");
+    createSharedSpace(cf, { path: "novapay", owner: "sarah" });
+    const sources = sourcesFromEnv(cf, {}, { CF_SOURCES_KEY: KEY })!;
+    await expect(sources.add("sarah", { space: "novapay", kind: "twenty", config: { base_url: "http://169.254.169.254" }, secret: "k" })).rejects.toThrow(/private or local address/);
   });
 });
 
@@ -319,7 +473,7 @@ describe("web API", () => {
       const call = (cookie: string, token: string, method: string, path: string, body?: unknown) =>
         fetch(`${base}/api/v1${path}`, { method, headers: { cookie, "x-csrf-token": token, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
       const list = await (await call(sarah, s, "GET", "/knowledge/sources?space=novapay")).json();
-      expect(list).toMatchObject({ enabled: true, visible: true, can_manage: true, members: 3, sources: [], kinds: [{ kind: "github" }, { kind: "linear", credential: { required: true } }] });
+      expect(list).toMatchObject({ enabled: true, visible: true, can_manage: true, members: 3, sources: [], kinds: [{ kind: "github" }, { kind: "linear", credential: { required: true } }, { kind: "twenty", label: "Twenty CRM", credential: { required: true } }] });
       expect((await call(rob, r, "POST", "/knowledge/sources", { space: "novapay", kind: "linear", config: { teams: ["ENG"] }, secret: up.state.linearKey })).status).toBe(403);
       const add = await call(sarah, s, "POST", "/knowledge/sources", { space: "novapay", kind: "linear", config: { teams: ["ENG"] }, secret: up.state.linearKey, every_minutes: 60 });
       expect(add.status).toBe(201);
@@ -367,6 +521,20 @@ describe("ctxfed sources", () => {
       await expect(sourcesCommand(cf, "rob", ["remove", id], {}, async () => "")).rejects.toThrow(/Only owners/);
       await sourcesCommand(cf, "sarah", ["remove", id], {}, async () => "");
       expect(out.at(-1)).toContain("with its 4 documents");
+      expect(out.join("\n")).not.toContain("TESTONLY");
+    } finally { spy.mockRestore(); }
+  });
+
+  it("connects Twenty from the terminal, asking for the key", async () => {
+    const { sourcesCommand } = await import("../src/knowledge/sources-cli.js");
+    const { cf, up } = world();
+    const out: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((s) => { out.push(String(s)); });
+    try {
+      const asked: string[] = [];
+      await sourcesCommand(cf, "sarah", ["add", "twenty", "https://crm.novapay.example"], { space: "novapay", objects: "company,opportunity" }, async (what) => { asked.push(what); return up.state.twentyKey; });
+      expect(asked[0]).toMatch(/^Twenty API key/);
+      expect(out.join("\n")).toMatch(/Connected Twenty crm.novapay.example \(src_\w+\) to novapay: crm.novapay.example; company, opportunity[\s\S]*3 added/);
       expect(out.join("\n")).not.toContain("TESTONLY");
     } finally { spy.mockRestore(); }
   });

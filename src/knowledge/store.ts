@@ -11,7 +11,7 @@ import { normText, nowIso } from "../util.js";
 import { monotonicFactory } from "ulid";
 import { chunkText } from "./chunk.js";
 import { normalise, redact, sha256Hex } from "./normalise.js";
-import { type Change, KNOWLEDGE_LIMITS, SourceError, type KnowledgeDocument, type KnowledgeSource, type RunReport, type SemanticRanker,
+import { type Change, KNOWLEDGE_LIMITS, PAGE_STARTS, PAGES_WITHOUT_TEXT, SourceError, type KnowledgeDocument, type KnowledgeSource, type RunReport, type SemanticRanker,
          type StoredChunk, type UpstreamItem, type KnowledgeChange } from "./types.js";
 
 const ulid = monotonicFactory();
@@ -293,6 +293,8 @@ export class Knowledge {
       return { change: "removed", id: existing.id };
     }
     if (existing && item.version !== undefined && existing.source.version === item.version) return { change: "unchanged", id: existing.id };
+    const paged = Array.isArray(item.pages) ? joinPages(item.pages) : undefined;
+    if (paged) item = { ...item, text: paged.text };
     if (typeof item.text !== "string") throw new Error("no text");
     const L = this.limits;
     const n = normalise(item.text);
@@ -305,7 +307,7 @@ export class Knowledge {
       if (count >= L.max_documents_per_source) throw new CFError("limit_exceeded", `This source already has ${L.max_documents_per_source} documents`);
     }
     // Redact before anything is chunked, indexed or stored (§4.2), then cut at the last chunk boundary that fits (§4.4).
-    const red = redact(n.text);
+    const red = paged ? { text: n.text, redactions: paged.redactions, kinds: paged.kinds } : redact(n.text);
     let chunks = chunkText(red.text, L.max_chunk_tokens);
     let truncated = !!item.cut;
     const keep = chunks.findIndex((c) => c.end > L.max_document_chars);
@@ -316,7 +318,7 @@ export class Knowledge {
 
     const now = nowIso();
     const user = this.store.user(by);
-    const invisible = (item.invisible_removed ?? 0) + n.invisible_removed;
+    const invisible = (item.invisible_removed ?? 0) + n.invisible_removed + (paged?.invisible ?? 0);
     const author = item.author ?? (src.kind === "upload" ? { name: authorName ?? user?.label ?? by } : undefined);
     const doc: KnowledgeDocument = {
       id: existing?.id ?? knowledgeId("doc"), space: src.space,
@@ -331,6 +333,11 @@ export class Knowledge {
       extensions: { ...(existing?.extensions ?? {}), ...(invisible ? { "dev.contextfederation/invisible_removed": invisible } : {}) },
     };
     if (!invisible) delete doc.extensions["dev.contextfederation/invisible_removed"];
+    delete doc.extensions[PAGE_STARTS]; delete doc.extensions[PAGES_WITHOUT_TEXT];
+    if (paged) {
+      doc.extensions[PAGE_STARTS] = paged.starts.filter(([, at]) => at < doc.chars);
+      if (paged.without) doc.extensions[PAGES_WITHOUT_TEXT] = paged.without;
+    }
     const heading = (path: string[]) => [doc.title, ...path].join(" / ");
     // Text, chunks and index entries change together, so a reader never sees two versions mixed (§7.2).
     this.store.tx(() => {
@@ -344,4 +351,28 @@ export class Knowledge {
     });
     return { change: existing ? "updated" : "added", id: doc.id, redactions: red.redactions };
   }
+}
+
+/**
+ * The text of a paged original (§4.1): each page normalised and redacted on its own, so the offsets where pages start
+ * stay true after the whole text is normalised and redacted again (both are no-ops then); pages without text are
+ * skipped but keep their numbers (§4.3.7).
+ */
+export function joinPages(pages: string[]) {
+  const parts: string[] = [];
+  const starts: [number, number][] = [];
+  let at = 0, redactions = 0, invisible = 0, without = 0;
+  const kinds = new Set<string>();
+  pages.forEach((raw, i) => {
+    const n = normalise(String(raw ?? ""));
+    invisible += n.invisible_removed;
+    const r = redact(n.text.replace(/^\s*\n/, "").replace(/\s+$/, ""));
+    if (!r.text.trim()) { without++; return; }
+    redactions += r.redactions; r.kinds.forEach((x) => kinds.add(x));
+    if (parts.length) at += 2;                                   // the blank line between pages
+    starts.push([i + 1, at]);
+    parts.push(r.text);
+    at += [...r.text].length;
+  });
+  return { text: parts.length ? parts.join("\n\n") + "\n" : "", starts, without, redactions, kinds: [...kinds].sort(), invisible };
 }

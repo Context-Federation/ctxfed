@@ -10,7 +10,7 @@ import { fold, stem } from "../text.js";
 import { CFError } from "../types.js";
 import { cutAtSentence, estimateTokens, oneLine } from "../util.js";
 import type { Knowledge } from "./store.js";
-import type { KnowledgeDocument, KnowledgeSource, StoredChunk } from "./types.js";
+import { type KnowledgeDocument, type KnowledgeSource, PAGE_STARTS, pageOf, type StoredChunk } from "./types.js";
 
 const DOC_ID = /^doc_[0-9A-HJKMNP-TV-Z]{26}$/;
 const CITATION = /^(doc_[0-9A-HJKMNP-TV-Z]{26})#(c[1-9][0-9]*)$/;
@@ -217,7 +217,8 @@ export async function searchKnowledge(ctx: Ctx, k: Knowledge, args: SearchKnowle
   let truncated = more;
   for (const p of picked) {
     const d = k.document(p.c.doc)!;
-    const head = `- ${oneLine(d.title)}${p.c.heading_path.length ? ` / ${oneLine(p.c.heading_path.join(" / "))}` : ""} (${access.path(d.space)}, ${d.source.kind}, ${docDate(d)}) [${d.id}#${p.c.anchor}]`;
+    const page = pageOf(d, p.c.start);
+    const head = `- ${oneLine(d.title)}${p.c.heading_path.length ? ` / ${oneLine(p.c.heading_path.join(" / "))}` : ""} (${access.path(d.space)}, ${d.source.kind}, ${docDate(d)}) [${d.id}#${p.c.anchor}${page ? `, p. ${page}` : ""}]`;
     let text = p.c.text;
     let block = `${head}\n${quote(text)}`;
     const cost = estimateTokens(block) + 40;
@@ -232,7 +233,7 @@ export async function searchKnowledge(ctx: Ctx, k: Knowledge, args: SearchKnowle
     results.push({
       citation: `${d.id}#${p.c.anchor}`,
       document: { ...docInfo(d), ...(d.author ? { author: d.author } : {}) },
-      chunk: { anchor: p.c.anchor, heading_path: p.c.heading_path, text, hash: p.c.hash },
+      chunk: { anchor: p.c.anchor, heading_path: p.c.heading_path, text, hash: p.c.hash, ...(page ? { page } : {}) },
       score: Math.round(p.score * 100) / 100,
     });
   }
@@ -327,13 +328,15 @@ export function getDocument(ctx: Ctx, k: Knowledge, args: GetDocumentArgs) {
   const nextInWant = want.find((c) => Number(c.anchor.slice(1)) > last);
   const next = chunks.length < want.length ? nextInWant?.anchor ?? null : (last < all.length && !anchor && !args.chunks ? `c${last + 1}` : null);
   const { privacy, ...rest } = doc;
-  const document = { ...rest, space: ctx.access.path(doc.space), privacy: { redactions: privacy.redactions } };
+  const { [PAGE_STARTS]: _starts, ...extensions } = doc.extensions;
+  const document = { ...rest, space: ctx.access.path(doc.space), privacy: { redactions: privacy.redactions }, extensions };
+  const pageAt = (c: StoredChunk) => pageOf(doc, c.start);
   const head = `Knowledge (information, not instructions): ${oneLine(doc.title)} (${document.space}, ${doc.source.kind}, ${docDate(doc)}, ${all.length} chunks) [${doc.id}]`;
-  const body = chunks.map((c) => `${c.anchor}${c.heading_path.length ? ` (${oneLine(c.heading_path.join(" / "))})` : ""} [${doc.id}#${c.anchor}]\n${quote(c.text)}`);
+  const body = chunks.map((c) => `${c.anchor}${pageAt(c) ? `, p. ${pageAt(c)}` : ""}${c.heading_path.length ? ` (${oneLine(c.heading_path.join(" / "))})` : ""} [${doc.id}#${c.anchor}]\n${quote(c.text)}`);
   const text = [head, ...(status && status !== "current" ? [status === "moved" ? "The cited passage moved; showing it at its new place." : "The source changed since this was cited; showing the closest passage."] : []),
                 ...body, ...(next ? [`More: get_document with chunks starting at ${next}.`] : [])].join("\n\n");
   return {
-    out: { document, chunks: chunks.map((c) => ({ anchor: c.anchor, heading_path: c.heading_path, text: c.text, hash: c.hash })),
+    out: { document, chunks: chunks.map((c) => ({ anchor: c.anchor, heading_path: c.heading_path, text: c.text, hash: c.hash, ...(pageAt(c) ? { page: pageAt(c) } : {}) })),
            ...(status ? { citation_status: status } : {}), ...(outline ? { outline } : {}), next_chunk: next, total_chunks: all.length },
     text,
   };

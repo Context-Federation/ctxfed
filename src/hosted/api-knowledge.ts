@@ -12,9 +12,9 @@
 import express, { type Request, type Response, type Router } from "express";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
-import { mediaType, ReadError, readText } from "../knowledge/normalise.js";
+import { mediaType, ReadError, readOriginal, unsupportedMessage } from "../knowledge/normalise.js";
 import { searchKnowledge } from "../knowledge/tools.js";
-import type { RunReport } from "../knowledge/types.js";
+import { pageOf, type RunReport } from "../knowledge/types.js";
 import { count } from "../metrics.js";
 import { CFError, type Connection } from "../types.js";
 import { spacesForUser } from "./accounts.js";
@@ -37,7 +37,7 @@ export function itemIdFromName(name: string): string {
   return id;
 }
 
-const titleFromName = (id: string) => id.split("/").pop()!.replace(/\.(md|markdown|mdx|txt|text)$/i, "").replace(/[-_]+/g, " ").trim() || id;
+const titleFromName = (id: string) => id.split("/").pop()!.replace(/\.(md|markdown|mdx|txt|text|html?|xhtml|pdf)$/i, "").replace(/[-_]+/g, " ").trim() || id;
 
 export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) => string) {
   const k = cf.knowledge;
@@ -81,7 +81,7 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
       const access = new Access(cf.store, conn(user));
       const d = k.document(String(req.params.id));
       if (!d || !access.readable.has(d.space)) throw new CFError("not_found", "That document is gone, or you can't see it.");
-      const chunks = k.chunks(d.id).map(({ anchor, heading_path, hash, tokens, text }) => ({ anchor, heading_path, hash, tokens, text }));
+      const chunks = k.chunks(d.id).map(({ anchor, heading_path, hash, tokens, text, start }) => ({ anchor, heading_path, hash, tokens, text, ...(pageOf(d, start) ? { page: pageOf(d, start) } : {}) }));
       const role = access.role(user, d.space);
       const can_draft = cf.serverProposals && (role === "editor" || role === "owner") && k.source(d.source.id)?.propose !== "off";
       res.json({ document: { ...d, space: access.path(d.space) }, chunks, writable: access.writable.has(d.space), can_draft });
@@ -95,11 +95,11 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
       const space = writableSpace(user, spacePath);
       const itemId = itemIdFromName(String(name ?? ""));
       const mime = mediaType(itemId, declared);
-      if (!mime) throw new CFError("unsupported", "Only Markdown (.md) and plain text (.txt) files can be added so far. PDF, HTML and Office files are not read yet.");
-      const read = await readText(body, { maxBytes: k.limits.max_original_bytes, keepChars: k.limits.max_document_chars + 1 });
+      if (!mime) throw new CFError("unsupported", unsupportedMessage(itemId));
+      const read = await readOriginal(mime, body, { maxBytes: k.limits.max_original_bytes, keepChars: k.limits.max_document_chars + 1 });
       const src = k.uploadSource(space.id, user);
       const report = await k.sync(src.id, [{ item_id: itemId, title: title?.trim() || titleFromName(itemId), mime, version: read.sha256, text: read.text,
-        bytes: read.bytes, cut: read.cut, invisible_removed: read.invisible_removed }], { by: user });
+        ...(read.pages ? { pages: read.pages } : {}), bytes: read.bytes, cut: read.cut, invisible_removed: read.invisible_removed }], { by: user });
       count(cf.store.db, "saving", "knowledge_upload");
       return summary(report);
     } finally { busy.delete(user); }

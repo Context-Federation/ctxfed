@@ -16,6 +16,8 @@ import { nowIso } from "../util.js";
 import { type CredentialStore, EncryptedCredentialStore, sourcesKeyFromEnv } from "./credentials.js";
 import { github } from "./profiles/github.js";
 import { linear } from "./profiles/linear.js";
+import { twenty } from "./profiles/twenty.js";
+import { guardedFetch } from "../hosted/netguard.js";
 import type { RunContext, SourceProfile } from "./profiles/profile.js";
 import { knowledgeId } from "./store.js";
 import { type KnowledgeSource, type RunReport, SourceError, type UpstreamItem } from "./types.js";
@@ -25,7 +27,10 @@ export interface SourcesOptions {
   credentials: CredentialStore;
   /** The transport for upstream requests (tests pass recorded answers). */
   fetch?: typeof fetch;
-  /** Profiles offered (default: GitHub and Linear). */
+  /** Allow hosts that people choose (a self-hosted Twenty) on private and loopback addresses, and plain http (default
+   *  false: public https hosts only, so a source can't reach the server's own network or cloud metadata). */
+  privateHosts?: boolean;
+  /** Profiles offered (default: GitHub, Linear and Twenty). */
   profiles?: SourceProfile[];
   /** Runs at the same time (default 1). */
   concurrency?: number;
@@ -75,18 +80,21 @@ const STOP_CODES = new Set(["source_auth", "not_found", "credential_owner_left"]
 export class Sources {
   readonly profiles = new Map<string, SourceProfile>();
   private readonly fetch: typeof fetch;
+  private readonly userFetch: typeof fetch;
   private queue: { id: string; by: string; manual: boolean }[] = [];
   private active = 0;
   private timer?: ReturnType<typeof setInterval>;
   private waiters = new Map<string, ((r: RunReport | undefined) => void)[]>();
 
   constructor(private readonly cf: CF, readonly opts: SourcesOptions) {
-    for (const p of opts.profiles ?? [github, linear]) this.profiles.set(p.kind, p);
+    for (const p of opts.profiles ?? [github, linear, twenty]) this.profiles.set(p.kind, p);
     this.fetch = opts.fetch ?? globalThis.fetch;
+    this.userFetch = opts.fetch ?? (opts.privateHosts ? globalThis.fetch : guardedFetch);
     cf.knowledge.onSourcesDeleted = (ids) => { void Promise.resolve(opts.credentials.deleteForSources?.(ids)).catch(() => undefined); };
   }
 
   get kinds() { return [...this.profiles.keys()]; }
+  private fetchFor(p: SourceProfile) { return p.userHosts ? this.userFetch : this.fetch; }
   get minEvery() { return Math.max(15, this.opts.minEveryMinutes ?? 15); }
 
   private access(user: string) {
@@ -155,7 +163,7 @@ export class Sources {
 
   private async checkUpstream(p: SourceProfile, config: Record<string, unknown>, secret: string | undefined) {
     try {
-      return await p.check({ config, secret, fetch: this.fetch, signal: AbortSignal.timeout(30_000) });
+      return await p.check({ config, secret, fetch: this.fetchFor(p), signal: AbortSignal.timeout(30_000) });
     } catch (e) {
       if (e instanceof SourceError) throw new CFError("invalid_input", e.message, { code: e.code });
       throw e;
@@ -347,7 +355,7 @@ export class Sources {
     const incomplete: RunReport["errors"] = [];
     const exclude = new Set(Array.isArray(src.config.exclude) ? (src.config.exclude as unknown[]).filter((x): x is string => typeof x === "string") : []);
     const ctx: RunContext = {
-      source: id, config: src.config, secret, cursor: env.p ?? null, full, fetch: this.fetch, signal: abort.signal,
+      source: id, config: src.config, secret, cursor: env.p ?? null, full, fetch: this.fetchFor(p), signal: abort.signal,
       known: (item) => k.version(id, item), stored: () => k.versions(id),
       commit: (c) => { committed = c; didCommit = true; },
       incomplete: (e) => { incomplete.push({ ...e, item_id: null }); },
@@ -413,5 +421,6 @@ export const SCHEDULE_CHOICES = SCHEDULES;
 export function sourcesFromEnv(cf: CF, extra: Partial<SourcesOptions> = {}, env: NodeJS.ProcessEnv = process.env): Sources | undefined {
   const key = sourcesKeyFromEnv(env);
   if (!key) return undefined;
-  return cf.enableSources({ ...extra, credentials: extra.credentials ?? new EncryptedCredentialStore(cf.store.db, key) });
+  const privateHosts = extra.privateHosts ?? /^(1|true|yes)$/i.test(env.CF_SOURCES_PRIVATE_HOSTS ?? "");
+  return cf.enableSources({ ...extra, privateHosts, credentials: extra.credentials ?? new EncryptedCredentialStore(cf.store.db, key) });
 }

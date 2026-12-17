@@ -42,6 +42,19 @@ export interface KnowledgeDocument {
 
 export interface StoredChunk { anchor: string; heading_path: string[]; start: number; end: number; hash: string; tokens: number; text: string }
 
+/** Where each page with text starts in a paged document's text: [page number from 1, code point offset] (§4.3.7). */
+export const PAGE_STARTS = "dev.contextfederation/page_starts";
+export const PAGES_WITHOUT_TEXT = "dev.contextfederation/pdf_pages_without_text";
+
+/** The page a chunk starting at `start` (code points) is on, for a paged document; undefined otherwise. */
+export function pageOf(doc: { extensions: Record<string, unknown> }, start: number): number | undefined {
+  const starts = doc.extensions[PAGE_STARTS] as [number, number][] | undefined;
+  if (!Array.isArray(starts) || !starts.length) return undefined;
+  let page = starts[0][0];
+  for (const [p, at] of starts) { if (at <= start) page = p; else break; }
+  return page;
+}
+
 export type Change = "added" | "updated" | "unchanged" | "removed" | "failed" | "skipped";
 
 export interface RunReport {
@@ -67,6 +80,9 @@ export interface UpstreamItem {
   updated_at_source?: string;
   /** Normalised or raw text; normalised again on ingest. */
   text?: string;
+  /** A paged original (a PDF): one text per page, "" for a page without text, instead of `text`. The text is the pages
+   *  with text joined by a blank line, and each chunk gets the page it starts on (§4.1, §4.3.7). */
+  pages?: string[];
   /** Size of the original in bytes, when known (defaults to the text's UTF-8 size). */
   bytes?: number;
   /** The text was cut while reading (beyond what the server keeps). */

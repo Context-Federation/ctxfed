@@ -166,7 +166,15 @@ In hosted mode, add files on the Knowledge page (pick a space, then Add files), 
 `PUT /api/v1/knowledge/documents?space=<path>&name=<file name>` with the file as the body, `GET /api/v1/knowledge`
 (`?space=`, `?q=`), `GET` and `DELETE /api/v1/knowledge/documents/<id>`.
 
-- Markdown (`.md`) and plain text (`.txt`) only for now; PDF, HTML and Office files are refused.
+- Markdown (`.md`), plain text (`.txt`), HTML (`.html`, `.htm`) and PDF (`.pdf`). Word, PowerPoint, Excel and other
+  office files are refused with a message: save them as PDF first.
+- **PDF**: the text layer is read page by page (with [unpdf](https://github.com/unjs/unpdf), MIT, a build of Mozilla's
+  pdf.js loaded only when a PDF arrives). Each passage keeps the page it starts on: `search_knowledge` and
+  `get_document` return `page`, and their text shows `[doc_...#c3, p. 4]`. Pages without text are skipped and counted.
+  There is no OCR: a scan with no text layer at all is refused, saying so; run OCR on it first. Password-protected
+  PDFs are refused too. A PDF is held once in memory while it is read (up to 25 MB), then released page by page.
+- **HTML** becomes Markdown: headings, paragraphs, lists, links (http, https and mailto only), code blocks and tables
+  are kept; scripts, styles, navigation, forms and embedded media are dropped. Nothing in the page runs or is fetched.
 - Files are read as a stream, up to 25 MB each and 1,000,000 characters of text (longer text is cut at a chunk
   boundary and marked as truncated); at most 10,000 documents per source.
 - Secrets are replaced with `[REDACTED:kind:hash]` before anything is stored. Rotate any secret you find in a file.
@@ -178,10 +186,10 @@ In hosted mode, add files on the Knowledge page (pick a space, then Add files), 
 - Memories that cite a document from an AI tool wait on Review before they count.
 - Products gate or meter the library with the `beforeKnowledge` hook (read, add, update, delete with the size change).
 
-### Sources: GitHub and Linear
+### Sources: GitHub, Linear and Twenty CRM
 
 A space's owners can connect **sources** that keep its documents in step with an upstream, read-only: a GitHub
-repository's docs, or a Linear team's issues, projects and project documents. Editors and owners see each source's
+repository's docs, a Linear team's issues, projects and project documents, or a Twenty CRM workspace's companies. Editors and owners see each source's
 state, last sync and last error, and can sync it now or pause it. Readers only see the documents.
 
 ```bash
@@ -189,6 +197,7 @@ export CF_SOURCES_KEY=...        # 32 random bytes, base64: openssl rand -base64
 ctxfed sources add github novapay/expense-api --space novapay/engineering            # public repository
 ctxfed sources add github novapay/infra --space novapay/engineering --token           # private: asks for a token
 ctxfed sources add linear --team ENG --space novapay/engineering                       # asks for an API key
+ctxfed sources add twenty https://crm.novapay.example --space novapay/sales             # asks for an API key
 ctxfed sources list --space novapay/engineering
 ctxfed sources sync <src_id>
 ctxfed sources remove <src_id>                                                         # with its documents and credential
@@ -210,6 +219,21 @@ In hosted mode, use Connect a source on the Knowledge page, or the JSON API: `GE
   labels, project, cycle, links, description, comments), projects (status, lead, target date, updates) and project
   documents. Canceled and archived issues are left out. Use a personal API key with read access. Runs fetch what
   changed since the last one; a full listing once a day removes what was deleted or moved out of scope.
+- **Twenty CRM** ([twenty.com](https://twenty.com), Twenty's cloud or self-hosted): `base_url` (the address you open
+  Twenty at; `https://api.twenty.com` for Twenty's cloud), `objects` (any of `company`, `person`, `opportunity`, `note`,
+  `task`; all by default, `company` required) and optional `fields` (extra fields to show per object, by API name, such
+  as `{ "company": ["tier"] }`). One document per company: its website, size, location and other fields, its people
+  (name and job title only), its opportunities (stage, amount, close date, point of contact), and its notes and tasks
+  in time order, each saying which opportunity or person it is about. Opportunities without a company, and notes and
+  tasks that reach no company, are documents of their own; people without a company are left out. Email addresses,
+  phone numbers, social links, cities and avatars of people are never read into documents, even if listed in
+  `fields` (what someone typed in a note stays as written). Make the API key in Twenty (Settings, APIs & Webhooks,
+  Create API key) with a role that can only read companies, people, opportunities, notes and tasks; select values
+  show as their labels when the role can also read the data model, else as words. Runs fetch only the records changed
+  or deleted since the last one, and rebuild just the documents they belong to; a full listing once a day removes
+  what was deleted. The workspace's address must be public https: private, loopback and link-local addresses (cloud
+  metadata) are refused and redirects aren't followed, unless a self-hosted server sets `CF_SOURCES_PRIVATE_HOSTS=1`
+  to reach a Twenty on its own network.
 - **Sync**: every 6 hours by default (15 minutes at the shortest, or only when asked). One run at a time per server
   by default, one document in memory at a time. A source stops (state "Stopped") when the upstream refuses the
   credential or can't find the repository or team, or after three failed runs in a row; Sync now tries again.
@@ -272,7 +296,7 @@ model has an optional slow test: `npm run test:embeddings-real` (needs `onnxrunt
 | `src/store.ts`, `src/migrations.ts` | SQLite store and versioned migrations |
 | `src/cli.ts`, `src/main.ts`, `src/hooks.ts`, `src/setup.ts` | The `ctxfed` CLI, Claude Code hooks, `connect`, `doctor` |
 | `src/skills/` | Shared skills: file rules, hashes, warnings and diffs; the store and review; the sync client and `ctxfed skills` |
-| `src/knowledge/` | Knowledge library: normalisation, chunking, store and sync engine, search tools, sources and their runner, the credential store, GitHub and Linear profiles |
+| `src/knowledge/` | Knowledge library: normalisation, chunking, store and sync engine, search tools, sources and their runner, the credential store, GitHub, Linear and Twenty profiles, PDF and HTML readers |
 | `src/library/` | Chat library: readers, redaction, store, imports, handoffs, the collector |
 | `src/hosted/` | Hosted mode: OAuth provider, OpenID Connect sign-in, accounts, JSON API, Express app |
 | `app/` | The web app (React, Vite, Tailwind), built into `assets/app` |

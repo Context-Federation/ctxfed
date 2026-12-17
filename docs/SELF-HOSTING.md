@@ -68,7 +68,8 @@ never put on the command line, so they stay out of shell history).
 | `CF_TRUST_PROXY` | | Number of proxies in front (compose sets 1 for Caddy) |
 | `CF_DB` | `/data/cf.db` | The SQLite store |
 | `CF_ARCHIVE_DIR` | `/data/archives` | Original chat files (chat library) |
-| `CF_SOURCES_KEY` | none | Turns on knowledge sources (GitHub, Linear): 32 random bytes, base64 (`openssl rand -base64 32`), used to encrypt their credentials. Keep it with your backups; without it saved credentials can't be read. `CF_SOURCES_KEY_FILE` names a file instead |
+| `CF_SOURCES_KEY` | none | Turns on knowledge sources (GitHub, Linear, Twenty): 32 random bytes, base64 (`openssl rand -base64 32`), used to encrypt their credentials. Keep it with your backups; without it saved credentials can't be read. `CF_SOURCES_KEY_FILE` names a file instead |
+| `CF_SOURCES_PRIVATE_HOSTS` | off | `1` lets sources whose host people choose (Twenty CRM) reach private and loopback addresses and plain http, for a Twenty on your own network. Leave it off on a server open to people you don't run the network for |
 
 ## Backups and updates
 

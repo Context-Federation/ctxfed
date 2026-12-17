@@ -1,4 +1,4 @@
-// `ctxfed sources …`: connect a GitHub repository or Linear to a space's knowledge library, list sources, sync one now,
+// `ctxfed sources …`: connect a GitHub repository, Linear or a Twenty CRM workspace to a space's knowledge library, list sources, sync one now,
 // remove one. Works on the store directly (local mode, or a self-hosted store with --db and --as), with the same rules
 // as the web app: owners add and remove, editors and owners sync. Tokens are read from the terminal without echo (or
 // CF_SOURCE_TOKEN), never from the command line, and stored encrypted with CF_SOURCES_KEY.
@@ -24,7 +24,8 @@ export async function sourcesCommand(cf: CF, user: string, rest: string[], flags
   const sub = rest[0];
   if (sub === "add") {
     const kind = rest[1];
-    if (typeof flags.space !== "string" || (kind !== "github" && kind !== "linear")) throw new Error("Usage: ctxfed sources add github <owner/repo> --space <path> | ctxfed sources add linear --team ENG --space <path>");
+    if (typeof flags.space !== "string" || (kind !== "github" && kind !== "linear" && kind !== "twenty"))
+      throw new Error("Usage: ctxfed sources add github <owner/repo> --space <path> | ctxfed sources add linear --team ENG --space <path> | ctxfed sources add twenty <https://crm.example.com> --space <path>");
     const every = flags.every === "manual" ? null : typeof flags.every === "string" ? Number(flags.every) : undefined;
     let config: Record<string, unknown>, secret: string | undefined;
     if (kind === "github") {
@@ -32,6 +33,11 @@ export async function sourcesCommand(cf: CF, user: string, rest: string[], flags
       config = { repo: rest[2], ...(typeof flags.ref === "string" ? { ref: flags.ref } : {}), ...(list(flags.include) ? { include: list(flags.include) } : {}),
                  ...(list(flags.exclude) ? { exclude: list(flags.exclude) } : {}) };
       if (flags.token) secret = await readToken("fine-grained GitHub token (read-only Contents and Metadata)");
+    } else if (kind === "twenty") {
+      const base = rest[2] ?? (typeof flags.url === "string" ? flags.url : undefined);
+      if (!base) throw new Error("Usage: ctxfed sources add twenty <https://crm.example.com> --space <path> [--objects company,person,opportunity,note,task]");
+      config = { base_url: base, ...(list(flags.objects) ? { objects: list(flags.objects) } : {}) };
+      secret = await readToken("Twenty API key (Settings, APIs & Webhooks; a role that can only read)");
     } else {
       config = { teams: list(flags.team) ?? [], projects: list(flags.project) ?? [] };
       secret = await readToken("Linear API key (read-only)");

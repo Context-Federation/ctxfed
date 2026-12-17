@@ -11,7 +11,13 @@ const STATE: Record<KnowledgeSourceItem["state"], { label: string; cls: string }
   error: { label: "Stopped", cls: "bg-danger/10 text-danger" },
   disabled: { label: "Off", cls: "bg-paper text-graphite" },
 };
-const KIND: Record<string, string> = { github: "GitHub", linear: "Linear" };
+const KIND: Record<string, string> = { github: "GitHub", linear: "Linear", twenty: "Twenty" };
+const TWENTY_OBJECTS = [
+  { key: "person", label: "People", hint: "names and job titles only" },
+  { key: "opportunity", label: "Opportunities" },
+  { key: "note", label: "Notes" },
+  { key: "task", label: "Tasks" },
+];
 
 // The sources of one space's knowledge library (Knowledge Library §7.4, §7.5): editors and owners see their state, last
 // sync and last error, and run or pause them; owners connect and remove them. Hidden from readers.
@@ -47,7 +53,7 @@ export function Sources({ space, onNotice, onError, onSynced }: { space: string;
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-[65ch]">
           <h2 id="sources-h" className="font-medium">Sources</h2>
-          <p className="mt-1 text-sm text-graphite">Keep this space's documents in step with a GitHub repository or Linear. Sources only read: nothing is ever written back.</p>
+          <p className="mt-1 text-sm text-graphite">Keep this space's documents in step with a GitHub repository, Linear or Twenty CRM. Sources only read: nothing is ever written back.</p>
         </div>
         {data.enabled && data.can_manage && !adding ? <Button onClick={() => setAdding(true)}><Plus size={15} aria-hidden />Connect a source</Button> : null}
       </div>
@@ -95,7 +101,8 @@ export function Sources({ space, onNotice, onError, onSynced }: { space: string;
 
 function AddSource({ data, space, onCancel, onDone }: { data: SourcesData; space: string; onCancel: () => void; onDone: (m: string) => void }) {
   const [kind, setKind] = useState(data.kinds[0]?.kind ?? "github");
-  const [f, setF] = useState({ repo: "", ref: "", include: "", token: "", key: "", teams: "", projects: "", every: "360" });
+  const [f, setF] = useState({ repo: "", ref: "", include: "", token: "", key: "", teams: "", projects: "", base: "", every: "360" });
+  const [objects, setObjects] = useState<string[]>(TWENTY_OBJECTS.map((o) => o.key));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setProblem(""); };
@@ -104,9 +111,11 @@ function AddSource({ data, space, onCancel, onDone }: { data: SourcesData; space
   const submit = async () => {
     if (kind === "github" && !f.repo.trim()) { setProblem("Enter the repository, as owner/repo."); return; }
     if (kind === "linear" && (!f.key.trim() || (!f.teams.trim() && !f.projects.trim()))) { setProblem("Enter the API key and at least one team or project."); return; }
+    if (kind === "twenty" && (!f.base.trim() || !f.key.trim())) { setProblem("Enter the workspace's address and an API key."); return; }
     setBusy(true);
     try {
       const config = kind === "github" ? { repo: f.repo.trim(), ...(f.ref.trim() ? { ref: f.ref.trim() } : {}), ...(lines(f.include).length ? { include: lines(f.include) } : {}) }
+        : kind === "twenty" ? { base_url: f.base.trim(), objects: ["company", ...objects] }
         : { teams: lines(f.teams), projects: lines(f.projects) };
       const r = await api.post<{ message: string }>("/knowledge/sources", { space, kind, config, every_minutes: f.every === "manual" ? null : Number(f.every),
         ...(kind === "github" ? (f.token.trim() ? { secret: f.token.trim() } : {}) : { secret: f.key.trim() }) });
@@ -132,6 +141,16 @@ function AddSource({ data, space, onCancel, onDone }: { data: SourcesData; space
           <div className="sm:col-span-2"><label className="text-sm font-medium">Token <span className="font-normal text-graphite">(private repositories only)</span>
             <input type="password" value={f.token} onChange={set("token")} autoComplete="off" aria-describedby="src-token-hint" className={`${inputCls} mt-1`} /></label>
             <p id="src-token-hint" className="mt-1 text-sm text-graphite">{cred?.hint}</p></div>
+        </> : kind === "twenty" ? <>
+          <div className="sm:col-span-2"><label className="text-sm font-medium">Workspace address<input value={f.base} onChange={set("base")} placeholder="https://crm.example.com" autoComplete="off" inputMode="url" aria-describedby="src-base-hint" className={`${inputCls} mt-1`} /></label>
+            <p id="src-base-hint" className="mt-1 text-sm text-graphite">The address you open Twenty at. For Twenty's cloud, use https://api.twenty.com.</p></div>
+          <fieldset className="sm:col-span-2"><legend className="text-sm font-medium">What to read <span className="font-normal text-graphite">(one document per company, with these in it)</span></legend>
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-2">{TWENTY_OBJECTS.map((o) => (
+              <label key={o.key} className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={objects.includes(o.key)}
+                onChange={(e) => setObjects(e.target.checked ? [...objects, o.key] : objects.filter((x) => x !== o.key))} />{o.label}{o.hint ? <span className="text-graphite">({o.hint})</span> : null}</label>))}</div>
+            <p className="mt-1 text-sm text-graphite">Email addresses and phone numbers are never read into documents.</p></fieldset>
+          <div className="sm:col-span-2"><label className="text-sm font-medium">API key<input type="password" value={f.key} onChange={set("key")} autoComplete="off" aria-describedby="src-tkey-hint" className={`${inputCls} mt-1`} /></label>
+            <p id="src-tkey-hint" className="mt-1 text-sm text-graphite">{cred?.hint}</p></div>
         </> : <>
           <label className="text-sm font-medium">Teams<input value={f.teams} onChange={set("teams")} placeholder="ENG, OPS" autoComplete="off" className={`${inputCls} mt-1`} /></label>
           <label className="text-sm font-medium">Projects <span className="font-normal text-graphite">(optional)</span><input value={f.projects} onChange={set("projects")} placeholder="Project names" autoComplete="off" className={`${inputCls} mt-1`} /></label>

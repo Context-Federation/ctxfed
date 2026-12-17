@@ -8,12 +8,12 @@ import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { spacesForUser } from "../hosted/accounts.js";
 import type { Connection } from "../types.js";
-import { mediaType, ReadError, readText } from "./normalise.js";
+import { mediaType, ReadError, readOriginal } from "./normalise.js";
 import type { RunReport, UpstreamItem } from "./types.js";
 
 const SKIP_DIRS = new Set(["node_modules", "vendor", "dist", "build"]);
 
-/** Supported files under a path: the file itself, or every .md/.txt file in a folder (hidden folders and dependencies skipped). */
+/** Supported files under a path: the file itself, or every .md, .txt, .html and .pdf file in a folder (hidden folders and dependencies skipped). */
 export function listFiles(path: string): { file: string; itemId: string }[] {
   const st = statSync(path);
   if (st.isFile()) return [{ file: path, itemId: basename(path) }];
@@ -45,15 +45,17 @@ export function writableSpace(cf: CF, user: string, path: string) {
 export async function importPath(cf: CF, user: string, path: string, spacePath: string, opts: { mirror?: boolean } = {}): Promise<RunReport> {
   const space = writableSpace(cf, user, spacePath);
   const files = listFiles(path);
-  if (!files.length) throw new Error(`No Markdown or text files in ${path}. Only .md and .txt files can be added so far (PDF and HTML are not read yet).`);
+  if (!files.length) throw new Error(`No Markdown, text, HTML or PDF files in ${path}. Office files aren't read yet: save them as PDF first.`);
   const k = cf.knowledge;
   const src = k.uploadSource(space.id, user);
   async function* items(): AsyncGenerator<UpstreamItem> {
     for (const f of files) {
       try {
-        const r = await readText(createReadStream(f.file), { maxBytes: k.limits.max_original_bytes, keepChars: k.limits.max_document_chars + 1 });
-        yield { item_id: f.itemId, title: basename(f.itemId).replace(/\.(md|markdown|mdx|txt|text)$/i, ""), mime: mediaType(f.itemId)!, version: r.sha256,
-                text: r.text, bytes: r.bytes, cut: r.cut, invisible_removed: r.invisible_removed };
+        const mime = mediaType(f.itemId);
+        if (!mime) throw new ReadError("conversion_failed", "Office files aren't read yet: save it as PDF first.");
+        const r = await readOriginal(mime, createReadStream(f.file), { maxBytes: k.limits.max_original_bytes, keepChars: k.limits.max_document_chars + 1 });
+        yield { item_id: f.itemId, title: basename(f.itemId).replace(/\.(md|markdown|mdx|txt|text|html?|xhtml|pdf)$/i, ""), mime, version: r.sha256,
+                text: r.text, ...(r.pages ? { pages: r.pages } : {}), bytes: r.bytes, cut: r.cut, invisible_removed: r.invisible_removed };
       } catch (e) {
         // A file that can't be read is reported as skipped, the rest carry on.
         yield { item_id: f.itemId, error: e instanceof ReadError ? { code: e.code, message: e.message } : { code: "conversion_failed", message: "The file could not be read." } };

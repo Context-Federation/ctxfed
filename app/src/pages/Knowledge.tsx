@@ -7,7 +7,7 @@ import { Sources } from "./KnowledgeSources";
 
 const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const size = (chars: number) => (chars < 1000 ? `${chars} characters` : `${Math.round(chars / 1000)}k characters`);
-const SOURCE: Record<string, string> = { github: "GitHub", linear: "Linear" };
+const SOURCE: Record<string, string> = { github: "GitHub", linear: "Linear", twenty: "Twenty" };
 const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`);
 
 interface ListData { documents: KnowledgeDoc[]; results: KnowledgeHit[]; usage: { documents: number; bytes: number }; limits: { max_original_bytes: number }; writable: boolean }
@@ -78,7 +78,7 @@ export function Knowledge({ me }: { me: Me }) {
           </button></li>))}</ul>
         : <div className="mt-2 rounded-md border border-rule bg-sheet px-4 py-6 text-sm text-graphite">
             <p className="font-medium text-ink">No documents in {spaceName(space)} yet</p>
-            <p className="mt-1">{data.writable ? "Add Markdown or text files above, or a whole folder from a terminal:" : "Editors and owners of this space can add them."}</p>
+            <p className="mt-1">{data.writable ? "Add Markdown, text, HTML or PDF files above, or a whole folder from a terminal:" : "Editors and owners of this space can add them."}</p>
             {data.writable ? <code className="mt-2 block break-all rounded bg-paper px-3 py-2 font-mono text-[13px] text-ink">npx -y ctxfed knowledge import ./docs --space {space}</code> : null}
           </div>}
       </> : !error ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : null}
@@ -110,9 +110,9 @@ function AddFiles({ space, maxBytes, onDone, onError }: { space: string; maxByte
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); void go(); }} className="mt-6 rounded-md border border-rule bg-sheet p-4">
       <p className="font-medium">Add documents</p>
-      <p className="mt-1 text-sm text-graphite">Markdown (.md) and plain text (.txt). Adding a file with the same name again replaces it with the new version. Secrets in a file are replaced with [REDACTED] before it's stored.</p>
+      <p className="mt-1 text-sm text-graphite">Markdown (.md), plain text (.txt), HTML (.html) and PDF (.pdf; scans need text recognition first). Word and other office files: save them as PDF first. Adding a file with the same name again replaces it with the new version. Secrets in a file are replaced with [REDACTED] before it's stored.</p>
       <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
-        <label className="flex-1 text-sm font-medium">Files<input ref={file} type="file" multiple accept=".md,.markdown,.mdx,.txt,.text,text/markdown,text/plain" className={`${inputCls} mt-1`} /></label>
+        <label className="flex-1 text-sm font-medium">Files<input ref={file} type="file" multiple accept=".md,.markdown,.mdx,.txt,.text,.html,.htm,.pdf,text/markdown,text/plain,text/html,application/pdf" className={`${inputCls} mt-1`} /></label>
         <Button variant="primary" type="submit" disabled={!!busy}><Upload size={15} aria-hidden />{busy || "Add files"}</Button>
       </div>
     </form>
@@ -147,7 +147,7 @@ function DocumentSheet({ id, onClose, onDeleted }: { id: string; onClose: () => 
         <p className="mt-3 text-graphite">AI tools cite a passage as <span className="font-mono text-[12px] text-ink">{d.id}#c1</span>.</p>
         <ol className="mt-4 flex flex-col gap-4">{doc.chunks.map((c) => (
           <li key={c.anchor} id={c.anchor} className={`scroll-mt-4 rounded-md border bg-paper p-3 ${hash === `#${c.anchor}` ? "border-iris" : "border-rule"}`}>
-            <p className="text-[12px] text-graphite"><span className="font-mono">{c.anchor}</span>{c.heading_path.length ? ` · ${c.heading_path.join(" / ")}` : ""}</p>
+            <p className="text-[12px] text-graphite"><span className="font-mono">{c.anchor}</span>{c.page ? ` · page ${c.page}` : ""}{c.heading_path.length ? ` · ${c.heading_path.join(" / ")}` : ""}</p>
             <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-[14px] leading-relaxed text-ink">{c.text.trim()}</pre>
           </li>))}</ol>
         {doc.writable ? <div className="mt-6">

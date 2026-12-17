@@ -49,6 +49,9 @@ export interface SourceProfile {
   defaultName(config: Record<string, unknown>): string;
   /** Checks the upstream is reachable with this config and secret, and returns a display label for the account. */
   check(ctx: Pick<RunContext, "config" | "secret" | "fetch" | "signal">): Promise<{ account: string; config?: Record<string, unknown> }>;
+  /** The upstream's host is chosen by a person (a self-hosted CRM): requests go through a fetch that refuses private
+   *  addresses and redirects, unless the server allows private hosts (§6.4). */
+  userHosts?: boolean;
   /** Days between full listings (§7.2: at most 7). 0 means every run is a full listing. */
   fullEveryDays: number;
   /** One run: yields every item in scope (full) or every changed item, one at a time. */
@@ -101,8 +104,10 @@ export async function boundedText(res: Response, maxBytes: number): Promise<{ te
 export async function request(ctx: Pick<RunContext, "fetch" | "signal">, name: string, url: string, init: RequestInit): Promise<Response> {
   try {
     return await ctx.fetch(url, { ...init, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]), redirect: "follow" });
-  } catch {
+  } catch (e) {
     if (ctx.signal.aborted) throw new SourceError("upstream_unavailable", `The run took too long and was stopped. The next run continues.`);
+    if ((e as Error)?.name === "BlockedAddressError")
+      throw new SourceError("not_found", `${name} is at a private or local address, or isn't https, which this server doesn't reach. Use its public https address.`);
     throw new SourceError("upstream_unavailable", `${name} couldn't be reached. The next run tries again.`);
   }
 }

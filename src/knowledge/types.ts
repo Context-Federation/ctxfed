@@ -112,5 +112,15 @@ export interface KnowledgeChange {
   /** The person the run ran as (the credential's owner, or the uploader). */
   by: string;
   finished_at: string;
-  documents: { id: string; change: "added" | "updated" | "removed"; hash: string | null }[];
+  /** "sync": after a sync run (the default). "request": a person asked to draft now (Draft now), see CF.requestDrafting. */
+  trigger?: "sync" | "request";
+  documents: { id: string; change: "added" | "updated" | "removed" | "requested"; hash: string | null }[];
+}
+
+/** What a product answers to a drafting request (trigger "request"): how many documents it will draft, and a message for the person. */
+export interface DraftingAnswer {
+  queued: number;
+  /** Documents left out, e.g. because this version was already drafted from. */
+  skipped?: number;
+  message?: string;
 }

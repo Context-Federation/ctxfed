@@ -17,7 +17,7 @@ import { SKILL_LIMITS } from "./skills/format.js";
 import { confirmSkill, forgetSkill, getSkill, listSkills, pendingSkillCount, saveSkill, type SaveOptions, type SaveSkillIn } from "./skills/store.js";
 import { Knowledge, type KnowledgeWrite } from "./knowledge/store.js";
 import { getDocument, searchKnowledge } from "./knowledge/tools.js";
-import { KNOWLEDGE_LIMITS, type KnowledgeChange } from "./knowledge/types.js";
+import { type DraftingAnswer, KNOWLEDGE_LIMITS, type KnowledgeChange } from "./knowledge/types.js";
 import { SemanticIndex, type SemanticIndexOptions } from "./embeddings/index.js";
 import type { Embedder } from "./embeddings/types.js";
 import { type SourceOp, Sources, type SourcesOptions } from "./knowledge/sources.js";
@@ -98,8 +98,12 @@ export interface CFHooks {
    * Runs after a sync run (a source's or an upload's) that added, changed or removed documents, once the run is saved
    * (Knowledge Library §9.1). For products that draft proposals in the background: keep it quick and do the work
    * later; errors are ignored and never fail the run. Core drafts nothing itself.
+   *
+   * Also called when a person asks to draft now from a source or one document (`trigger: "request"`, documents with
+   * change "requested", through CF.requestDrafting). Then the answer is shown to them, and a CFError refuses the
+   * request with its message (a plan that doesn't include drafting, a daily cap).
    */
-  onKnowledgeChanged?(change: KnowledgeChange): void;
+  onKnowledgeChanged?(change: KnowledgeChange): void | DraftingAnswer;
 }
 
 /** A knowledge library read or change, offered to CFHooks.beforeKnowledge. */
@@ -479,6 +483,33 @@ export class CF {
       this.store.delete(m.id);
     });
     return true;
+  }
+
+  /**
+   * "Draft now" (Knowledge Library §9.1): a person asks the server to draft proposals from a source's documents or from
+   * one document, now, whatever the source's schedule. Only when this server drafts (`serverProposals`), for editors and
+   * owners of the space, and not for a source set to `propose: "off"`. Core hands the request to the product's
+   * onKnowledgeChanged hook (trigger "request") and returns its answer; the product applies its own rules and caps.
+   */
+  requestDrafting(byUser: string, target: { source: string } | { document: string }): DraftingAnswer {
+    const hook = this.hooks.onKnowledgeChanged;
+    if (!this.serverProposals || !hook) throw new CFError("unsupported", "This server doesn't draft memories from documents. Ask your AI tool to do it with the propose_from_knowledge prompt.");
+    const conn: Connection = { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" };
+    const access = new Access(this.store, conn);
+    const doc = "document" in target ? this.knowledge.document(target.document) : undefined;
+    const sourceId = "source" in target ? target.source : doc?.source.id;
+    const src = sourceId ? this.knowledge.source(sourceId) : undefined;
+    const space = src?.space ?? doc?.space;
+    const role = space ? access.role(byUser, space) : undefined;
+    if (!space || !src || ("document" in target && !doc) || !role)
+      throw new CFError("not_found", "document" in target ? "That document is gone, or you can't see it." : "That source is gone, or you can't see it.");
+    if (role !== "editor" && role !== "owner") throw new CFError("forbidden_space", "Only editors and owners of this space can ask for drafts.");
+    if (src.propose === "off") throw new CFError("conflict", "This source is set not to draft memories. Change that in its settings first.");
+    const docs = doc ? [doc] : this.knowledge.documents([space], { source: src.id, limit: 500 });
+    if (!docs.length) throw new CFError("not_found", "There are no documents to draft from yet.");
+    const answer = hook({ source: src.id, space, kind: src.kind, propose: src.propose, by: byUser, finished_at: nowIso(), trigger: "request",
+      documents: docs.map((d) => ({ id: d.id, change: "requested" as const, hash: d.hash })) });
+    return answer ?? { queued: docs.length };
   }
 
   /** A person rejects a waiting move, or a whole review group: the records stay where they are. True when any was waiting

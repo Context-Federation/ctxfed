@@ -79,6 +79,7 @@ export function Sources({ space, onNotice, onError, onSynced }: { space: string;
               {s.can_manage && data.server_proposals ? (s.propose === "on_change"
                 ? <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { propose: "manual" }))}>Stop drafting memories</Button>
                 : <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { propose: "on_change" }))}>Draft memories after each sync</Button>) : null}
+              {data.server_proposals && s.propose !== "off" ? <Button disabled={s.running || !s.documents} onClick={() => act(() => api.post(`/knowledge/sources/${s.id}/draft`))}>Draft now</Button> : null}
               {s.can_manage ? <Confirm title={`Remove ${s.name}?`} action="Remove source" trigger={<Button variant="danger">Remove…</Button>}
                 body={<p>Its {s.documents} document{s.documents === 1 ? " is" : "s are"} deleted from this space with their passages, and its saved credential is deleted. Memories that cite them show them as deleted.</p>}
                 onConfirm={() => act(async () => { const r = await api.del<{ message: string }>(`/knowledge/sources/${s.id}`); onSynced(); return r; })} /> : null}

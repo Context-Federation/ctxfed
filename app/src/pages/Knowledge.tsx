@@ -1,6 +1,6 @@
 import { ChevronRight, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type KnowledgeChunk, type KnowledgeDoc, type KnowledgeHit, type Me } from "../api";
 import { Button, Confirm, inputCls, Notice, Sheet, spaceName } from "../components/ui";
 import { Sources } from "./KnowledgeSources";
@@ -121,21 +121,32 @@ function AddFiles({ space, maxBytes, onDone, onError }: { space: string; maxByte
 
 function DocumentSheet({ id, onClose, onDeleted }: { id: string; onClose: () => void; onDeleted: (m: string) => void }) {
   const [doc, setDoc] = useState<{ document: { id: string; title: string; space: string; mime: string; source: { item_id: string; kind: string; fetched_at: string; url?: string };
-    privacy: { redactions: number }; truncated: boolean; chars: number; author?: { name: string } }; chunks: KnowledgeChunk[]; writable: boolean } | null>(null);
+    privacy: { redactions: number }; truncated: boolean; chars: number; author?: { name: string } }; chunks: KnowledgeChunk[]; writable: boolean; can_draft?: boolean } | null>(null);
   const [error, setError] = useState("");
+  const [drafted, setDrafted] = useState("");
+  const { hash } = useLocation();
   useEffect(() => { api.get<NonNullable<typeof doc>>(`/knowledge/documents/${encodeURIComponent(id)}`).then(setDoc, (e: Error) => setError(e.message)); }, [id]);
+  // A link to one passage (doc#c3, e.g. from Review's "source changed") scrolls to it once the text is in.
+  useEffect(() => { if (doc && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" }); }, [doc, hash]);
+  const draftNow = async () => {
+    setError(""); setDrafted("");
+    try { setDrafted((await api.post<{ message: string }>(`/knowledge/documents/${encodeURIComponent(id)}/draft`)).message); } catch (e) { setError((e as Error).message); }
+  };
   const d = doc?.document;
   return (
     <Sheet open onOpenChange={(o) => { if (!o) onClose(); }} title={d?.title ?? "Document"} description={d ? `${spaceName(d.space)} · ${d.source.item_id}` : undefined}>
       {error ? <Notice tone="error">{error}</Notice> : null}
+      {drafted ? <Notice>{drafted}</Notice> : null}
       {doc && d ? <div className="text-sm">
         <p className="text-graphite">{d.source.kind === "upload" ? "Added" : `From ${SOURCE[d.source.kind] ?? d.source.kind}, fetched`} <time dateTime={d.source.fetched_at}>{when(d.source.fetched_at)}</time>{d.author ? ` by ${d.author.name}` : ""} · {size(d.chars)} · {doc.chunks.length} passage{doc.chunks.length === 1 ? "" : "s"}</p>
         {d.source.url ? <p className="mt-1"><a href={d.source.url} target="_blank" rel="noreferrer noopener" className="font-medium text-iris underline">Open in {SOURCE[d.source.kind] ?? "the original"}</a></p> : null}
         {d.privacy.redactions ? <p className="mt-2 text-danger">{d.privacy.redactions} secret{d.privacy.redactions === 1 ? " was" : "s were"} replaced with [REDACTED]. Rotate {d.privacy.redactions === 1 ? "it" : "them"} where the file came from.</p> : null}
         {d.truncated ? <p className="mt-2 text-graphite">This file was longer than the library keeps; the end was left out.</p> : null}
+        {doc.can_draft ? <div className="mt-3"><Button onClick={() => void draftNow()}>Draft memories now</Button>
+          <p className="mt-1 text-[12px] text-graphite">The assistant reads this document and proposes memories; they wait in Review until you confirm them.</p></div> : null}
         <p className="mt-3 text-graphite">AI tools cite a passage as <span className="font-mono text-[12px] text-ink">{d.id}#c1</span>.</p>
         <ol className="mt-4 flex flex-col gap-4">{doc.chunks.map((c) => (
-          <li key={c.anchor} id={c.anchor} className="rounded-md border border-rule bg-paper p-3">
+          <li key={c.anchor} id={c.anchor} className={`scroll-mt-4 rounded-md border bg-paper p-3 ${hash === `#${c.anchor}` ? "border-iris" : "border-rule"}`}>
             <p className="text-[12px] text-graphite"><span className="font-mono">{c.anchor}</span>{c.heading_path.length ? ` · ${c.heading_path.join(" / ")}` : ""}</p>
             <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-[14px] leading-relaxed text-ink">{c.text.trim()}</pre>
           </li>))}</ol>

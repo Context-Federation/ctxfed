@@ -45,7 +45,7 @@ export class Knowledge {
   /** Called with the ids of sources deleted with their space, so their credentials go too (§3.4, §11.1). */
   onSourcesDeleted?: (sources: string[]) => void;
   /** Called after a sync run (a source's or an upload's) that added, changed or removed documents (§9.1). */
-  onChanged?: (change: KnowledgeChange) => void;
+  onChanged?: (change: KnowledgeChange) => unknown;
 
   constructor(readonly store: Store, private readonly beforeWrite?: () => KnowledgeWriteHook | undefined) {}
 
@@ -280,7 +280,7 @@ export class Knowledge {
     if (!this.onChanged) return;
     const documents = report.documents.filter((d) => d.id && (d.change === "added" || d.change === "updated" || d.change === "removed"))
       .map((d) => ({ id: d.id!, change: d.change as "added" | "updated" | "removed", hash: d.change === "removed" ? null : this.document(d.id!)?.hash ?? null }));
-    try { this.onChanged({ source: src.id, space: src.space, kind: src.kind, propose: src.propose, by, finished_at: report.finished_at, documents }); }
+    try { this.onChanged({ source: src.id, space: src.space, kind: src.kind, propose: src.propose, by, finished_at: report.finished_at, trigger: "sync", documents }); }
     catch { /* a listener must never break a sync */ }
   }
 

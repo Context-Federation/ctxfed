@@ -7,6 +7,9 @@ import type { Connection, Elicit } from "./types.js";
 import { handoff } from "./library/handoff.js";
 import type { Library } from "./library/store.js";
 import { MEMORY_KINDS } from "./types.js";
+import { Access } from "./access.js";
+import { sourceChanged } from "./knowledge/freshness.js";
+import { oneLine } from "./util.js";
 
 /** Spec §5.3, verbatim. Must stay under 4,000 characters. */
 export const INSTRUCTIONS = `This server holds the user's context, shared by all their AI tools: rules, preferences, people, projects,
@@ -279,11 +282,16 @@ export function buildServer(cf: CF, connection: () => Connection, opts: { shared
   server.registerPrompt("review_memories", {
     description: "Review stale, proposed or duplicate memories.",
     argsSchema: { space: z.string().optional() },
-  }, ({ space }) => ({
-    messages: [{ role: "user", content: { type: "text", text:
+  }, ({ space }) => {
+    // Knowledge Library §9.5: confirmed memories whose cited passage changed or went since are listed as "source changed".
+    const changed = sourceChanged(cf, new Access(cf.store, connection()), { limit: 20 }).filter((x) => !space || x.space === space || x.space.startsWith(`${space}/`));
+    const list = changed.map((x) => `- ${x.id} (${x.space}): "${oneLine(x.text).slice(0, 200)}". Source changed: ${x.citation.status === "deleted" ? "the cited document was deleted"
+      : `${x.citation.document!.id}#${x.citation.cited_anchor} changed; the closest passage now is ${x.citation.document!.id}#${x.citation.anchor ?? "c1"}`}.`);
+    return { messages: [{ role: "user", content: { type: "text", text:
       `Search my memories${space ? ` in ${space}` : ""} and list ones that look stale, duplicated or still proposed. ` +
-      "For each, suggest end, merge or keep. Don't confirm proposed rules yourself; tell me to use the review page." } }],
-  }));
+      "For each, suggest end, merge or keep. Don't confirm proposed rules yourself; tell me to use the review page." +
+      (list.length ? `\n\nThese memories cite a document passage that changed since they were saved (source changed). Read the passage now with get_document and tell me whether each still holds; if not, propose the new version with supersedes:\n${list.join("\n")}` : "") } }] };
+  });
 
   return server;
 }

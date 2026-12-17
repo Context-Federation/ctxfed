@@ -4,6 +4,7 @@
 //   POST   /knowledge/sources                    connect one { space, kind, name?, config, secret?, every_minutes? } (owners)
 //   PATCH  /knowledge/sources/:id                change { name?, config?, secret?, every_minutes?, propose? } (owners) or { state } (editors)
 //   POST   /knowledge/sources/:id/sync           run now (editors and owners)
+//   POST   /knowledge/sources/:id/draft          draft memories from its documents now (editors and owners; servers that draft)
 //   GET    /knowledge/sources/:id/runs           the last 20 run reports (editors and owners)
 //   DELETE /knowledge/sources/:id                remove it with its documents and credential (owners)
 //
@@ -88,6 +89,10 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
     } catch (e) { send(res, e); }
   });
 
+  router.post("/knowledge/sources/:id/draft", (req, res) => {
+    try { res.status(202).json(draftReply(cf.requestDrafting(me(res), { source: String(req.params.id) }))); } catch (e) { send(res, e); }
+  });
+
   router.get("/knowledge/sources/:id/runs", (req, res) => {
     try { res.json({ runs: sources().runs(me(res), String(req.params.id)) }); } catch (e) { send(res, e); }
   });
@@ -98,4 +103,11 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
       res.json({ ok: true, message: `Removed, with its ${r.documents} document${r.documents === 1 ? "" : "s"} and its saved credential.` });
     } catch (e) { send(res, e); }
   });
+}
+
+/** The answer to "Draft now", for the web app. */
+export function draftReply(a: { queued: number; skipped?: number; message?: string }) {
+  const n = a.queued;
+  return { queued: n, skipped: a.skipped ?? 0, message: a.message ??
+    (n ? `Drafting from ${n} document${n === 1 ? "" : "s"}. Proposals appear in Review in a few minutes.` : "Nothing new to draft: these versions were drafted from already.") };
 }

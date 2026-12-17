@@ -168,6 +168,27 @@ test.describe("review", () => {
     expect((again.structuredContent as { skipped: { details?: { reason: string } }[] }).skipped[0].details?.reason).toBe("previously_rejected");
   });
 
+  test("source changed: a confirmed memory whose passage changed is listed with the passage now; still true clears it", async ({ app, world }) => {
+    const doc = world.cf.knowledge.documents(world.cf.store.spaces().map((s) => s.id))[0];
+    const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "novapay", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
+    const r = await world.cf.callTool(conn, "remember", { memories: [{ kind: "fact", text: "Rollbacks redeploy the previous image tag.", space: "novapay", about: ["me"],
+      source: { kind: "document", id: doc.id, chunk: "c2", quote: "redeploy the previous image tag" } }] });
+    const id = (r.structuredContent as { created: { id: string }[] }).created[0].id;
+    world.cf.confirm("sarah", id);
+    await world.cf.knowledge.sync(doc.source.id, [{ item_id: "runbooks/deploy.md", title: "Deployment runbook", mime: "text/markdown",
+      text: "# Deployment runbook\n\n## Releases\n\nDeploys go out on Tuesdays and Thursdays, once the release checklist is green.\n\n## Rollback\n\nTo roll back, run the rollback job and tell the on-call channel.\n" }], { by: "sarah" });
+    await nav(app, "Review");
+    const section = app.getByRole("region", { name: "Source changed" });
+    await expect(section.getByText("Rollbacks redeploy the previous image tag.")).toBeVisible();
+    await expect(section.getByText(/run the rollback job/)).toBeVisible();
+    await section.getByRole("link", { name: /Open the passage/ }).click();
+    await expect(app.getByRole("dialog").getByText(/run the rollback job/)).toBeVisible();
+    await app.goBack();
+    await app.getByRole("region", { name: "Source changed" }).getByRole("button", { name: "Still true" }).click();
+    await expect(app.getByText(/now cites the passage as it is/)).toBeVisible();
+    await expect(app.getByRole("region", { name: "Source changed" })).toHaveCount(0);
+  });
+
   test("reject a rule asks first", async ({ app }) => {
     await nav(app, "Review");
     await app.getByRole("button", { name: "Reject…" }).click();

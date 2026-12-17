@@ -7,6 +7,15 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Draft now (knowledge library spec §9.1): on servers that draft (`serverProposals`), editors and owners can ask for
+  drafts from a source or one document now, from the Sources section or the document view
+  (`POST /api/v1/knowledge/sources/:id/draft`, `POST /api/v1/knowledge/documents/:id/draft`, `cf.requestDrafting`).
+  Core hands the request to `onKnowledgeChanged` with `trigger: "request"` and documents marked `requested`; the
+  product answers with what it queued (`DraftingAnswer`) or refuses with a CFError. Not for sources set to `off`.
+- Source changed (knowledge library spec §9.5): confirmed memories whose cited passage changed or was deleted in a
+  later sync are listed on the Review page with what they quoted, the closest passage now and a link to it, and in the
+  `review_memories` prompt. Nothing changes on its own: "Still true" points the citation at the current passage (or
+  drops a deleted document's citation), or the person ends the memory. Counted in the Review badge.
 - Proposals from documents (knowledge library spec §9): the Review page groups proposals drafted from documents by
   document, with the cited passage beside each (and a note when it changed or was deleted), a possible duplicate with
   "keep that one, add this source to it", a warning when confirming shares a document with more people, edit before

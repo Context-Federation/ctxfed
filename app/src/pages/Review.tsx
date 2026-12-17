@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, kindName, type Duplicate, type MemoryDuplicate, type MoveItem, type ReviewItem, type SkillWaiting } from "../api";
+import { api, kindName, type Duplicate, type MemoryDuplicate, type MoveItem, type ReviewItem, type SkillWaiting, type SourceChangedItem } from "../api";
 import { WARNING_TEXT } from "./Skills";
 import { Link } from "react-router-dom";
 import { Button, Confirm, inputCls, KindMark, Notice, spaceName } from "../components/ui";
 
 export function Review({ onChange }: { onChange: () => void }) {
-  const [items, setItems] = useState<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[] } | null>(null);
+  const [items, setItems] = useState<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] } | null>(null);
   const [dups, setDups] = useState<Duplicate[] | null>(null);
   const [memDups, setMemDups] = useState<MemoryDuplicate[]>([]);
   const [notice, setNotice] = useState("");
@@ -28,7 +28,8 @@ export function Review({ onChange }: { onChange: () => void }) {
   const others = items?.proposed.filter((p) => !p.citation) ?? [];
   const docGroups = [...fromDocs.reduce((acc, p) => { const k = p.citation!.document?.id ?? "gone"; return acc.set(k, [...(acc.get(k) ?? []), p]); }, new Map<string, ReviewItem[]>())];
   const skills = items?.skills ?? [];
-  const empty = items && dups && !items.proposed.length && !items.moves.length && !skills.length && !dups.length && !memDups.length;
+  const changed = items?.source_changed ?? [];
+  const empty = items && dups && !items.proposed.length && !items.moves.length && !skills.length && !dups.length && !memDups.length && !changed.length;
 
   return (
     <div>
@@ -41,6 +42,11 @@ export function Review({ onChange }: { onChange: () => void }) {
         <h2 id="docs-h" className="text-[17px] font-semibold">Drafted from documents</h2>
         <p className="mt-1 max-w-[60ch] text-sm text-graphite">Memories drafted from your knowledge library. Check each against its passage: nothing reaches your AI tools until you confirm it.</p>
         {docGroups.map(([doc, ps]) => <DocumentGroup key={doc} doc={doc} items={ps} act={act} />)}
+      </section> : null}
+      {changed.length ? <section className="mt-8" aria-labelledby="changed-h">
+        <h2 id="changed-h" className="text-[17px] font-semibold">Source changed</h2>
+        <p className="mt-1 max-w-[60ch] text-sm text-graphite">These memories cite a passage that changed or was deleted in a later sync. Nothing changes on its own: check each one, then keep it or end it.</p>
+        <ul className="mt-3 divide-y divide-rule rounded-md border border-rule bg-sheet">{changed.map((m) => <SourceChangedRow key={m.id} m={m} act={act} />)}</ul>
       </section> : null}
       {others.length ? <h2 className="mt-8 text-[17px] font-semibold">Rules waiting for you</h2> : null}
       {others.length ? <ul className="mt-3 divide-y divide-rule rounded-md border border-rule bg-sheet">{others.map((r) => (
@@ -210,6 +216,36 @@ function ProposalRow({ p, act }: { p: ReviewItem; act: (f: () => Promise<unknown
           <Button onClick={() => setEditing(true)}>Edit</Button>
           <Button onClick={() => act(() => api.decide(p.id, "reject"), "Rejected. It won't be drafted from this document again.")}>Reject</Button>
         </>}
+      </div>
+    </li>
+  );
+}
+
+/** A confirmed memory whose cited passage changed: what it says, what it quoted, and the passage now (Knowledge Library §9.5). */
+function SourceChangedRow({ m, act }: { m: SourceChangedItem; act: (f: () => Promise<unknown>, msg: string) => Promise<void> }) {
+  const c = m.citation, d = c.document;
+  const passageLink = d ? { pathname: `/knowledge/${d.id}`, search: `?space=${encodeURIComponent(d.space)}`, hash: c.anchor ? `#${c.anchor}` : "" } : null;
+  return (
+    <li className="px-5 py-5">
+      <div className="grid gap-4 md:grid-cols-2 md:gap-6">
+        <div className="min-w-0">
+          <KindMark kind={m.kind} label={kindName(m.kind)} />{m.about ? <span className="ml-2 text-[13px] text-graphite">about {m.about}</span> : null}
+          <p className="mt-1 font-serif text-[19px] leading-snug">{m.text}</p>
+          <p className="mt-1 text-[13px] text-graphite">{m.space.startsWith("~") ? "Only you can see it" : `In ${spaceName(m.space)}`}</p>
+          {c.quote ? <p className="mt-2 text-[14px] text-graphite">It quoted: <q className="text-ink">{c.quote}</q></p> : null}
+        </div>
+        <figure className="min-w-0 border-l-2 border-rule pl-4">
+          <figcaption className="text-[12px] text-graphite">{d ? <>{d.title}{c.heading_path.length ? ` › ${c.heading_path.join(" › ")}` : ""}{c.anchor ? ` · ${c.anchor}` : ""}</> : "A deleted document"}</figcaption>
+          <p className="mt-1 text-[13px] text-danger">{c.status === "deleted" ? "The document it cites was deleted." : "The cited passage changed. This is the closest passage now:"}</p>
+          {c.passage ? <blockquote className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap text-[14px] leading-relaxed text-ink">{c.passage}</blockquote> : null}
+          {passageLink ? <Link to={passageLink} className="mt-2 inline-block text-[14px] font-medium text-iris underline">Open the passage in {d!.title}</Link> : null}
+        </figure>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button variant="primary" onClick={() => act(() => api.stillTrue(m.id), c.status === "deleted" ? "Kept. It no longer cites the deleted document." : "Kept. It now cites the passage as it is.")}>Still true</Button>
+        <Confirm title="End this memory?" action="End memory" onConfirm={() => act(() => api.end(m.id), "Ended. It stays in its history, and your AI tools no longer get it.")}
+          body={<><p className="font-serif text-[16px] text-ink">"{m.text}"</p><p className="mt-2">It stays in its history. To say what changed instead, add the new version in Context.</p></>}
+          trigger={<Button>End it…</Button>} />
       </div>
     </li>
   );

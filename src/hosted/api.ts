@@ -34,6 +34,7 @@ function matchesQuery(q: string, text: string): boolean {
 }
 import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, mergeEntities } from "./merge.js";
 import { clientLabel, pendingFor } from "./review.js";
+import { markSourceChecked, sourceChanged } from "../knowledge/freshness.js";
 import type { Sessions, WebSession } from "./sessions.js";
 import { primaryEmail } from "./signin.js";
 
@@ -87,9 +88,10 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const items = cf.store.memories(access.readable).filter((m) => isCurrent(m)).length;
     const pending = pendingFor(cf, user);
     const skillsWaiting = skillsForReview(cf, user).length;
+    const changedSources = sourceChanged(cf, access).filter((x) => x.writable).length;
     res.json({
       user, label: u.label, email: primaryEmail(cf, user) ?? null, csrf: (res.locals.session as WebSession).csrf,
-      counts: { memories: items, review: pending.proposed.length + pending.moves.length + skillsWaiting,
+      counts: { memories: items, review: pending.proposed.length + pending.moves.length + skillsWaiting + changedSources,
                 skills: skillRecords(cf.store, access.readable).filter((s) => isCurrent(s)).length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
                 setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.setup_done_at).length },
       // First-run checklist on Home: connect a tool, add the line, save something from a tool, a second tool, the library.
@@ -226,7 +228,15 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
 
   router.get("/review", (_req, res) => {
     const p = pendingFor(cf, me(res));
-    res.json({ proposed: p.proposed, moves: p.moves, skills: skillsForReview(cf, me(res)) });
+    // Confirmed memories whose cited passage changed or went (Knowledge Library §9.5), for the people who can act on them.
+    const source_changed = sourceChanged(cf, new Access(cf.store, conn(cf, me(res))), { limit: 200 }).filter((x) => x.writable);
+    res.json({ proposed: p.proposed, moves: p.moves, skills: skillsForReview(cf, me(res)), source_changed });
+  });
+  // "Still true": checked against the document as it is now; the citation moves to the current passage. Never automatic.
+  router.post("/review/source-changed/:id", json, (req, res) => {
+    if ((req.body as Record<string, unknown> | undefined)?.action !== "still_true") return fail(res, 400, "action is still_true");
+    if (!markSourceChecked(cf, new Access(cf.store, conn(cf, me(res))), String(req.params.id))) return fail(res, 404, "That memory is no longer waiting for a check.", "not_found");
+    res.json({ ok: true });
   });
   router.post("/review/:id", json, async (req, res) => {
     const user = me(res);

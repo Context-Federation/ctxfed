@@ -5,6 +5,7 @@
 //   PUT    /knowledge/documents?space=&name=     upload a file as the request body (streamed, never held whole)
 //   POST   /knowledge/documents                  upload JSON { space, name, title?, mime?, text }
 //   DELETE /knowledge/documents/:id              delete a document, its chunks and index entries
+//   POST   /knowledge/documents/:id/draft        draft memories from it now (editors and owners; servers that draft)
 //
 // Access is the space's (Knowledge Library §10): readers read, editors and owners add and delete. Products refuse or
 // count through CFHooks.beforeKnowledge (plans, storage).
@@ -17,6 +18,7 @@ import type { RunReport } from "../knowledge/types.js";
 import { count } from "../metrics.js";
 import { CFError, type Connection } from "../types.js";
 import { spacesForUser } from "./accounts.js";
+import { draftReply } from "./api-sources.js";
 
 const STATUS: Record<string, number> = { not_found: 404, invalid_input: 400, forbidden_space: 403, limit_exceeded: 413, conflict: 409, unsupported: 403, rate_limited: 429 };
 
@@ -80,7 +82,9 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
       const d = k.document(String(req.params.id));
       if (!d || !access.readable.has(d.space)) throw new CFError("not_found", "That document is gone, or you can't see it.");
       const chunks = k.chunks(d.id).map(({ anchor, heading_path, hash, tokens, text }) => ({ anchor, heading_path, hash, tokens, text }));
-      res.json({ document: { ...d, space: access.path(d.space) }, chunks, writable: access.writable.has(d.space) });
+      const role = access.role(user, d.space);
+      const can_draft = cf.serverProposals && (role === "editor" || role === "owner") && k.source(d.source.id)?.propose !== "off";
+      res.json({ document: { ...d, space: access.path(d.space) }, chunks, writable: access.writable.has(d.space), can_draft });
     } catch (e) { send(res, e); }
   });
 
@@ -121,6 +125,10 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
       if (typeof b.text !== "string") throw new CFError("invalid_input", "text is required");
       reply(res, await upload(res, me(res), b.space, b.name, typeof b.mime === "string" ? b.mime : undefined, [b.text], typeof b.title === "string" ? b.title : undefined));
     } catch (e) { send(res, e); }
+  });
+
+  router.post("/knowledge/documents/:id/draft", (req, res) => {
+    try { res.status(202).json(draftReply(cf.requestDrafting(me(res), { document: String(req.params.id) }))); } catch (e) { send(res, e); }
   });
 
   router.delete("/knowledge/documents/:id", (req, res) => {

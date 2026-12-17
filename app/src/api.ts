@@ -12,6 +12,10 @@ export interface MoveItem { id: string; record: string; label: string; from: str
 export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number> }; review_group?: string }
 export interface ReviewCitation { document: { id: string; title: string; url: string | null; space: string; source_kind: string } | null; anchor: string | null;
   passage: string | null; heading_path: string[]; status: "current" | "moved" | "changed" | "deleted" }
+/** A confirmed memory whose cited passage changed or went in a later sync (Knowledge Library §9.5). */
+export interface SourceChangedItem { id: string; kind: string; text: string; space: string; about: string | null; writable: boolean;
+  citation: { document: { id: string; title: string; url: string | null; space: string; source_kind: string } | null; status: "changed" | "deleted";
+    cited_anchor: string | null; anchor: string | null; heading_path: string[]; passage: string | null; quote: string | null } }
 export interface ReviewItem { id: string; kind: string; text: string; detail?: string | null; space: string; by: string; at: string;
   about?: string | null; citation?: ReviewCitation; possible_duplicate?: { id: string; text: string } | null; widening?: boolean }
 export interface SkillWaiting { skill: string; name: string; version: number; space: string; by: string; warnings: string[]; note: string | null; at: string }
@@ -98,7 +102,8 @@ export const api = {
   edit: (id: string, b: { text?: string; kind?: Kind; about?: string[] }) => call<{ id: string }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
   end: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
   remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  review: () => call<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[] }>("/review"),
+  review: () => call<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] }>("/review"),
+  stillTrue: (id: string) => call<{ ok: boolean }>(`/review/source-changed/${encodeURIComponent(id)}`, { method: "POST", body: { action: "still_true" } }),
   decide: (id: string, action: "confirm" | "reject" | "as_preference", except?: string[]) =>
     call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action, ...(except?.length ? { except } : {}) } }),
   confirmEdited: (id: string, text: string, detail: string | null) =>

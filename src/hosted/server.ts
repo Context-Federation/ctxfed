@@ -13,6 +13,7 @@ import { createOAuthMetadata, getOAuthProtectedResourceMetadataUrl, mcpAuthRoute
 import type { CF } from "../cf.js";
 import { buildServer } from "../mcp.js";
 import { addUser, checkPassword, spacesForUser, takeInvite } from "./accounts.js";
+import { lockMessage, PasswordGuard, type PasswordGuardOptions } from "./password-guard.js";
 import { CFOAuthProvider, type PendingAuthorization, txnFromBrowser } from "./oauth.js";
 import { ClientAssertionVerifier, ClientAuthError, JWT_BEARER, type KeyedClient, peekJwt, SUPPORTED_ALGS } from "./clientauth.js";
 import { escapeHtml, renderConsent, renderError, renderLogin, renderMessage, renderPage, renderWebLogin, type LoginOptions } from "./pages.js";
@@ -34,6 +35,8 @@ export interface HostedOptions {
   fetchImpl?: typeof fetch;
   /** Allow user + password sign-in (default true). */
   passwordLogin?: boolean;
+  /** Per-account limit on failed password attempts (on top of the per-IP rate limit). */
+  passwordGuard?: PasswordGuardOptions;
   /** OpenID Connect identity providers for "Continue with …" sign-in. */
   oidc?: OidcProviderConfig[];
   /** Who may create an account by signing in with a provider (default "off": invited or linked users only). */
@@ -203,6 +206,17 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     next();
   };
   const webLogin = (returnTo: string, error?: string) => renderWebLogin(returnTo, error, loginOpts);
+  const guard = new PasswordGuard(opts.passwordGuard);
+  /** Checks a password under the per-account limit: undefined when it is right, otherwise the message to show. */
+  const tryPassword = (res: express.Response, user: string, password: string): string | undefined => {
+    const wait = guard.retryAfter(user);
+    if (wait > 0) { res.status(429).set("Retry-After", String(Math.ceil(wait / 1000))); return lockMessage(wait); }
+    if (checkPassword(cf, user, password)) { guard.success(user); return undefined; }
+    const locked = guard.failure(user);
+    if (locked > 0) { res.status(429).set("Retry-After", String(Math.ceil(locked / 1000))); return lockMessage(locked); }
+    res.status(401);
+    return "Wrong user or password.";
+  };
 
   // Password sign-in: from the AI-tool consent flow (txn) …
   app.post("/consent/login", frameGuard, loginLimit, sameOrigin, form, (req, res) => {
@@ -210,10 +224,8 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     const txn = browserTxn(req, req.body.txn);
     if (!txn) { res.status(400).type("html").send(expired); return; }
     const user = String(req.body.user ?? "").trim().toLowerCase();
-    if (!checkPassword(cf, user, String(req.body.password ?? ""))) {
-      res.status(401).type("html").send(login(txn, "Wrong user or password."));
-      return;
-    }
+    const refused = tryPassword(res, user, String(req.body.password ?? ""));
+    if (refused) { res.type("html").send(login(txn, refused)); return; }
     txn.user = user;
     provider.saveTxn(txn);
     sessions.start(res, user);
@@ -230,7 +242,8 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     const returnTo = safeReturn(req.body.return);
     if (!passwordLogin) { res.status(404).type("html").send(renderMessage("Not available", "Password sign-in is turned off on this server.")); return; }
     const user = String(req.body.user ?? "").trim().toLowerCase();
-    if (!checkPassword(cf, user, String(req.body.password ?? ""))) { res.status(401).type("html").send(webLogin(returnTo, "Wrong user or password.")); return; }
+    const refused = tryPassword(res, user, String(req.body.password ?? ""));
+    if (refused) { res.type("html").send(webLogin(returnTo, refused)); return; }
     sessions.start(res, user);
     res.redirect(303, returnTo);
   });

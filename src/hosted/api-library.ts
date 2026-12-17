@@ -5,7 +5,8 @@ import express, { type Express, type NextFunction, type Request, type Response, 
 import { rateLimit } from "express-rate-limit";
 import type { CF } from "../cf.js";
 import { handoff } from "../library/handoff.js";
-import { ImportError, parseExport } from "../library/imports.js";
+import { importExportFile, receiveUpload } from "../library/import-stream.js";
+import { ImportError } from "../library/imports.js";
 import { type Device, Library, LibraryError, MAX_ARCHIVE_BYTES, MAX_SYNC_BYTES } from "../library/store.js";
 import { count } from "../metrics.js";
 
@@ -13,6 +14,8 @@ const fail = (res: Response, e: unknown) => {
   const status = e instanceof LibraryError ? e.status : e instanceof ImportError ? 400 : 500;
   res.status(status).json({ error: status === 500 ? "internal_error" : "invalid_input", message: status === 500 ? "Something went wrong." : (e as Error).message });
 };
+/** Largest chat export upload. */
+const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
 const q = (req: Request, k: string) => (typeof req.query[k] === "string" ? String(req.query[k]) : undefined);
 
 /** Web app endpoints, mounted on the /api/v1 router (signed in). */
@@ -59,22 +62,31 @@ export function mountLibraryApi(router: Router, cf: CF, lib: Library, me: (res: 
     res.status(ok ? 200 : 404).json(ok ? { ok: true, message: "Removed. That computer can't send sessions anymore; what it sent stays." } : { error: "not_found", message: "Already removed." });
   });
   const uploadLimit = rateLimit({ windowMs: 10 * 60_000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false, keyGenerator: (_req, res) => me(res), validate: { keyGeneratorIpFallback: false } });
-  // One import at a time on the whole server: an upload is held in memory while it's read, and the server may be small.
+  // One import at a time on the whole server: an import reads a large file and writes many sessions, and the server
+  // may be small. The upload goes to a temporary file and is read one conversation at a time (bounded memory).
   let importing = false;
   const oneAtATime = (_req: Request, res: Response, next: NextFunction) => {
     if (importing) { res.status(503).set("Retry-After", "30").json({ error: "busy", message: "Another import is running. Try again in a minute." }); return; }
     importing = true; res.on("close", () => { importing = false; }); next();
   };
-  router.post("/sessions/import", uploadLimit, oneAtATime, express.raw({ type: () => true, limit: "100mb" }), (req, res) => {
+  router.post("/sessions/import", uploadLimit, oneAtATime, async (req, res) => {
+    const declared = req.headers["content-length"] === undefined ? undefined : Number(req.headers["content-length"]);
+    let upload: Awaited<ReturnType<typeof receiveUpload>> | undefined;
     try {
-      const data = req.body as Buffer;
-      if (!Buffer.isBuffer(data) || !data.length) throw new ImportError("Choose the export file first.");
-      const { source, sessions } = parseExport(data);
-      const results = lib.importSessions(me(res), sessions, q(req, "space") ?? "~");
-      const added = results.filter((r) => r.accepted > 0).length, skipped = results.filter((r) => r.skipped_reason).length;
+      upload = await receiveUpload(req, MAX_IMPORT_BYTES, Number.isFinite(declared) ? declared : undefined);
+      if (!upload.bytes) throw new ImportError("Choose the export file first.");
+      const user = me(res), space = q(req, "space") ?? "~";
+      let added = 0, skipped = 0;
+      const { source, conversations } = await importExportFile(upload.path, (sessions) => {
+        const results = lib.importSessions(user, sessions, space);
+        added += results.filter((r) => r.accepted > 0).length; skipped += results.filter((r) => r.skipped_reason).length;
+      });
       count(cf.store.db, "saving", `session_import_${source}`);
-      res.json({ ok: true, source, conversations: sessions.length, updated: added, skipped, message: `Imported ${sessions.length} ${source === "chatgpt" ? "ChatGPT" : "Claude"} conversations${skipped ? `; ${skipped} skipped` : ""}.` });
-    } catch (e) { fail(res, e); }
+      res.json({ ok: true, source, conversations, updated: added, skipped, message: `Imported ${conversations} ${source === "chatgpt" ? "ChatGPT" : "Claude"} conversations${skipped ? `; ${skipped} skipped` : ""}.` });
+    } catch (e) {
+      if (!req.complete) res.set("Connection", "close");                 // don't read the rest of a refused upload
+      fail(res, e);
+    } finally { upload?.done(); }
   });
 }
 

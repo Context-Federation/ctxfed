@@ -1,43 +1,12 @@
-// Chat apps' official exports → sessions (spec §5.4). Accepts the export ZIP or the conversations JSON inside it.
-import { strFromU8, unzipSync } from "fflate";
+// Chat apps' official exports → sessions (spec §5.4): one conversation from ChatGPT or Claude at a time.
 import type { Entry, Part, ReadSession } from "./types.js";
 
 type Rec = Record<string, any>;
 export class ImportError extends Error {}
 
-const MAX_UNPACKED = 150e6;
-
 const iso = (t: unknown) => (typeof t === "number" ? new Date(t * 1000).toISOString() : typeof t === "string" && t ? new Date(t).toISOString() : "");
 
-/** Finds conversations in an upload: a ZIP from ChatGPT or Claude, or their conversations.json. */
-export function parseExport(data: Buffer): { source: "chatgpt" | "claude"; sessions: ReadSession[] } {
-  let docs: unknown[] = [];
-  if (data[0] === 0x50 && data[1] === 0x4b) {                     // "PK": a ZIP
-    let files: Record<string, Uint8Array>;
-    // Only the conversations files, and only as much as fits: a small ZIP can claim gigabytes once unpacked.
-    let total = 0;
-    try {
-      files = unzipSync(new Uint8Array(data), { filter: (f) => {
-        if (!/(^|\/)conversations(-\d+)?\.json$/.test(f.name)) return false;
-        total += f.originalSize;
-        if (total > MAX_UNPACKED) throw new ImportError(`That export is over ${MAX_UNPACKED / 1e6} MB unpacked. Split it, or import the newest conversations first.`);
-        return true;
-      } });
-    }
-    catch (e) { throw e instanceof ImportError ? e : new ImportError("That ZIP couldn't be opened."); }
-    const names = Object.keys(files).sort();
-    if (!names.length) throw new ImportError("No conversations.json in that ZIP. Upload the export from ChatGPT or Claude.");
-    for (const n of names) { const v = JSON.parse(strFromU8(files[n])); docs.push(...(Array.isArray(v) ? v : [v])); }
-  } else {
-    let v: unknown;
-    try { v = JSON.parse(data.toString("utf8")); } catch { throw new ImportError("That file isn't a ZIP or JSON export."); }
-    docs = Array.isArray(v) ? v : [v];
-  }
-  const sample = docs.find((d) => d && typeof d === "object") as Rec | undefined;
-  if (sample?.mapping) return { source: "chatgpt", sessions: docs.map((d) => fromChatGpt(d as Rec)).filter((s): s is ReadSession => !!s) };
-  if (sample?.chat_messages) return { source: "claude", sessions: docs.map((d) => fromClaude(d as Rec)).filter((s): s is ReadSession => !!s) };
-  throw new ImportError("This doesn't look like a ChatGPT or Claude export.");
-}
+// Reading the export itself (ZIP or JSON, with bounded memory) is in import-stream.ts.
 
 /** ChatGPT: a tree in `mapping`; `current_node` is the visible branch's leaf. All branches are kept. */
 export function fromChatGpt(c: Rec): ReadSession | undefined {

@@ -77,6 +77,14 @@ All notable changes to this project are listed here. The format follows
 - Every MCP tool has a title. `glama.json` lets the maintainers claim the Glama listing.
 
 ### Security
+- Password sign-in has a per-account limit on failures as well as the per-IP rate limit: after 5 wrong passwords for a
+  user name, each further failure locks that name for 30 seconds, doubling up to 15 minutes; a correct password
+  resets the count and a day without failures forgets them. While locked, even the right password is refused (429
+  with `Retry-After`). Unknown names are treated the same, so the message doesn't reveal which accounts exist.
+- Chat export uploads (web import, up to 100 MB) are streamed to a temporary file instead of memory; the ZIP's
+  central directory is read from the file, only the conversations files are inflated, as streams, with the unpacked
+  size counted as it really unpacks, and the JSON is read one conversation at a time (each at most 32 MB) and saved in
+  batches. Still one import at a time per server.
 - Changing a password signs that person out of every browser session.
 - Original session files are streamed to disk as they upload, never held in memory; a declared size over the limit
   is refused before the body is read.

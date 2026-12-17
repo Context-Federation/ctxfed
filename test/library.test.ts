@@ -1,6 +1,6 @@
 // Session library (the session library spec): readers, redaction, sync, access, imports, handoff, MCP tools,
 // HTTP endpoints and the collector end to end.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,7 +13,8 @@ import { CF } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
 import { createHostedApp } from "../src/hosted/server.js";
 import { handoff } from "../src/library/handoff.js";
-import { parseExport } from "../src/library/imports.js";
+import { importExportFile } from "../src/library/import-stream.js";
+import type { ReadSession } from "../src/library/types.js";
 import { readClaudeCode } from "../src/library/readers/claude-code.js";
 import { readCodex } from "../src/library/readers/codex.js";
 import { readGeminiCli } from "../src/library/readers/gemini-cli.js";
@@ -168,27 +169,36 @@ describe("store", () => {
     expect(full.sync(d2, { sessions: [{ index: other.index, entries: other.entries }] })[0].skipped_reason).toMatch(/nearly full/);
   });
 
-  it("hostile exports: cycles end, ZIPs that unpack too large are refused", () => {
+  /** Reads an export as the server does: from a file, a batch at a time. */
+  const parseExport = async (data: Buffer, limits = {}) => {
+    const file = join(mkdtempSync(join(tmpdir(), "cf-exp-")), "upload");
+    writeFileSync(file, data);
+    const sessions: ReadSession[] = [];
+    const r = await importExportFile(file, (b) => sessions.push(...b), limits);
+    return { ...r, sessions };
+  };
+
+  it("hostile exports: cycles end, ZIPs that unpack too large are refused", async () => {
     const user = { id: "u", message: { author: { role: "user" }, content: { content_type: "text", parts: ["hi"] }, create_time: 1 }, parent: "x", children: ["x"] };
     const loop = [{ id: "c1", title: "t", create_time: 1, current_node: "x", mapping: {
       x: { id: "x", parent: "y", children: ["y"] }, y: { id: "y", parent: "x", children: ["x", "u"] }, u: user } }];
     const t = Date.now();
-    expect(() => parseExport(Buffer.from(JSON.stringify(loop)))).not.toThrow();
+    await parseExport(Buffer.from(JSON.stringify(loop)));
     expect(Date.now() - t).toBeLessThan(1000);
     const big = Buffer.from(zipSync({ "conversations.json": new Uint8Array(151e6) }, { level: 1 }));
-    expect(() => parseExport(big)).toThrow(/over 150 MB unpacked/);
+    await expect(parseExport(big)).rejects.toThrow(/over 150 MB unpacked/);
   });
 
-  it("imports ChatGPT (tree, head = current node, temporary chats skipped) and Claude exports, also from a ZIP", () => {
+  it("imports ChatGPT (tree, head = current node, temporary chats skipped) and Claude exports, also from a ZIP", async () => {
     const { lib } = setup();
     const zip = Buffer.from(zipSync({ "conversations.json": strToU8(readFileSync(fx("chatgpt-conversations.json"), "utf8")) }));
-    const cg = parseExport(zip);
+    const cg = await parseExport(zip);
     expect(cg.source).toBe("chatgpt");
     expect(cg.sessions).toHaveLength(1);
     const [r] = lib.importSessions("sarah", cg.sessions);
     const visible = lib.entries(r.id!).map((e) => (e.parts[0] as { text: string }).text);
     expect(visible).toEqual(["Ideas for a weekend in Lisbon?", "Alfama, Belém, LX Factory.", "Thanks!"]);   // not the old branch
-    const cl = parseExport(readFileSync(fx("claude-conversations.json")));
+    const cl = await parseExport(readFileSync(fx("claude-conversations.json")));
     expect(cl.source).toBe("claude");
     const [r2] = lib.importSessions("sarah", cl.sessions);
     expect(lib.get("sarah", r2.id!)).toMatchObject({ title: "Gift for Dad", summary: "Fishing reel ideas", source: { tool: "claude" } });

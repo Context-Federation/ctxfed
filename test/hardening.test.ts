@@ -1,20 +1,23 @@
 // Security items still open after the 30 Nov and 4 Dec 2026 reviews: password changes end web sessions, archive uploads
 // stream to disk, search's hidden count doesn't depend on the query, bundle imports apply remember's checks, the CLI
-// takes keys without putting them on the command line, and unused DCR clients are purged.
+// takes keys without putting them on the command line, unused DCR clients are purged, password failures lock an account for a while, and chat exports import with bounded memory.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { exportBundle, importBundle } from "../src/bundle.js";
 import { CF } from "../src/cf.js";
 import { addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
 import type { PendingAuthorization } from "../src/hosted/oauth.js";
 import { purge } from "../src/hosted/purge.js";
+import { PasswordGuard } from "../src/hosted/password-guard.js";
 import { createHostedApp } from "../src/hosted/server.js";
+import { importExportFile, JsonValueSplitter } from "../src/library/import-stream.js";
 import { readClaudeCode } from "../src/library/readers/claude-code.js";
 import { Library } from "../src/library/store.js";
 import type { Entity, Link, Memory } from "../src/types.js";
@@ -39,6 +42,56 @@ describe("password change", () => {
     expect(setPassword(cf, "sarah", "a different long password")).toEqual({ endedSessions: 2 });
     expect(sessionsOf(cf, "sarah")).toBe(0);
     expect(sessionsOf(cf, "rob")).toBe(1);
+  });
+});
+
+describe("failed password attempts per account", () => {
+  it("lock a name progressively after five failures, for a limited time; a correct password resets the count", () => {
+    let t = 0;
+    const g = new PasswordGuard({ now: () => t });
+    for (let i = 0; i < 5; i++) expect(g.failure("sarah")).toBe(0);
+    expect(g.retryAfter("sarah")).toBe(0);
+    expect(g.failure("sarah")).toBe(30_000);                       // 6th: 30 s
+    t += 30_000;
+    expect(g.retryAfter("sarah")).toBe(0);
+    expect(g.failure("sarah")).toBe(60_000);                       // 7th: doubled
+    for (let i = 0; i < 20; i++) { t += 16 * 60_000; g.failure("sarah"); }
+    expect(g.retryAfter("sarah")).toBe(15 * 60_000);               // never more than the cap
+    t += 15 * 60_000;
+    expect(g.retryAfter("sarah")).toBe(0);                         // and it always ends
+    g.success("sarah");
+    for (let i = 0; i < 5; i++) expect(g.failure("sarah")).toBe(0); // back to five free failures
+    expect(g.retryAfter("rob")).toBe(0);                           // other names are untouched
+    t += 25 * 3600_000;
+    expect(g.failure("sarah")).toBe(0);                            // a quiet day forgets old failures
+  });
+
+  it("keeps a bounded number of names", () => {
+    const g = new PasswordGuard({ maxEntries: 3 });
+    for (const u of ["a", "b", "c", "d", "e"]) g.failure(u);
+    expect(g.size).toBe(3);
+  });
+
+  it("refuse even the right password while locked, the same way for unknown names", async () => {
+    const cf = new CF(); addUser(cf, "sarah", "Sarah"); setPassword(cf, "sarah", "correct horse battery staple");
+    let t = Date.now();
+    const { server, base } = await listen(createHostedApp(cf, { baseUrl: new URL("http://127.0.0.1:1"), purge: false, library: false,
+      passwordGuard: { freeFailures: 2, now: () => t } }).app);
+    const post = (user: string, password: string) => fetch(`${base}/login`, { method: "POST", redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ user, password, return: "/app" }).toString() });
+    try {
+      expect((await post("sarah", "wrong one")).status).toBe(401);
+      expect((await post("sarah", "wrong two")).status).toBe(401);
+      const third = await post("sarah", "wrong three");
+      expect(third.status).toBe(429);
+      expect(third.headers.get("retry-after")).toBe("30");
+      expect(await third.text()).toMatch(/Too many failed attempts for this user/);
+      expect((await post("sarah", "correct horse battery staple")).status).toBe(429);   // locked: not even checked
+      for (const p of ["x1", "x2"]) await post("nobody", p);
+      expect((await post("nobody", "x3")).status).toBe(429);                           // unknown names look the same
+      t += 31_000;
+      expect((await post("sarah", "correct horse battery staple")).status).toBe(303);   // the lock ends by itself
+    } finally { server.closeAllConnections(); server.close(); }
   });
 });
 
@@ -199,6 +252,90 @@ describe("keys on the command line", () => {
         expect(r.command).not.toContain(r.key);
         expect(r.command).not.toContain("--key");
       }
+    } finally { server.closeAllConnections(); server.close(); }
+  });
+});
+
+describe("chat export import (web upload)", () => {
+  const claude = (i: number, pad = 0) => ({ uuid: `cl-${i}`, name: `Chat ${i}`, created_at: "2026-11-10T10:00:00Z", updated_at: "2026-11-10T10:05:00Z",
+    chat_messages: [{ uuid: `m-${i}`, sender: "human", created_at: "2026-11-10T10:00:00Z", text: `Question ${i} "quoted" [x] {y} \\ é ${"z".repeat(pad)}`, content: [], attachments: [], files: [] }] });
+  const toFile = (data: Uint8Array) => { const f = join(mkdtempSync(join(tmpdir(), "cf-zip-")), "upload"); writeFileSync(f, data); return f; };
+
+  it("splits JSON into one value at a time, across chunk boundaries, strings with brackets and escapes included", () => {
+    const docs = [claude(1), { a: "]},[{", b: [1, { c: "\\\"" }] }, claude(2)];
+    const text = Buffer.from(`\ufeff [ ${docs.map((d) => JSON.stringify(d)).join(" ,\n")} ]  `);
+    for (const size of [1, 3, 7, 64, text.length]) {
+      const got: unknown[] = [];
+      const sp = new JsonValueSplitter((v) => got.push(v), 1e6);
+      for (let i = 0; i < text.length; i += size) sp.write(text.subarray(i, i + size));
+      sp.end();
+      expect(got).toEqual(docs);
+    }
+    const one: unknown[] = []; const sp = new JsonValueSplitter((v) => one.push(v), 1e6);
+    sp.write(Buffer.from(JSON.stringify(claude(3)))); sp.end();
+    expect(one).toEqual([claude(3)]);
+    expect(() => { const t = new JsonValueSplitter(() => {}, 1e6); t.write(Buffer.from("[{\"a\": 1}, {\"b\"")); t.end(); }).toThrow(/part-way/);
+    expect(() => new JsonValueSplitter(() => {}, 10).write(Buffer.from(JSON.stringify([claude(4)])))).toThrow(/too large/);
+  });
+
+  it("reads a large archive a conversation at a time, in batches, with bounded memory", async () => {
+    const n = 20_000;
+    const json = strToU8(JSON.stringify(Array.from({ length: n }, (_, i) => claude(i, 3000))));
+    expect(json.length).toBeGreaterThan(60e6);
+    const file = toFile(zipSync({ "data/conversations.json": json, "images/a.png": new Uint8Array(1000) }, { level: 1 }));
+    let batches = 0, total = 0, largest = 0;
+    const r = await importExportFile(file, (b) => { batches++; total += b.length; largest = Math.max(largest, b.length); },
+      { maxConversationBytes: 64 * 1024, batchSize: 500 });                 // no conversation is held with more than 64 KB
+    expect(r).toEqual({ source: "claude", conversations: n });
+    expect(total).toBe(n);
+    expect(largest).toBe(500);
+    expect(batches).toBe(n / 500);
+  }, 60_000);
+
+  it("counts the bytes as they really unpack, not as the ZIP claims, and refuses broken or encrypted ZIPs", async () => {
+    const zip = zipSync({ "conversations.json": strToU8(JSON.stringify(Array.from({ length: 300 }, (_, i) => claude(i, 5000)))) }, { level: 9 });
+    const cd = Buffer.from(zip).lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    const lying = Buffer.from(zip); lying.writeUInt32LE(10, cd + 24);         // claims 10 bytes unpacked
+    await expect(importExportFile(toFile(lying), () => {}, { maxUnpackedBytes: 1e6 })).rejects.toThrow(/over 1 MB unpacked/);
+    const encrypted = Buffer.from(zip); encrypted.writeUInt16LE(1, cd + 8);
+    await expect(importExportFile(toFile(encrypted), () => {})).rejects.toThrow(/encrypted/);
+    const corrupt = Buffer.from(zip); corrupt.fill(0xff, 60, 400);
+    await expect(importExportFile(toFile(corrupt), () => {})).rejects.toThrow(/couldn't be opened|isn't valid JSON/);
+    await expect(importExportFile(toFile(Buffer.from(zip).subarray(0, 100)), () => {})).rejects.toThrow(/couldn't be opened/);
+    await expect(importExportFile(toFile(zipSync({ "notes.txt": strToU8("hi") })), () => {})).rejects.toThrow(/No conversations.json/);
+  });
+
+  it("over HTTP: refuses a declared size over 100 MB before reading, and one import at a time stays", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "cf-imp-"));
+    const cf = new CF(); addUser(cf, "sarah", "Sarah"); setPassword(cf, "sarah", "correct horse battery staple");
+    const { server, base } = await listen(createHostedApp(cf, { baseUrl: new URL("http://127.0.0.1:1"), purge: false, library: { archiveDir: join(tmp, "archives") } }).app);
+    try {
+      const cookie = (await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ user: "sarah", password: "correct horse battery staple", return: "/app" }).toString() })).headers.get("set-cookie")!.split(";")[0];
+      const me = await (await fetch(`${base}/api/v1/me`, { headers: { cookie } })).json() as { csrf: string };
+      const headers = { cookie, "x-csrf-token": me.csrf, "content-type": "application/octet-stream" };
+      // Declared too large: refused straight away, without sending the body.
+      const tooBig = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const u = new URL(`${base}/api/v1/sessions/import`);
+        const r = request({ host: u.hostname, port: u.port, path: u.pathname, method: "POST", headers: { ...headers, "content-length": String(101 * 1024 * 1024) } }, (res) => {
+          let body = ""; res.on("data", (c) => { body += c; }); res.on("end", () => resolve({ status: res.statusCode!, body }));
+        });
+        r.on("error", reject); r.write("[");
+      });
+      expect(tooBig.status).toBe(413);
+      expect(tooBig.body).toMatch(/over 100 MB/);
+
+      // While one upload is still arriving, a second is turned away.
+      const slow = request({ host: "127.0.0.1", port: new URL(base).port, path: "/api/v1/sessions/import", method: "POST", headers: { ...headers, "content-length": "1000" } });
+      slow.on("error", () => {}); slow.write("[");
+      await new Promise((r) => setTimeout(r, 100));
+      const busy = await fetch(`${base}/api/v1/sessions/import`, { method: "POST", headers, body: JSON.stringify([claude(1)]) });
+      expect(busy.status).toBe(503);
+      slow.destroy();
+      await new Promise((r) => setTimeout(r, 100));
+      const ok = await fetch(`${base}/api/v1/sessions/import`, { method: "POST", headers, body: JSON.stringify([claude(1), claude(2)]) });
+      expect(await ok.json()).toMatchObject({ source: "claude", conversations: 2, updated: 2 });
+      expect(readdirSync(tmpdir()).filter((f) => f.startsWith("cf-import-"))).toEqual([]);   // temporary files are gone
     } finally { server.closeAllConnections(); server.close(); }
   });
 });

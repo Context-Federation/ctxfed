@@ -320,8 +320,8 @@ function Checklist({ d, me, onDescribe }: { d: SpaceOverview; me: Me; onDescribe
           <div className="min-w-0">
             <p className={`text-sm font-medium ${s.done || !s.available ? "text-graphite" : ""} ${s.done ? "line-through decoration-rule" : ""}`}>{STEP[s.id].title}<span className="sr-only">{s.done ? " (done)" : !s.available ? " (not on your plan)" : ""}</span></p>
             {!s.done && s.available ? <p className="text-[13px] text-graphite">{body(s)}</p> : null}
-            {!s.available ? <p className="text-[13px] text-graphite">{d.knowledge.available ? "" : d.knowledge.message}{" "}
-              {me.features.includes("plan") ? <Link to="/billing" className={linkCls}>See plans</Link> : null}</p> : null}
+            {!s.available ? <p className="text-[13px] text-graphite">{s.id === "knowledge" && !d.knowledge.available ? <>{d.knowledge.message}{" "}
+              {me.features.includes("plan") ? <Link to="/billing" className={linkCls}>See plans</Link> : null}</> : "Needs the knowledge library, like the step above."}</p> : null}
             {s === next && canAct(s) ? (s.id === "describe"
               ? <Button variant="primary" className="mt-2" onClick={onDescribe}>{STEP.describe.cta}</Button>
               : <Link to={STEP[s.id].to(d)} className={`${btnLink} mt-2 bg-iris text-white dark:text-paper`}>{STEP[s.id].cta}</Link>)

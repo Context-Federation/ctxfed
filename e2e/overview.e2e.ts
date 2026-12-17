@@ -111,3 +111,13 @@ test("a reader sees the space but not its sources, and no checklist actions that
   await expect(page.getByText("Editors and owners see this space's sources")).toBeVisible();
   await expect(page.getByRole("button", { name: "Add a description" })).toHaveCount(0);
 });
+
+test("a plan without the knowledge library gets a hint, not an error", async ({ app, world }) => {
+  const { CFError } = await import("../dist/types.js");
+  world.cf.hooks.beforeKnowledge = (op) => { if (op.action === "read") throw new CFError("unsupported", "The knowledge library is part of the Team plan."); };
+  await app.goto(app.url().replace(/\/app\/.*$/, "/app/spaces/novapay"));
+  await expect(app.locator("#knowledge").getByText("The knowledge library is part of the Team plan.")).toBeVisible();
+  await expect(app.locator("[data-step=knowledge]").getByText("The knowledge library is part of the Team plan.")).toBeVisible();
+  await expect(app.locator("[data-step=drafting]").getByText("Needs the knowledge library")).toBeVisible();
+  await expect(app.getByRole("alert")).toHaveCount(0);
+});

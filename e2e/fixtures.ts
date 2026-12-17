@@ -120,6 +120,7 @@ export const PAGES = [
   { name: "review", path: "/app/review", ready: "Rules waiting for you" },
   { name: "connections", path: "/app/connections", ready: "Your AI tools" },
   { name: "spaces", path: "/app/spaces", ready: "novapay" },
+  { name: "space-overview", path: "/app/spaces/novapay", ready: "Get novapay ready" },
   { name: "settings", path: "/app/settings", ready: "Settings" },
   { name: "chats", path: "/app/chats", ready: "Fix the login bug in auth.ts" },
   { name: "knowledge", path: "/app/knowledge?space=novapay", ready: "Deployment runbook" },

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, kindName, type Me } from "../api";
 import { Button, inputCls, KindMark, Notice, spaceName } from "../components/ui";
 
@@ -17,7 +17,9 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour
 export function Timeline({ me }: { me: Me }) {
   const [events, setEvents] = useState<Event[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
-  const [space, setSpace] = useState("");
+  const [params, setParams] = useSearchParams();
+  const space = params.get("space") ?? "";
+  const setSpace = (v: string) => setParams(v ? { space: v } : {}, { replace: true });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const load = async (before?: string) => {

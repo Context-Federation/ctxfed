@@ -58,6 +58,31 @@ saves, and you're connected.
 (proposed rules), Chats (the chat library), Connections (AI tools and computers), Spaces (members, invites, roles),
 Settings (export, import, delete account) and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health).
 
+### Space overview
+
+Each space has an overview page (`/app/spaces/<path>`, from Spaces or Home's "Brief for" switcher): one space at a
+glance instead of one view of everything. It shows the description (owners edit it), members and roles, four
+figures (freshness, gaps, review, library), where things stand (the same status, next-step and decision lines the
+space-focused brief gives agents, with statuses older than 30 days flagged), what the space knows about grouped by
+type with when each group was last updated, gaps (statuses older than 30 days, projects without a status, things
+without a description or a link, each a list), knowledge (documents, newest documents and, for editors and owners,
+sources with their sync state and last error), what waits for your review, shared skills, the map limited to the space
+(`/app/map?space=<path>`, with neighbours one link away in other spaces drawn faded) and recent changes
+(`/app/timeline?space=<path>`).
+
+Everything counts only what you can read: the space and the sub-spaces you can read. A restricted sub-space you
+aren't a member of isn't counted, listed or named. Readers don't see sources, as on the Knowledge page.
+
+Shared spaces also get a short checklist, ticked from what is really there: describe the space, invite people, bring
+in documents (a source or uploads), draft memories from them (a source set to draft where the server drafts, or the
+`propose_from_knowledge` prompt in your own AI tool), review the first proposals, and connect an AI tool that can see
+the space. Each person can hide it. When a product's plan doesn't include the knowledge library, those steps and the
+Knowledge section say so instead of failing.
+
+JSON API: `GET /api/v1/spaces/<path>/overview` (`?stale_days=` changes the 30 days), `PATCH /api/v1/spaces/<path>`
+with `{ "description": "…" }` (owners, up to 200 characters), and `GET /api/v1/graph?space=<path>`. Paths with a
+slash are URL-encoded (`novapay%2Fengineering`).
+
 **Protocol details**
 
 - **Discovery:** `401` with `WWW-Authenticate` pointing at RFC 9728 metadata; one authorization server (this one).

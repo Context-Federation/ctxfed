@@ -14,6 +14,7 @@ import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
+import { setSpaceDescription, spaceOverview } from "./overview.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountKnowledgeApi } from "./api-knowledge.js";
 import { mountSourcesApi } from "./api-sources.js";
@@ -146,7 +147,13 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     });
   });
 
-  router.get("/graph", (_req, res) => { res.json(graphData(cf, me(res))); });
+  // ?space=<path>: only that space and its readable sub-spaces, with neighbours one link away marked `outside`.
+  router.get("/graph", (req, res) => {
+    if (typeof req.query.space !== "string" || !req.query.space) { res.json(graphData(cf, me(res))); return; }
+    const g = graphData(cf, me(res), { space: req.query.space });
+    if (!g) return fail(res, 404, "That space doesn't exist or you can't see it.", "not_found");
+    res.json(g);
+  });
 
   router.post("/memories", json, async (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -334,6 +341,25 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   router.get("/timeline", (req, res) => {
     const q = req.query as Record<string, string | undefined>;
     res.json(timeline(cf, me(res), { before: q.before, space: q.space, limit: q.limit ? Number(q.limit) : undefined }));
+  });
+
+  // One space at a glance (the space overview page) and its description (owners).
+  router.get("/spaces/:path/overview", (req, res) => {
+    try {
+      const stale = Number(req.query.stale_days);
+      res.json(spaceOverview(cf, me(res), String(req.params.path), { staleDays: Number.isFinite(stale) && stale > 0 ? stale : undefined,
+        connections: opts.provider ? (u) => opts.provider!.listConnections(u) : undefined }));
+    } catch (e) {
+      if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : 400, e.message, e.code);
+      throw e;
+    }
+  });
+  router.patch("/spaces/:path", json, (req, res) => {
+    try { res.json({ ok: true, ...setSpaceDescription(cf, me(res), String(req.params.path), (req.body as { description?: unknown } | undefined)?.description), message: "Saved." }); }
+    catch (e) {
+      if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : e.code === "forbidden_space" ? 403 : 400, e.message, e.code);
+      throw e;
+    }
   });
 
   router.get("/duplicates", (_req, res) => { res.json({ suggestions: duplicateSuggestions(cf, me(res)), memories: memoryDuplicates(cf, me(res)) }); });

@@ -31,8 +31,8 @@ export interface SkillReview { skill: { id: string; name: string; description: s
            old?: { bytes: number; sha256: string }; new?: { bytes: number; sha256: string }; hunks?: { old_start: number; new_start: number; lines: { op: " " | "-" | "+"; text: string }[] }[] }[];
   frontmatter: { key: string; old: string | null; new: string | null; permission: boolean }[];
   warnings: { code: string; path?: string; line?: number; message: string }[] }
-export interface GraphData { nodes: { id: string; label: string; type: string; space: string; me: boolean; memories: { id: string; kind: string; text: string; proposed: boolean }[] }[];
-  edges: { id: string; source: string; target: string; type: string; implicit?: boolean }[]; spaces: string[]; truncated: boolean }
+export interface GraphData { nodes: { id: string; label: string; type: string; space: string; me: boolean; memories: { id: string; kind: string; text: string; proposed: boolean }[]; outside?: boolean }[];
+  edges: { id: string; source: string; target: string; type: string; implicit?: boolean }[]; spaces: string[]; truncated: boolean; space?: string }
 
 let csrf = "";
 export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
@@ -95,7 +95,7 @@ export const api = {
   bulk: (b: { ids: string[]; move_to?: string; add_about?: string[]; remove_about?: string[] }) => call<BulkResult>("/bulk", { method: "POST", body: b }),
   context: (p: { q?: string; kind?: string; space?: string; about?: string } = {}) =>
     call<{ memories: MemoryItem[]; entities: EntityItem[] }>(`/context?${new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][])}`),
-  graph: () => call<GraphData>("/graph"),
+  graph: (space?: string) => call<GraphData>(`/graph${space ? `?space=${encodeURIComponent(space)}` : ""}`),
   add: (b: { kind: Kind; text: string; space?: string; about?: string[] }) => call<{ id: string }>("/memories", { method: "POST", body: b }),
   split: (id: string, parts: { text: string; kind: Kind; about: string[] }[]) => call<{ ids: string[] }>(`/memories/${encodeURIComponent(id)}/split`, { method: "POST", body: { parts } }),
   history: (id: string) => call<{ versions: { id: string; kind: string; text: string; from: string; created_at: string; ended_at: string | null }[] }>(`/memories/${encodeURIComponent(id)}/history`),
@@ -154,3 +154,34 @@ export interface AdminData { summary: { users: number; newThisWeek: number; item
 export interface HealthData { hours: { hour: string; requests: number; errors: number; tools: number; toolErrors: number }[];
   routes: { name: string; count: number; errors: number; avg_ms: number; max_ms: number }[]; tools: HealthData["routes"];
   signins: number; signups: number; schema: Record<string, number>; uptime_s: number; node: string }
+
+export interface OverviewEntity { id: string; label: string; type: string; space: string; updated_at: string }
+export interface OverviewSource { id: string; kind: string; name: string; summary: string; space: string; state: "active" | "paused" | "error" | "disabled"; running: boolean;
+  documents: number; last_ok_at: string | null; last_run: { finished_at: string; outcome: "ok" | "partial" | "failed"; errors: { code: string; message: string }[] } | null;
+  propose: "off" | "manual" | "on_change"; current: boolean }
+export interface TimelineEvent { at: string; type: "added" | "changed" | "ended";
+  record: { kind: "memory" | "entity" | "link"; id: string; text: string; type: string; space: string; about?: string }; by: string; replaces?: { id: string; text: string } }
+export type ChecklistStep = { id: "describe" | "invite" | "knowledge" | "drafting" | "review" | "tools"; done: boolean; available: boolean };
+export interface SpaceOverview {
+  space: { path: string; name: string; description: string; personal: boolean; restricted: boolean; parent: string | null; created_at: string };
+  you: { role: "reader" | "editor" | "owner"; can_edit: boolean; can_write: boolean };
+  members: { user: string; label: string; role: string; inherited: boolean; you: boolean; email: string | null }[];
+  invites: { email: string; role: string }[]; sub_spaces: { path: string; description: string }[];
+  standing: { id: string; kind: string; text: string; space: string; about: string | null; updated_at: string | null; stale: boolean }[];
+  decisions: { id: string; text: string; space: string; updated_at: string | null }[]; stale_days: number;
+  health: { freshness: { active_projects: number; fresh: number; stale_statuses: number }; coverage: { no_description: number; no_status: number; no_links: number };
+            review: { for_you: number; proposed: number; oldest_at: string | null } };
+  counts: { entities: number; memories: number; links: number };
+  types: { type: string; count: number; last_updated: string; items: (OverviewEntity & { memories: number })[] }[];
+  gaps: { no_description: { count: number; items: OverviewEntity[] }; no_status: { count: number; items: OverviewEntity[] }; no_links: { count: number; items: OverviewEntity[] };
+          stale_status: { count: number; items: (OverviewEntity & { status: { id: string; text: string; updated_at: string } })[] } };
+  review: { items: { id: string; what: "proposal" | "move" | "skill"; text: string; kind: string; space: string; at: string; from_document: boolean; version?: number }[]; total: number };
+  knowledge: { available: false; message: string; details?: Record<string, unknown> } | { available: true; documents: number; bytes: number; writable: boolean;
+    newest: { id: string; title: string; space: string; source_kind: string; updated_at: string }[];
+    sources: null | { enabled: boolean; server_proposals: boolean; items: OverviewSource[]; not_current: number; last_sync_at: string | null } };
+  skills: { id: string; name: string; description: string; space: string; confirmed: { version: number; by: string; at: string } | null; pending: number[] }[];
+  graph: { nodes: number; neighbours: number; edges: number };
+  recent: TimelineEvent[];
+  checklist: ChecklistStep[] | null;
+  you_connected: number | null;
+}

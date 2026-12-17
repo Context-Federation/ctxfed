@@ -12,6 +12,7 @@ import { Chats } from "./pages/Chats";
 import { Connections } from "./pages/Connections";
 import { Settings } from "./pages/Settings";
 import { Spaces } from "./pages/Spaces";
+import { SpaceOverviewPage } from "./pages/SpaceOverview";
 import { Admin } from "./pages/Admin";
 import { SkillPage, SkillReviewPage, Skills } from "./pages/Skills";
 import { Knowledge } from "./pages/Knowledge";
@@ -50,6 +51,8 @@ export function App() {
           <Route path="/skills/:id/versions/:version" element={<SkillReviewPage onChange={refresh} />} />
           <Route path="/connections" element={<Connections me={me} onChange={refresh} />} />
           <Route path="/spaces" element={<Spaces onChange={refresh} />} />
+          {/* A space path can have slashes (novapay/engineering): the rest of the URL is the path. */}
+          <Route path="/spaces/*" element={<SpaceOverviewPage me={me} />} />
           <Route path="/settings" element={<Settings me={me} onChange={refresh} />} />
           {me.admin ? <Route path="/admin" element={<Admin />} /> : null}
           <Route path="*" element={<NotFound />} />

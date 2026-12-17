@@ -7,6 +7,16 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Space overview (`/app/spaces/<path>`): one page per space with its description (owners edit it), members and roles,
+  freshness, gaps, review and library figures, where things stand from the space-focused brief (stale statuses
+  flagged), what it knows about grouped by type with freshness, gaps as lists, knowledge and sources with sync state
+  and errors, what waits for review, shared skills, the map and the timeline limited to the space, and a
+  getting-started checklist for shared spaces ticked from real state (describe, invite, documents, drafting, first
+  review, connect a tool). Counts cover only readable spaces, so a restricted sub-space is never counted or named;
+  a plan that refuses the knowledge library shows as unavailable, not as an error. Linked from Spaces and Home's
+  space switcher; a new space opens on its overview. JSON API `GET /api/v1/spaces/<path>/overview`,
+  `PATCH /api/v1/spaces/<path>` (description) and `GET /api/v1/graph?space=<path>`; the Map and Timeline pages take
+  `?space=`.
 - Twenty CRM as a knowledge source (knowledge library spec §6.4): one document per company with its people (names and
   job titles only), opportunities, notes and tasks, read-only over Twenty's REST API with an API key, on Twenty's
   cloud or a self-hosted workspace. Incremental by `updatedAt` and `deletedAt` (only the documents of changed records

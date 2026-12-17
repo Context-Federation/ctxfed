@@ -1,7 +1,7 @@
 import cytoscape, { type Core } from "cytoscape";
 import { Maximize2, Minus, Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, kindName, type GraphData } from "../api";
 import { IconTip, KindMark, Notice, spaceName } from "../components/ui";
 
@@ -90,12 +90,15 @@ export function MapPage() {
   const cy = useRef<Core | null>(null);
   const [data, setData] = useState<GraphData | null>(null);
   const [error, setError] = useState("");
+  // ?space=<path>: only that space and its sub-spaces, with neighbours one link away in other spaces drawn faded.
+  const [params] = useSearchParams();
+  const only = params.get("space") ?? "";
   const [sel, setSel] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>(() => stored("cf.map.view", window.innerWidth < 640 ? "list" : "groups") as View);
   const [groupBy, setGroupBy] = useState<GroupBy>(() => stored("cf.map.group", "type") as GroupBy);
   useEffect(() => { store("cf.map.view", view); store("cf.map.group", groupBy); }, [view, groupBy]);
-  useEffect(() => { api.graph().then(setData, (e: Error) => setError(e.message)); }, []);
+  useEffect(() => { setData(null); setSel(null); api.graph(only || undefined).then(setData, (e: Error) => setError(e.message)); }, [only]);
   const groups = data ? groupNodes(data, groupBy) : [];
 
   useEffect(() => {
@@ -109,7 +112,7 @@ export function MapPage() {
       container: box.current,
       elements: [
         ...(grouped ? groups.map((g) => ({ data: { id: `group:${g.key}`, label: `${g.label} · ${g.nodes.length}` }, classes: "group" })) : []),
-        ...data.nodes.map((n) => ({ data: { id: n.id, label: n.label, type: n.type, parent: grouped ? `group:${groupKey(n, groupBy)}` : undefined,
+        ...data.nodes.map((n) => ({ classes: n.outside ? "outside" : "", data: { id: n.id, label: n.outside ? `${n.label} (${spaceName(n.space)})` : n.label, type: n.type, parent: grouped ? `group:${groupKey(n, groupBy)}` : undefined,
           size: n.me ? 48 : minSize + Math.min(28, 5 * Math.sqrt(n.memories.length)) }, position: positions?.get(n.id) })),
         ...data.edges.map((e) => ({ data: { id: e.id, source: e.source, target: e.target, label: e.type.replace(/_/g, " ") }, classes: `${e.implicit ? "implicit" : ""}${grouped ? " quiet" : ""}` })),
       ],
@@ -127,6 +130,7 @@ export function MapPage() {
         { selector: "edge.show", style: { opacity: 1, label: "data(label)", "font-size": 10, color: css("--color-graphite"), "text-rotation": "autorotate", "line-color": css("--color-iris"), "target-arrow-color": css("--color-iris"),
           "text-background-color": css("--color-paper"), "text-background-opacity": 1, "text-background-padding": "2px", width: 2 } },
         { selector: "node:selected", style: { "border-width": 3, "border-color": css("--color-iris") } },
+        { selector: "node.outside", style: { opacity: 0.45, "border-width": 1, "border-style": "dashed", "border-color": css("--color-graphite") } },
         { selector: ".faded", style: { opacity: 0.12 } },
         { selector: "node.group.faded", style: { opacity: 0.5 } },
       ],
@@ -219,6 +223,10 @@ export function MapPage() {
         </div>
       </div>
 
+      {only ? <div className="pointer-events-auto absolute bottom-[calc(5rem+env(safe-area-inset-bottom))] left-3 z-10 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-x-3 rounded-md border border-rule bg-sheet px-3 py-1 text-sm shadow-sm sm:bottom-auto sm:left-5 sm:top-[4.75rem]">
+        <span>Only <Link to={`/spaces/${only}`} className="font-medium text-iris hover:underline">{spaceName(only)}</Link></span>
+        <Link to="/map" className="inline-flex min-h-11 items-center text-graphite underline-offset-2 hover:text-ink hover:underline lg:min-h-9">Show everything</Link></div> : null}
+
       {view === "list" && data ? (
         <div className="absolute inset-0 overflow-y-auto px-3 pb-24 pt-[7.5rem] sm:px-5 sm:pt-28">
           <div className="mx-auto max-w-[880px] space-y-8">{groups.map((g) => {
@@ -230,7 +238,7 @@ export function MapPage() {
                 <ul className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">{shown.map((n) => (
                   <li key={n.id}><button onClick={() => setSel(n.id)} className={`flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-paper/60 ${sel === n.id ? "bg-iris-soft" : ""}`}>
                     <span className="flex items-center gap-3"><span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: `var(${(TYPES[n.type] ?? ["", "--color-graphite"])[1]})` }} />
-                      <span className="font-medium">{n.label}</span></span>
+                      <span className={`font-medium ${n.outside ? "text-graphite" : ""}`}>{n.label}{n.outside ? <span className="font-normal"> ({spaceName(n.space)})</span> : null}</span></span>
                     <span className="shrink-0 text-[13px] text-graphite">{n.memories.length} {n.memories.length === 1 ? "memory" : "memories"}</span>
                   </button></li>))}</ul>
               </section>) : null;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, type SpaceInfo } from "../api";
 import { Button, Confirm, inputCls, Notice, Section, spaceName, TypedConfirm } from "../components/ui";
 
@@ -38,11 +38,12 @@ export function Spaces({ onChange }: { onChange: () => void }) {
           <ul className="divide-y divide-rule rounded-md border border-rule bg-sheet">{data.spaces.map((s) => (
             <li key={s.path} className="px-4 py-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="font-medium">{spaceName(s.path)}{s.restricted ? <span className="text-sm font-normal text-graphite"> (restricted)</span> : null}</p>
+                <p className="font-medium"><Link to={`/spaces/${s.path}`} className="hover:text-iris hover:underline">{spaceName(s.path)}</Link>{s.restricted ? <span className="text-sm font-normal text-graphite"> (restricted)</span> : null}</p>
                 <p className="text-[13px] text-graphite">{s.personal ? "Only you" : `You're ${s.inherited ? "an inherited " : "an "}${s.role}`}</p>
               </div>
               {s.description ? <p className="text-sm text-graphite">{s.description}</p> : null}
-              <p className="mt-1 text-sm"><Link to={`/?focus=${enc(`space:${s.path}`)}`} className="text-iris underline">See its brief</Link></p>
+              <p className="mt-1 flex flex-wrap gap-x-4 text-sm"><Link to={`/spaces/${s.path}`} className="text-iris underline">Open overview</Link>
+                <Link to={`/?focus=${enc(`space:${s.path}`)}`} className="text-iris underline">See its brief</Link></p>
               {s.members ? <Members s={s} act={act} /> : null}
               {s.members && s.role === "owner" && !s.inherited ? (
                 <TypedConfirm word={s.path} title={`Delete ${s.path}?`} action={`Delete ${s.path}`}
@@ -110,12 +111,14 @@ function Members({ s, act }: { s: SpaceInfo; act: (f: () => Promise<{ message?: 
 }
 
 function NewSpace({ act }: { act: (f: () => Promise<{ message?: string }>) => Promise<void> }) {
+  const navigate = useNavigate();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [touched, setTouched] = useState(false);
   const bad = !/^[a-z0-9][a-z0-9-]{0,39}$/.test(name);
   return (
-    <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!bad) void act(() => api.post("/spaces", { name, description })).then(() => { setName(""); setDescription(""); setTouched(false); }); }}
+    <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!bad) { let made = false; void act(async () => { const r = await api.post<{ message?: string }>("/spaces", { name, description }); made = true; return r; })
+        .then(() => { if (made) navigate(`/spaces/${name}`); setName(""); setDescription(""); setTouched(false); }); } }}
       className="grid gap-4 rounded-md border border-rule bg-sheet p-4 sm:grid-cols-2">
       <div><label htmlFor="sp-name" className="text-sm font-medium">Name</label>
         <input id="sp-name" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} onBlur={() => setTouched(!!name)} placeholder="e.g. family" aria-invalid={touched && bad}

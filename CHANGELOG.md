@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-17
+
 ### Added
 - Set up your company (`/app/setup/company`, from Spaces and offered to anyone without a shared space): the company's
   name, then suggested spaces inside it (`engineering`, `go-to-market`, an optional restricted `leadership`; editable

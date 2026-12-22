@@ -3,7 +3,8 @@ import type { Access } from "./access.js";
 import type { Store } from "./store.js";
 import type { Entity, Space } from "./types.js";
 import { CFError } from "./types.js";
-import { isCurrent } from "./util.js";
+import { fold, oneEdit } from "./text.js";
+import { isCurrent, oneLine } from "./util.js";
 
 const ID_RE = /^(ent|mem|lnk|spc)_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const isId = (s: string) => ID_RE.test(s);
@@ -18,6 +19,9 @@ export function repoKey(input: string): string | undefined {
   if (parts.length >= 3 && parts[0].includes(".")) return parts.join("/");
   return undefined;
 }
+
+/** Said in the message itself: many clients show the model only the text. */
+export const didYouMean = (suggestions?: string[]) => (suggestions?.length ? ` Did you mean ${suggestions.slice(0, 3).map((s) => `"${oneLine(s).slice(0, 60)}"`).join(" or ")}?` : "");
 
 const lastSegment = (s: string) => s.toLowerCase().replace(/\.git$/, "").split(/[/:]/).filter(Boolean).pop() ?? "";
 
@@ -114,8 +118,13 @@ export class Resolver {
     const res = this.entity(ref, opts);
     if (res.ok) return res.entity;
     if (res.code === "ambiguous")
-      throw new CFError("ambiguous", `"${ref}" matches more than one entity`, { candidates: res.candidates!.map((e) => this.skeleton(e)) });
-    throw new CFError("not_found", `No entity matches "${ref}"`, { suggestions: res.suggestions ?? [] });
+      throw new CFError("ambiguous", `"${ref}" matches more than one entity: ${this.whichOne(res.candidates!)}`, { candidates: res.candidates!.map((e) => this.skeleton(e)) });
+    throw new CFError("not_found", `No entity matches "${ref}".${didYouMean(res.suggestions)} Call search to find it by other words.`, { suggestions: res.suggestions ?? [] });
+  }
+
+  /** How to pick one of several matches, in words. */
+  whichOne(candidates: Entity[]): string {
+    return `${candidates.slice(0, 4).map((e) => `${oneLine(e.label).slice(0, 60)} (${this.access.path(e.space)}, ${e.id})`).join(" or ")}. Use the id, or "space/path:name".`;
   }
 
   skeleton(e: Entity) {
@@ -140,12 +149,18 @@ export class Resolver {
     return { ok: false, code: "ambiguous", candidates: unique };
   }
 
+  /** Names that look like what was asked for: the same words, words that start alike, or one typing mistake away. Only
+   *  from the entities passed in, which this connection can read. */
   private suggest(q: string, all: Entity[]): string[] {
-    const words = q.split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+    const split = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
+    const words = split(q);
     if (!words.length) return [];
-    return all
-      .filter((e) => words.some((w) => e.label.toLowerCase().includes(w) || (e.slug ?? "").includes(w)))
-      .slice(0, 5)
-      .map((e) => e.slug ?? e.label);
+    const score = (w: string, x: string) => (w === x ? 3 : x.includes(w) || (x.length > 3 && w.includes(x)) ? 2 : w.length > 3 && oneEdit(w, x) ? 1.5 : 0);
+    const best = (e: Entity) => Math.max(...[e.label, e.slug ?? "", ...e.aliases].map((n) => {
+      const xs = split(n);
+      return xs.length ? words.reduce((t, w) => t + Math.max(...xs.map((x) => score(w, x))), 0) / Math.max(words.length, xs.length) : 0;
+    }));
+    return [...new Set(all.map((e) => ({ e, s: best(e) })).filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s || a.e.label.localeCompare(b.e.label)).map((x) => x.e.slug ?? x.e.label))].slice(0, 5);
   }
 }

@@ -134,7 +134,7 @@ export function saveSkill(ctx: Ctx, input: SaveSkillIn, opts: SaveOptions = {}) 
     throw new CFError("needs_space", "Which space should the skill go to? Ask the user, then pass space.", { options: [...access.writable].map((id) => access.path(id)).sort() });
   }
   const space = access.byPath(spacePath);
-  if (!space || !access.writable.has(space.id)) throw new CFError("forbidden_space", `Space "${spacePath}" is not writable by this connection`);
+  if (!space || !access.writable.has(space.id)) throw new CFError("forbidden_space", `Space "${spacePath}" is not writable by this connection.${access.saveHint()}`);
   const checked = checkVersion(raw, { maxTotal: opts.maxTotal ?? SKILL_LIMITS.max_save_skill_bytes });
   // Skills are shared instructions: no credentials in any text file (§5.3, MCP Spec §8.3).
   for (const f of checked.files) {
@@ -371,7 +371,7 @@ function resolveSkill(ctx: Ctx, ref: string): SkillRecord {
     const name = (space ? r.slice(colon + 1) : r).toLowerCase();
     hits = readable.filter((s) => s.name === name && (!space || s.space === space.id));
   }
-  if (!hits.length) throw new CFError("not_found", `No skill matches "${r}" in the spaces this connection can read`);
+  if (!hits.length) throw new CFError("not_found", `No skill matches "${r}" in the spaces this connection can read. Call list_skills to see what there is.`);
   const withConfirmed = hits.filter((s) => confirmedOf(versions(store, s.id)));
   if (!withConfirmed.length) throw new CFError("not_found", `"${r}" has no confirmed version yet: it waits for the space owner's review`, { pending: true });
   if (withConfirmed.length === 1) return withConfirmed[0];

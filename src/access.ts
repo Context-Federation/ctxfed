@@ -103,6 +103,12 @@ export class Access {
     return parts.join("/");
   }
 
+  /** Where this connection can save, for messages: "You can save to ~, novapay." */
+  saveHint(): string {
+    const w = [...this.writable].map((id) => this.path(id)).sort();
+    return w.length ? ` You can save to ${w.slice(0, 12).join(", ")}${w.length > 12 ? ` and ${w.length - 12} more (cf://spaces)` : ""}.` : "";
+  }
+
   /** Resolves a space path or id, as seen by this user. Returns undefined for other users' personal spaces. */
   byPath(pathOrId: string): Space | undefined {
     if (this.byId.has(pathOrId)) return this.byId.get(pathOrId);

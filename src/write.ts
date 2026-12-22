@@ -1,8 +1,8 @@
 // remember and forget (spec §5.4.4–5.4.5, §7).
 import type { Ctx } from "./cf.js";
 import { createHash } from "node:crypto";
-import { recordType, Policy, whoOf } from "./policy.js";
-import { isId } from "./resolve.js";
+import { isPerson, Policy, recordType, whoOf } from "./policy.js";
+import { didYouMean, isId } from "./resolve.js";
 import { findSecret } from "./secrets.js";
 import type { AnyRecord, Connection, Entity, ErrorCode, Link, Memory, MemoryKind, Provenance, RecordType, Source, Space } from "./types.js";
 import { AUTO_CONFIRM_KINDS, CFError, isConfirmedRule, LIMITS, MEMORY_KINDS } from "./types.js";
@@ -30,6 +30,8 @@ export function kindHint(kind: string, text: string): { id: string; message: str
     return { id: "preference_is_rule", message: "This reads like an instruction. If AI tools must follow it, save it as kind \"rule\"; the person confirms rules once." };
   return undefined;
 }
+
+const MEMORY_EXAMPLE = 'For example {"kind": "fact", "text": "Deploys go out on Tuesday mornings.", "about": ["payments-api"]}.';
 
 /** Word overlap (0–1) at which a new memory is reported as resembling an existing one. */
 export const NEAR_DUPLICATE = 0.6;
@@ -140,6 +142,8 @@ function firstHelpfulToday(store: Store, conn: Connection, id: string): boolean 
   return true;
 }
 
+const ARRIVED = "A rule that was in force elsewhere arrived as a proposal: it applies in the shared space once";
+
 class Skip extends Error {
   constructor(public code: ErrorCode, message: string, public extra: { candidates?: unknown[]; suggestions?: string[]; details?: Record<string, unknown> } = {}) { super(message); }
 }
@@ -209,16 +213,16 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     if (pre instanceof Skip) throw pre;
     const p = explicit ?? (pre as string | undefined) ?? input.space ?? ctx.conn.default_write_space;
     const s = spaceHandles.has(p) ? access.byId.get(spaceHandles.get(p)!) : access.byPath(p);
-    if (!s || !access.readable.has(s.id)) throw new Skip("forbidden_space", `Space "${p}" is not readable through this connection`);
-    if (!access.writable.has(s.id)) throw new Skip("forbidden_space", `Space "${p}" is not writable through this connection`);
+    if (!s || !access.readable.has(s.id)) throw new Skip("forbidden_space", `Space "${p}" is not readable through this connection.${access.saveHint()}`);
+    if (!access.writable.has(s.id)) throw new Skip("forbidden_space", `Space "${p}" is not writable through this connection.${access.saveHint()}`);
     return s;
   };
   const ref = (r: string, writingSpace: string, what: string): Entity => {
     if (skippedHandles.has(r)) throw new Skip("not_found", `${what} "${r}" was skipped earlier in this call`);
     const res = resolver.entity(r, { handles, writingSpace });
     if (res.ok) return res.entity;
-    if (res.code === "ambiguous") throw new Skip("ambiguous", `${what} "${r}" matches more than one entity`, { candidates: res.candidates!.map((e) => resolver.skeleton(e)) });
-    throw new Skip("not_found", `${what} "${r}" matches no entity`, { suggestions: res.suggestions ?? [] });
+    if (res.code === "ambiguous") throw new Skip("ambiguous", `${what} "${r}" matches more than one entity: ${resolver.whichOne(res.candidates!)}`, { candidates: res.candidates!.map((e) => resolver.skeleton(e)) });
+    throw new Skip("not_found", `${what} "${r}" matches no entity.${didYouMean(res.suggestions)}${["Entity", "Move"].includes(what) ? " Call search to find its id." : " Or add it under entities in the same call and refer to it by its handle."}`, { suggestions: res.suggestions ?? [] });
   };
   const checkSecret = (field: string, v: unknown) => {
     if (typeof v !== "string") return;
@@ -362,8 +366,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
   (input.memories ?? []).forEach((given, i) => run(`/memories/${i}`, given.handle, () => {
     const path = `/memories/${i}`;
     const it = seen(given, ["text", "detail", "key"]);
-    if (!MEMORY_KINDS.includes(it.kind)) throw new Skip("invalid_input", `kind must be one of ${MEMORY_KINDS.join(", ")}`);
-    if (typeof it.text !== "string" || !it.text.trim()) throw new Skip("invalid_input", "text is required");
+    if (!MEMORY_KINDS.includes(it.kind)) throw new Skip("invalid_input", `kind must be one of ${MEMORY_KINDS.join(", ")}. ${MEMORY_EXAMPLE}`);
+    if (typeof it.text !== "string" || !it.text.trim()) throw new Skip("invalid_input", `text is required. ${MEMORY_EXAMPLE}`);
     if (it.text.length > LIMITS.max_text_chars) throw new Skip("invalid_input", `text is longer than ${LIMITS.max_text_chars} characters`);
     if ((it.detail ?? "").length > LIMITS.max_detail_chars) throw new Skip("invalid_input", `detail is longer than ${LIMITS.max_detail_chars} characters`);
     if (typeof it.key === "string" && it.key.length > 200) throw new Skip("invalid_input", "key is longer than 200 characters");
@@ -376,6 +380,9 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const prev = it.supersedes ? store.get(it.supersedes) as Memory | undefined : undefined;
     const carried = new Set(prev && it.supersedes!.startsWith("mem_") && access.readable.has(prev.space) && prev.space === space.id ? [...prev.about, ...prev.scope] : []);
     const refId = (r: string, what: string) => (carried.has(r) && store.get(r) ? r : ref(r, space.id, what).id);
+    if (!it.about?.length && !resolver.entity("me").ok)
+      throw new Skip("invalid_input", `Say in about who or what this is about: a person, project or other thing saved in ${access.path(space.id)}, or one you add under entities in the same call. `
+        + "Left out, it's about the person, and this connection doesn't have their own space.");
     const about = (it.about?.length ? it.about : ["me"]).map((r) => refId(r, "about"));
     const scope = (it.scope ?? []).map((r) => refId(r, "scope"));
     const key = it.key ?? null;
@@ -483,6 +490,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const to = targetSpace(path, it.space);
     const from = access.path(rec.space);
     const state = moveRecord(rec, to);
+    if (state === "done" && isConfirmedRule(rec) && (store.get(rec.id) as Memory).state === "proposed") report.warnings.push({ path, message: `${ARRIVED} an owner of ${access.path(to.id)} confirms it.` });
     report.moved.push({ path, id: rec.id, from, to: access.path(to.id), state });
   }));
 
@@ -506,10 +514,10 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       throw new CFError("limit_exceeded", `${records.length} records match, more than max (${max}). Narrow the selection, or raise max up to ${LIMITS.max_bulk_records}.`, { details: { matched: records.length } });
     const skip = (code: string) => { skipped[code] = (skipped[code] ?? 0) + 1; };
     const entry = { path, matched: records.length, moved: { done: 0, proposed: 0 }, retagged: 0,
-                    skipped: { count: 0, by_code: skipped }, review_group: undefined as string | undefined,
+                    skipped: { count: 0, by_code: skipped } as { count: number; by_code: Record<string, number>; reasons?: string[] }, review_group: undefined as string | undefined,
                     sample_ids: records.slice(0, 50).map((r) => r.id), truncated: false };
     const group = newId("rvg");
-    let taking = 0;
+    let taking = 0, arrived = false;
     refused.clear();
     let listed = 0;
     const list = (arr: Record<string, unknown>[], x: Record<string, unknown>) => { if (listed < 50) { arr.push(x); listed++; } else entry.truncated = true; };
@@ -537,13 +545,16 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
         try { state = moveRecord(rec, to, group); }
         catch (e) { if (!(e instanceof Skip)) throw e; skip(e.code); refused.add(e.message); continue; }
         if (state === "proposed" && !policy.widens(rec, to)) taking++;
+        if (state === "done" && isConfirmedRule(rec) && (store.get(rec.id) as Memory).state === "proposed") arrived = true;
         entry.moved[state]++;
         list(report.moved, { path, id: rec.id, from: access.path(rec.space), to: access.path(to.id), state });
       }
     }
     entry.skipped.count = Object.values(skipped).reduce((a, b) => a + b, 0);
+    if (refused.size) entry.skipped.reasons = [...refused].slice(0, 3);
     if (entry.moved.proposed && !input.dry_run) entry.review_group = group;
     if (entry.skipped.count) report.warnings.push({ path, message: `${entry.skipped.count} selected record${entry.skipped.count === 1 ? " was" : "s were"} left unchanged: ${Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(", ")}.${[...refused].slice(0, 3).map((x) => ` ${x}`).join("")}` });
+    if (arrived) report.warnings.push({ path, message: `${ARRIVED} an owner of ${access.path(to!.id)} confirms it.` });
     for (const [n, what] of [[entry.moved.proposed - taking, "let more people see"], [taking, "take away from others"]] as const)
       if (n) report.warnings.push({ path, message: `${n} move${n === 1 ? "" : "s"} would ${what} ${n === 1 ? "a record, so it waits" : "records, so they wait"} for the person to confirm${input.dry_run ? "" : ` (review group ${group})`}.` });
     report.bulk.push(Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined)));
@@ -581,6 +592,31 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     ...(input.bulk?.length ? { bulk } : {}),
     ...(pending ? { pending_review: { count: pending, ...(ctx.reviewUrl ? { url: ctx.reviewUrl } : {}) } } : {}),
   };
+}
+
+/**
+ * What an AI tool reads after saving. Many clients show the model only this text, so what still needs a person, and what
+ * it could do better, is said here and not only in the structured result.
+ */
+export function rememberText(ctx: Ctx, input: RememberIn, r: ReturnType<typeof remember>): string {
+  const lines = [r.summary, ...r.skipped.map((s) => `skipped ${s.path}: ${s.code}: ${s.message}`)];
+  const where = ctx.reviewUrl ? `at ${ctx.reviewUrl}` : "with `ctxfed review`";
+  const waiting = r.created.filter((c) => c.state === "proposed");
+  const isRule = (c: Record<string, unknown>) => input.memories?.[Number(String(c.path).split("/")[2])]?.kind === "rule";
+  const bySpace = new Map<string, number>();
+  for (const c of waiting.filter(isRule)) bySpace.set(String(c.space), (bySpace.get(String(c.space)) ?? 0) + 1);
+  for (const [space, n] of bySpace)
+    lines.push(`${n} rule${n === 1 ? "" : "s"} in ${space} saved as proposed, not in force yet: ${n === 1 ? "it applies" : "they apply"} once ${space.startsWith("~") ? "the person confirms" : `an owner of ${space} confirms`} ${n === 1 ? "it" : "them"} ${where}. Tell the person.`);
+  const other = waiting.length - [...bySpace.values()].reduce((a, b) => a + b, 0);
+  if (other) lines.push(`${other} ${other === 1 ? "memory waits" : "memories wait"} for a person to confirm ${other === 1 ? "it" : "them"} ${where}.`);
+  const moves = r.moved.filter((m) => m.state === "proposed" && !String(m.path).startsWith("/bulk/")).length;
+  if (moves) lines.push(`${moves} move${moves === 1 ? " waits" : "s wait"} for the person to confirm ${where}.`);
+  // At the terminal the command prints the warnings itself.
+  if (!isPerson(ctx.conn)) {
+    lines.push(...r.warnings.slice(0, 10).map((w) => `note ${w.path}: ${w.message}`));
+    if (r.warnings.length > 10) lines.push(`and ${r.warnings.length - 10} more notes in the structured result.`);
+  }
+  return lines.join("\n");
 }
 
 export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; cascade?: boolean; reason?: string }) {

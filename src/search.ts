@@ -35,7 +35,7 @@ export function spaceFilter(ctx: Ctx, paths?: string[]): Set<string> {
   const spaces = new Set<string>();
   for (const p of paths) {
     const s = typeof p === "string" ? access.byPath(p) : undefined;
-    if (!s || !access.readable.has(s.id)) throw new CFError("forbidden_space", `Space "${p}" is not readable through this connection`);
+    if (!s || !access.readable.has(s.id)) throw new CFError("forbidden_space", `Space "${p}" is not readable through this connection. Leave spaces out to search all of them.`);
     for (const id of access.readable) if (access.isDescendantOrSelf(id, s.id)) spaces.add(id);
   }
   return spaces;

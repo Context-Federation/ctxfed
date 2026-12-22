@@ -12,7 +12,7 @@ import { Store } from "./store.js";
 import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User } from "./types.js";
 import { AUTO_CONFIRM_KINDS, CFError, isConfirmedRule, LIMITS, SPEC_VERSION } from "./types.js";
 import { isCurrent, nowIso, oneLine } from "./util.js";
-import { forget, preResolveSpaces, remember, type RememberIn } from "./write.js";
+import { forget, preResolveSpaces, remember, rememberText, type RememberIn } from "./write.js";
 import { findSecret } from "./secrets.js";
 import { SKILL_LIMITS } from "./skills/format.js";
 import { confirmSkill, forgetSkill, getSkill, listSkills, pendingSkillCount, saveSkill, type SaveOptions, type SaveSkillIn } from "./skills/store.js";
@@ -52,6 +52,16 @@ const ALLOWED_ARGS: Record<string, string[]> = {
   save_skill: ["space", "files", "base_version", "note", "about", "scope", "dry_run"],
   search_knowledge: ["query", "spaces", "sources", "document", "about", "updated_since", "limit", "per_document", "max_tokens"],
   get_document: ["id", "hash", "chunks", "around", "max_tokens"],
+};
+
+/** One right call per tool that is easy to get wrong, for the message about a wrong one. */
+const EXAMPLES: Record<string, string> = {
+  get_context_brief: '{"focus": "github.com/novapay/payments-api"}',
+  search: '{"query": "why did we choose Postgres"}',
+  get_entity: '{"ref": "payments-api"}',
+  remember: '{"memories": [{"kind": "fact", "text": "Deploys go out on Tuesday mornings.", "about": ["payments-api"]}]}',
+  forget: '{"ref": "mem_…", "mode": "end"}',
+  get_skill: '{"ref": "release-checklist"}',
 };
 
 /** The capabilities block (§5.2). `semantic`: embeddings are on (§6.2.1), for search and the knowledge library. */
@@ -198,7 +208,7 @@ export class CF {
       const allowed = ALLOWED_ARGS[name];
       if (!allowed) throw new CFError("unsupported", `Unknown tool "${name}"`);
       const unknown = Object.keys(args).filter((k) => !allowed.includes(k));
-      if (unknown.length) throw new CFError("invalid_input", `Unknown parameters: ${unknown.join(", ")}`, { unknown_parameters: unknown });
+      if (unknown.length) throw new CFError("invalid_input", `Unknown parameters: ${unknown.join(", ")}. ${name} takes ${allowed.join(", ")}.${EXAMPLES[name] ? ` For example ${EXAMPLES[name]}` : ""}`, { unknown_parameters: unknown });
       const ctx = this.ctx(conn, elicit);
       await this.hooks.beforeTool?.(ctx, name, args);
       try { this.store.logUsage(`tool:${name}`, conn.client); } catch { /* usage logging must never break a call */ }
@@ -230,7 +240,7 @@ export class CF {
           const r = this.store.tx(() => remember(ctx, input, pre), !!input.dry_run);
           if (!input.dry_run) this.semantic?.kick();
           out = r;
-          text = [r.summary, ...r.skipped.map((s) => `skipped ${s.path}: ${s.code}: ${s.message}`)].join("\n");
+          text = rememberText(ctx, input, r);
           break;
         }
         case "get_dossier": {
@@ -288,7 +298,7 @@ export class CF {
   }
 
   private getEntity(ctx: Ctx, args: { ref: string; include_past?: boolean }) {
-    if (typeof args.ref !== "string") throw new CFError("invalid_input", "ref is required");
+    if (typeof args.ref !== "string") throw new CFError("invalid_input", `ref is required: an id or a name, for example ${EXAMPLES.get_entity}`);
     const { access, store, resolver } = ctx;
     const e = resolver.entityOrThrow(args.ref);
     const memories = store.memories(access.readable)

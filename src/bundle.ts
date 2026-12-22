@@ -86,6 +86,10 @@ export interface ImportReport {
   spaces_created: string[];
   created: { entities: number; memories: number; links: number };
   merged: { entities: number; memories: number; links: number };
+  /** How many new memories, people and projects go to each space, by its path (0: only links between them). */
+  into: Record<string, number>;
+  /** Ids of what is new. */
+  made: string[];
   proposed_rules: number;
   skipped: { id: string; reason: string }[];
 }
@@ -137,7 +141,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
   const u = cf.store.user(user);
   if (!u) throw new Error(`No user "${user}"`);
   const report: ImportReport = { dry_run: !!opts.dryRun, spaces_created: [], created: { entities: 0, memories: 0, links: 0 },
-                                 merged: { entities: 0, memories: 0, links: 0 }, proposed_rules: 0, skipped: [] };
+                                 merged: { entities: 0, memories: 0, links: 0 }, into: {}, made: [], proposed_rules: 0, skipped: [] };
   const client = opts.client ?? "import";
   if (!opts.dryRun) cf.beforeStore({ kind: "import", user, bytes: JSON.stringify(bundle).length });
 
@@ -173,6 +177,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       spaceMap.set(s.id, local.id);
     }
     const target = (bundleSpace: string) => spaceMap.get(bundleSpace);
+    const made = (id: string, space: string) => { const path = access.path(space); report.into[path] = (report.into[path] ?? 0) + (id.startsWith("lnk_") ? 0 : 1); report.made.push(id); };
     const readable = [...access.byId.keys()].filter((id) => access.role(user, id));
     const readableSet = new Set(readable);
     /** "here" = the id exists in a space this user can read. Someone else's record with the same id gets a fresh id. */
@@ -208,7 +213,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       cf.store.put("entity", { ...e, id, space, scope: [], provenance: imported(e.provenance, client) });
       entityMap.set(e.id, id);
       created.add(id);
-      report.created.entities++;
+      report.created.entities++; made(id, space);
     }
     const mapRefs = (ids: string[] | undefined) => (ids ?? []).map((id) => entityMap.get(id) ?? (idState(id) === "here" ? id : undefined));
 
@@ -245,7 +250,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       cf.store.put("memory", rec);
       memoryMap.set(m.id, rec.id);
       if (isCurrent(rec)) current.add(dupKey(rec));
-      report.created.memories++;
+      report.created.memories++; made(rec.id, space);
     }
 
     // 4. Links.
@@ -262,9 +267,10 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       if (isCurrent(l) && currentLinks.has(linkKey({ from, to, type: l.type }))) { report.merged.links++; continue; }
       const secret = findSecret(textOf(l));
       if (secret) { report.skipped.push({ id: l.id, reason: `looks like a secret (${secret})` }); continue; }
-      cf.store.put("link", { ...l, id: state === "taken" ? newId("lnk") : l.id, from, to, space, provenance: imported(l.provenance, client) });
+      const id = state === "taken" ? newId("lnk") : l.id;
+      cf.store.put("link", { ...l, id, from, to, space, provenance: imported(l.provenance, client) });
       if (isCurrent(l)) currentLinks.add(linkKey({ from, to, type: l.type }));
-      report.created.links++;
+      report.created.links++; made(id, space);
     }
     return report;
   }, !!opts.dryRun);

@@ -190,7 +190,22 @@ describe("the data page", () => {
     const preview = await (await upload(sarah, sCsrf)).json() as { id: string; report: { merged: { memories: number } } };
     expect(preview.report.merged.memories).toBeGreaterThan(0);
     const apply = await fetch(`${base}/api/v1/data/apply/${preview.id}`, { method: "POST", headers: { cookie: sarah, "x-csrf-token": sCsrf } });
-    expect(((await apply.json()) as { message: string }).message).toContain("Brought in 0 new memories");
+    expect(((await apply.json()) as { message: string }).message).toBe("Nothing new was saved. Everything was here already.");
+
+    // What goes to a shared space is said before, with who sees it there; Undo takes back what came in.
+    createSharedSpace(cf, { path: "acme", owner: "sarah" }); addMember(cf, "acme", "rob", "editor");
+    await cf.callTool({ user: "sarah", granted: ["~", "acme"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }, "remember", { memories: [{ kind: "fact", text: "Acme closes at five.", space: "acme" }] });
+    const shared = exportBundle(cf, "sarah");
+    for (const m of cf.store.memories([cf.store.spaces().find((s) => s.slug === "acme")!.id])) cf.store.delete(m.id);
+    const post = async (path: string, body?: unknown) => { const r = await fetch(`${base}/api/v1${path}`, { method: "POST", headers: { cookie: sarah, "content-type": "application/json", "x-csrf-token": sCsrf }, body: JSON.stringify(body ?? {}) }); return { status: r.status, ...(await r.json()) as Record<string, any> }; };
+    const seen = await post("/data/import", { bundle: shared });
+    expect(seen.into).toContainEqual({ path: "acme", name: "acme", count: 1, others: 1 });
+    expect(JSON.stringify(seen.report)).not.toContain('"made"');
+    const saved = await post(`/data/apply/${seen.id}`), acme = () => cf.store.memories([cf.store.spaces().find((s) => s.slug === "acme")!.id]).map((m) => m.text);
+    expect(saved).toMatchObject({ status: 200, message: "Saved 1 memory." });
+    expect(acme()).toEqual(["Acme closes at five."]);
+    expect((await post(`/data/undo/${saved.undo}`)).message).toBe("Undone. Nothing from it is left.");
+    expect(acme()).toEqual([]);
     server.close();
   });
 

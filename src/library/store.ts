@@ -29,8 +29,10 @@ export class LibraryError extends Error { constructor(message: string, readonly 
 export interface Device { id: string; user: string; label: string; os: string | null; spaces: string[]; created_at: string; last_seen: string | null;
   /** The Claude Code key of the same computer, when they were set up together. */ computer?: string | null }
 export interface SyncSession { index: IndexEntry; entries?: Entry[]; head?: string | null }
-export interface SyncResult { native_id: string; tool: string; id?: string; cursor?: string | null; space?: string; accepted: number; skipped_reason?: string }
+export interface SyncResult { native_id: string; tool: string; id?: string; cursor?: string | null; space?: string; accepted: number; skipped_reason?: string; /** It wasn't here before. */ created?: boolean }
 export interface LibraryLimits { maxBytes?: (user: string) => number | undefined; maxArchiveBytes?: (user: string) => number | undefined;
+  /** What to say when one of these limits stops a chat or a file, from a product that knows why and what to do. */
+  whenFull?: (user: string) => string | undefined;
   /** Refuse new data of every kind when the disk is fuller than this (0–1): sets CF.storage. Off when unset. */
   maxDiskUse?: number }
 
@@ -140,7 +142,7 @@ export class Library {
     const addBytes = fresh.reduce((n, e) => n + JSON.stringify(e).length, 0);
     if ((row?.bytes ?? 0) + addBytes > MAX_TRANSCRIPT_BYTES) throw new LibraryError("Transcript is over the 20 MB limit; the index was not changed.");
     const cap = this.opts.limits?.maxBytes?.(user);
-    if (cap !== undefined && addBytes > 0 && this.usage(user).bytes + addBytes > cap) throw new LibraryError("Library storage limit reached for your plan.");
+    if (cap !== undefined && addBytes > 0 && this.usage(user).bytes + addBytes > cap) throw new LibraryError(this.opts.limits?.whenFull?.(user) ?? "There is no room for more chats. Delete some you don't need.", 413);
     if (addBytes > 0) this.beforeStore(user, addBytes);
     let seq = (this.db.prepare("SELECT COALESCE(MAX(seq), -1) AS n FROM lib_entries WHERE session = ?").get(id) as { n: number }).n;
     const ins = this.db.prepare("INSERT INTO lib_entries (session, id, seq, json, data) VALUES (?, ?, ?, '', ?)");
@@ -160,7 +162,7 @@ export class Library {
     const args = [merged.updated_at, merged.title ?? null, merged.workspace?.repo ? repoKey(merged.workspace.repo) ?? merged.workspace.repo : null, merged.workspace?.cwd ?? null, addBytes, JSON.stringify(merged), id];
     if (row) this.db.prepare(sql).run(...args); else this.db.prepare(sql).run(...args, user, tool, native, space, merged.created_at);
     const last = this.db.prepare("SELECT id FROM lib_entries WHERE session = ? ORDER BY seq DESC LIMIT 1").get(id) as { id: string } | undefined;
-    return { tool, native_id: native, id, cursor: last?.id ?? null, space: access.path(space), accepted: fresh.length };
+    return { tool, native_id: native, id, cursor: last?.id ?? null, space: access.path(space), accepted: fresh.length, ...(row ? {} : { created: true }) };
   }
 
   // ---- reading --------------------------------------------------------------------------------------------
@@ -258,7 +260,7 @@ export class Library {
 
   saveArchive(device: Device, id: string, data: Buffer, mediaType: string, fileName: string) {
     const { file, room } = this.archiveTarget(device, id);
-    if (data.length > room) throw tooBig(room);
+    if (data.length > room) throw this.tooBig(device.user, room);
     writeFileSync(file, data, { mode: 0o600 });
     this.recordArchive(id, data.length, createHash("sha256").update(data).digest("hex"), mediaType, fileName);
   }
@@ -272,14 +274,15 @@ export class Library {
                           opts: { declaredBytes?: number; maxBytes?: number } = {}) {
     const { file, room: planRoom } = this.archiveTarget(device, id);
     const room = Math.min(planRoom, opts.maxBytes ?? Infinity);
-    if (opts.declaredBytes !== undefined && opts.declaredBytes > room) throw tooBig(room, planRoom);
+    if (opts.declaredBytes !== undefined && opts.declaredBytes > room) throw this.tooBig(device.user, room, planRoom);
     const part = `${file}.${randomBytes(6).toString("hex")}.part`;
     const hash = createHash("sha256");
     let bytes = 0;
+    const over = () => this.tooBig(device.user, room, planRoom);
     const meter = new Transform({
       transform(chunk: Buffer, _enc, done) {
         bytes += chunk.length;
-        if (bytes > room) { done(tooBig(room, planRoom)); return; }
+        if (bytes > room) { done(over()); return; }
         hash.update(chunk); done(null, chunk);
       },
     });
@@ -307,6 +310,11 @@ export class Library {
     return { file, room };
   }
 
+  /** The plan's storage is the limit when it is the tighter one; otherwise the per-file maximum. */
+  private tooBig(user: string, room: number, planRoom = room) {
+    return new LibraryError(planRoom <= room ? this.opts.limits?.whenFull?.(user) ?? "There is no room for more original chat files. Delete some chats you don't need." : `Original files are limited to ${Math.round(room / 1024 / 1024)} MB.`, 413);
+  }
+
   private recordArchive(id: string, bytes: number, sha256: string, mediaType: string, fileName: string) {
     fileName = basename(fileName.replace(/\\/g, "/")).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "") || "session";
     this.db.prepare("INSERT OR REPLACE INTO lib_archives (session, bytes, sha256, media_type, file_name, uploaded_at) VALUES (?, ?, ?, ?, ?, ?)")
@@ -322,11 +330,6 @@ export class Library {
     if (!s || !info || !file || !existsSync(file)) return undefined;
     return { data: readFileSync(file), media_type: info.media_type, file_name: info.file_name };
   }
-}
-
-/** The plan's storage is the limit when it is the tighter one; otherwise the per-file maximum. */
-function tooBig(room: number, planRoom = room) {
-  return new LibraryError(planRoom <= room ? "Storage limit for original files reached for your plan." : `Original files are limited to ${Math.round(room / 1024 / 1024)} MB.`, 413);
 }
 
 const SAFE_TOOL = /^[a-z0-9][a-z0-9-]{0,39}$/;

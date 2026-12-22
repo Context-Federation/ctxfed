@@ -74,6 +74,8 @@ export interface HostedOptions {
   appIsAdmin?: (user: string) => boolean;
   /** Extra menu links in the web app for one person. */
   appLinksFor?: (user: string) => { href: string; label: string }[];
+  /** A person's plan in a few words ("Team, 3 of 5 seats used"), for the row in Settings that leads to it. */
+  appPlanFor?: (user: string) => string | undefined;
   /** Features the web app shows when the product provides their API, e.g. ["plan"]. */
   appFeatures?: string[];
   /** A product's own JSON endpoints for the web app, under /api/v1 with the same session and CSRF checks. */
@@ -428,7 +430,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   const library = opts.library === false ? undefined : new Library(cf, opts.library || {});
   if (library) { mountLibraryDeviceApi(app, cf, library, opts.baseUrl); mountSkillsDeviceApi(app, cf, library, opts.baseUrl); }
   mountApi(app, cf, sessions, { library, provider, baseUrl: opts.baseUrl, beforeCreateSpace: opts.beforeCreateSpace, beforeImport: opts.beforeImport,
-    beforeDeleteUser: opts.beforeDeleteUser, onDeleteUser: opts.onDeleteUser, features: opts.appFeatures, extend: opts.appApi, linksFor: opts.appLinksFor, isAdmin: opts.appIsAdmin, coreAdmin: opts.coreAdmin });
+    beforeDeleteUser: opts.beforeDeleteUser, onDeleteUser: opts.onDeleteUser, features: opts.appFeatures, extend: opts.appApi, linksFor: opts.appLinksFor, planFor: opts.appPlanFor, isAdmin: opts.appIsAdmin, coreAdmin: opts.coreAdmin });
   // The web app: a built single-page app in assets/app (from app/ in the source). Hashed files cache for a year.
   const appDir = fileURLToPath(new URL("../../assets/app/", import.meta.url));
   app.use("/app/assets", express.static(join(appDir, "assets"), { immutable: true, maxAge: "365d", index: false, fallthrough: false }));

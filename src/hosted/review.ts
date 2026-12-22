@@ -27,6 +27,7 @@ export function webConnection(cf: CF, user: string): Connection {
 /** A readable name for the tool that wrote something: the name it gave when connecting, else the URL's host. */
 export function clientLabel(cf: CF, client: string): string {
   if (client === "web" || client === "review_ui") return "you";
+  if (/^(paste|web|cli)-import$/.test(client)) return "what you brought in";
   try {
     const row = cf.store.db.prepare("SELECT json FROM oauth_connections WHERE json_extract(json, '$.client_id') = ? ORDER BY created_at DESC LIMIT 1").get(client) as { json: string } | undefined;
     const name = row && (JSON.parse(row.json) as { client_name?: string }).client_name;

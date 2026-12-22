@@ -1,13 +1,17 @@
 // "Bring your context from another AI": a prompt people paste into ChatGPT, Claude, Gemini … that makes the AI
 // write out what it knows about them as JSON in the shape of `remember`, and an importer for its answer.
 // Everything goes through `remember` (spec §7), so the usual rules hold: agent rules arrive proposed, duplicates
-// merge (§7.3), secrets are refused, and products' beforeTool hooks (plan limits) apply.
+// merge (§7.3), secrets are refused, and products' beforeTool hooks (plan limits) apply. An answer in any other form
+// becomes separate notes, always information and never rules (§11.1): it is text to keep, nobody follows it.
 import type { CF } from "../cf.js";
+import { findSecret } from "../secrets.js";
 import type { Connection, ToolResult } from "../types.js";
-import { LIMITS } from "../types.js";
+import { CFError, LIMITS } from "../types.js";
+import { isCurrent, normText, stripUnseen } from "../util.js";
+import { forget } from "../write.js";
 import { spacesForUser } from "./accounts.js";
 
-/** For tools that are NOT connected: they answer with JSON the user pastes back. */
+/** They answer with JSON the person pastes back. */
 export const PASTE_PROMPT = `I'm moving my personal context to Context Federation. From everything you know about me (your memory, my custom instructions and our past conversations), write it out as JSON in exactly this shape, inside a single code block, with no other text:
 
 {
@@ -31,25 +35,27 @@ How to fill it in:
 - Leave out passwords, keys, account numbers, and health or financial details unless I clearly asked you to remember them.
 - If you're unsure about something, leave it out. Quality over quantity.`;
 
-/** For tools that ARE connected over MCP: they can save directly. */
-export const CONNECTED_PROMPT = `Look at everything you remember about me (your memory, my custom instructions and our past conversations) and save it to Context Federation with the remember tool, in batches. Use kind "rule" only for instructions I explicitly gave you (they'll wait for my confirmation), "preference" for my taste, "fact" for things that are true, "decision" for choices with the reason in detail, and "status" for where projects stand. Write one memory per idea, about one main subject (first in about); if something covers several people or projects, save one memory for each. Add the people and projects I mention as entities, and link them (partner_of, parent_of, sibling_of, relative_of, friend_of, works_at). Skip passwords, keys and sensitive health or financial details. Then tell me what you saved.`;
-
 const MAX = { entities: 500, memories: 2000, links: 1000 };
+const MAX_NOTES = 300;
 const KINDS = new Set(["rule", "preference", "fact", "decision", "status", "handoff"]);
 
 export interface PastedContext {
   entities: { handle: string; type: string; label: string; description?: string; aliases?: string[] }[];
-  memories: { kind: string; text: string; about: string[]; detail?: string; key?: string }[];
+  /** `chat`: the AI talking ("Let me know if…"), so it isn't ticked at first. */
+  memories: { kind: string; text: string; about: string[]; detail?: string; chat?: boolean }[];
   links: { from: string; type: string; to: string }[];
   warnings: string[];
+  /** Not in the form we asked for: these are its lines, one note each. */
+  plain?: boolean;
 }
 
 export class PasteError extends Error {}
 
-const CUT_OFF = "The answer looks cut off (the JSON never closes). Ask the AI to continue, or to answer in two parts, then paste the whole thing.";
+const CUT_OFF = "The answer stops before its first note is complete. Ask the AI to go on, then paste all of it.";
+const STOPS = "The answer stops in the middle, so what came after this is missing. Ask the AI to go on, and bring in the rest after this.";
 
-/** Every complete top-level {...} in the text (braces inside strings ignored), and whether one was left open. */
-export function topLevelObjects(text: string): { objects: string[]; truncated: boolean } {
+/** Every complete top-level {...} in the text (braces inside strings ignored), and what was left open at the end. */
+export function topLevelObjects(text: string): { objects: string[]; truncated: boolean; open: string } {
   const objects: string[] = [];
   let depth = 0, start = -1, inStr = false, quote = "";
   for (let i = 0; i < text.length; i++) {
@@ -59,7 +65,7 @@ export function topLevelObjects(text: string): { objects: string[]; truncated: b
     if (c === "{") { if (depth === 0) start = i; depth++; }
     else if (c === "}" && depth > 0) { depth--; if (depth === 0) objects.push(text.slice(start, i + 1)); }
   }
-  return { objects, truncated: depth > 0 };
+  return { objects, truncated: depth > 0, open: depth > 0 ? text.slice(start) : "" };
 }
 
 /** JSON.parse, then again after repairing what AIs often get wrong: curly quotes, comments and trailing commas. */
@@ -115,33 +121,93 @@ function codeBlocks(text: string): string[] {
   return out;
 }
 
-/** Finds the JSON in an AI's answer (code fences and chatter around it are fine) and checks its shape. */
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** The AI talking around its answer, in English: shown, but not ticked. */
+const CHAT = /^(sure|of course|certainly|absolutely|here['’]s|here (is|are)|let me know|would you like|do you want|if you['’]d like|i hope this|feel free|is there anything)\b/i;
+
+/**
+ * An answer in its own words, as separate notes: one per bullet or line. A short bullet keeps its heading, because
+ * "nuts" says nothing without "Allergies". Nothing in here is read as an instruction or a rule.
+ */
+export function plainNotes(text: string): { text: string; chat?: boolean }[] {
+  const out: { text: string; chat?: boolean }[] = [], seen = new Set<string>();
+  let head = "";
+  for (const typed of text.split("\n")) {
+    if (out.length > MAX_NOTES) break;
+    const line = typed.replace(/\s+/g, " ").trim();
+    const heading = /^#{1,6} /.test(line) || /^\*\*[^*]+\*\*:?$/.test(line);
+    const t = line.replace(/^[ >]*(?:#{1,6} |[-*•‣◦–] |\d{1,3}[.)] )?(?:\[[ xX]\] )?/, "").replace(/\*\*|__|`/g, "")
+      .replace(/^\||\|$/g, "").replace(/ ?\| ?/g, ", ").trim();
+    if (!/[\p{L}\p{N}]/u.test(t)) continue;
+    const chat = CHAT.test(t);
+    if (heading || (t.endsWith(":") && t.length <= 60)) { head = chat ? "" : t.replace(/:$/, ""); continue; }
+    let rest = head && t.split(" ").length <= 4 && !/[.!?:]/.test(t) ? `${head}: ${t}` : t;
+    while (rest) {
+      const cut = rest.length <= LIMITS.max_text_chars ? rest.length : (rest.lastIndexOf(". ", LIMITS.max_text_chars - 1) + 1 || rest.lastIndexOf(" ", LIMITS.max_text_chars) || LIMITS.max_text_chars);
+      const note = rest.slice(0, cut > 0 ? cut : LIMITS.max_text_chars).trim();
+      rest = rest.slice(Math.max(cut, 1)).trim();
+      if (!note || seen.has(normText(note))) continue;
+      seen.add(normText(note)); out.push({ text: note, ...(chat || t.endsWith(":") ? { chat: true } : {}) });
+    }
+  }
+  return out;
+}
+
+const UNNAMED = /^(text|memory|memories|content|facts?|notes?|value|description|summary)$/i, NOT_SAID = /^(id|handle|kind|type|about|date|confidence|.*_at|timestamp)$/i;
+/** JSON in another shape: every value in it, with its name when that says something. */
+function valuesOf(v: unknown, name = "", out: string[] = [], depth = 0): string[] {
+  if (out.length > MAX_NOTES || depth > 20) return out;
+  if (Array.isArray(v)) for (const x of v) valuesOf(x, name, out, depth + 1);
+  else if (isObject(v)) { for (const [k, x] of Object.entries(v)) if (!NOT_SAID.test(k)) valuesOf(x, k, out, depth + 1); }
+  else if (typeof v === "string" ? v.trim() : typeof v === "number" || typeof v === "boolean") out.push(name && !UNNAMED.test(name) ? `${name.replace(/[_-]+/g, " ")}: ${v}` : String(v));
+  return out;
+}
+
+/** Reads an AI's answer: the JSON in it (code fences and chatter around it are fine), or else its lines as notes. */
 export function parsePaste(raw: string): PastedContext {
-  let text = raw.trim();
+  let text = stripUnseen(raw).trim();
+  if (!text) throw new PasteError("Paste its answer first.");
   if (/&#x?[0-9a-f]+;|\\\r?\n/i.test(text)) text = unMarkdown(text);   // a rendered copy: undo it first
   // Long answers often come in several parts: read every code block (or the whole text if there are none),
   // take every complete top-level {...} in them, and combine.
-  const fences = codeBlocks(text);
-  const { objects, truncated } = topLevelObjects(fences.length ? fences.join("\n") : text);
-  if (!objects.length) {
-    if (truncated || text.includes("{")) throw new PasteError(CUT_OFF);
-    throw new PasteError("No JSON found. Paste the AI's whole answer, starting with {.");
-  }
+  const fences = codeBlocks(text), body = fences.length ? fences.join("\n") : text;
+  const { objects, truncated, open } = topLevelObjects(body);
   const data: Record<string, unknown[]> = { entities: [], memories: [], links: [] };
   const warnings: string[] = [];
-  let firstError: Error | undefined, parsed = 0;
-  for (const o of objects) {
-    let part: Record<string, unknown>;
-    try { part = parseLenient(o); } catch (e) { firstError ??= e as Error; continue; }
-    if (!part || typeof part !== "object") continue;
-    parsed++;
-    for (const k of ["entities", "memories", "links"]) if (Array.isArray(part[k])) data[k].push(...(part[k] as unknown[]));
+  let parsed = 0;
+  const others: Json[] = [];
+  /** A whole answer, or one thing out of an answer that lost its outside. */
+  const take = (part: Json) => {
+    if (["entities", "memories", "links"].some((k) => Array.isArray(part[k]))) { for (const k of ["entities", "memories", "links"]) if (Array.isArray(part[k])) data[k].push(...(part[k] as unknown[])); }
+    else if (typeof part.text === "string") data.memories.push(part);
+    else if (typeof part.label === "string") data.entities.push(part);
+    else if (typeof part.from === "string" && typeof part.to === "string") data.links.push(part);
+    else others.push(part);
+  };
+  const read = (o: string) => { try { const part = parseLenient(o); if (isObject(part)) { parsed++; take(part); } } catch { /* counted below */ } };
+  objects.forEach(read);
+  if (parsed && parsed < objects.length) warnings.push(`${objects.length - parsed} of ${objects.length} parts couldn't be read and were left out.`);
+  // Cut off in the middle: what is whole inside the part that never closes is still good.
+  let inside = open;
+  for (let depth = 0; inside && depth < 5; depth++) { const r = topLevelObjects(inside.slice(1)); r.objects.forEach(read); inside = r.open; }
+  if (truncated && (data.memories.length || data.entities.length)) warnings.push(STOPS);
+  if (!data.memories.some((m) => isObject(m) && typeof m.text === "string" && m.text.trim()) && !data.entities.length) {
+    if (truncated && /"(memories|entities|kind|text)"\s*:/.test(open)) throw new PasteError(CUT_OFF);
+    // Another shape of JSON; not a few braces in the middle of an answer in words.
+    const shaped = others.length > 0 && objects.join("").length * 2 > body.length;
+    let whole: unknown = shaped ? others : [];
+    if (!shaped) try { whole = JSON.parse(body); } catch { /* words */ }
+    // JSON that is broken all over still has its sentences.
+    const said = [...valuesOf(whole), ...(shaped ? [] : [...body.matchAll(/"(?:text|memory|content|fact|note)"\s*:\s*"((?:[^"\\\n]|\\.)+)"/g)].map((m) => m[1].replace(/\\(.)/g, "$1")))];
+    const notes = plainNotes(said.length ? said.join("\n") : text);
+    if (!notes.length) throw new PasteError("There is nothing to save in that. Paste the AI's whole answer.");
+    if (notes.length > MAX_NOTES) warnings.push(`These are the first ${MAX_NOTES} notes. Bring in the rest after this.`);
+    return { entities: [], memories: notes.slice(0, MAX_NOTES).map((n) => ({ kind: "fact", about: [], ...n })), links: [], warnings, plain: true };
   }
-  if (!parsed) throw new PasteError(`The JSON doesn't parse (${firstError?.message ?? "unknown error"}). Ask the AI to "output only valid JSON", then paste again.`);
-  if (parsed < objects.length) warnings.push(`${objects.length - parsed} of ${objects.length} parts couldn't be read and were left out.`);
-  if (truncated) warnings.push("The last part looks cut off; whatever it held is left out. Ask the AI to repeat it.");
   const list = (k: string) => (Array.isArray(data[k]) ? (data[k] as unknown[]) : []);
-  const str = (v: unknown, max = LIMITS.max_text_chars) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const str = (v: unknown, max = LIMITS.max_text_chars) => (typeof v === "string" ? stripUnseen(v).trim().slice(0, max) : "");
 
   const entities: PastedContext["entities"] = [];
   const handles = new Set<string>();
@@ -156,15 +222,14 @@ export function parsePaste(raw: string): PastedContext {
   const ref = (r: unknown) => { const s = str(r, 200); return s === "me" || handles.has(s) ? s : ""; };
 
   const memories: PastedContext["memories"] = [];
-  let dropped = 0;
   for (const m of list("memories").slice(0, MAX.memories)) {
     const o = (m ?? {}) as Record<string, unknown>;
-    const kind = str(o.kind, 20).toLowerCase(), text = str(o.text);
-    if (!KINDS.has(kind) || !text) { dropped++; continue; }
+    const said = str(o.kind, 20).toLowerCase(), text = str(o.text);
+    if (!text) continue;
+    const kind = KINDS.has(said) ? said : "fact";                       // a kind we don't know is information
     const about = (Array.isArray(o.about) ? o.about : o.about ? [o.about] : []).map(ref).filter(Boolean);
     memories.push({ kind, text, about: [...new Set(about)], detail: str(o.detail, LIMITS.max_detail_chars) || undefined });
   }
-  if (dropped) warnings.push(`${dropped} memories were skipped: they had no text or an unknown kind.`);
 
   const links: PastedContext["links"] = [];
   for (const l of list("links").slice(0, MAX.links)) {
@@ -172,12 +237,44 @@ export function parsePaste(raw: string): PastedContext {
     const from = ref(o.from), to = ref(o.to), type = str(o.type, 40);
     if (from && to && type && from !== to) links.push({ from, type, to });
   }
-  for (const [k, max] of Object.entries(MAX)) if (list(k).length > max) warnings.push(`Only the first ${max} ${k} are imported.`);
-  if (!entities.length && !memories.length) throw new PasteError("That JSON has no memories or entities in it.");
+  for (const [k, max] of Object.entries(MAX)) if (list(k).length > max) warnings.push(`These are the first ${max.toLocaleString("en")} ${{ entities: "people and projects", memories: "memories", links: "connections between them" }[k]}. The rest is left out.`);
   return { entities, memories, links, warnings };
 }
 
+/** Something that looks like a password or key is never saved, so nobody is offered to. */
+export const isSecret = (t: { text: string; detail?: string }) => !!(findSecret(t.text) || (t.detail && findSecret(t.detail)));
+
+/** What the person left ticked. A memory about somebody they left out goes too, and so do links to them. */
+export function without(ctx: PastedContext, leave: { memories: Set<number>; entities: Set<number> }): PastedContext {
+  const entities = ctx.entities.filter((_, i) => !leave.entities.has(i)), kept = new Set(["me", ...entities.map((e) => e.handle)]);
+  return { ...ctx, entities, memories: ctx.memories.filter((m, i) => !leave.memories.has(i) && !isSecret(m) && m.about.every((h) => kept.has(h))),
+           links: ctx.links.filter((l) => kept.has(l.from) && kept.has(l.to)) };
+}
+
+/**
+ * Takes back what an import made. What somebody changed or accepted since stays, and so does a person or project that
+ * something else is about by now. Goes through forget, which knows who may.
+ */
+export function undoImport(cf: CF, user: string, made: [id: string, updated_at: string][]): { gone: number; stayed: number } {
+  const ctx = cf.ctx({ user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false, trusted_for_rules: true, client: "web" });
+  const at = new Map(made), out = { gone: 0, stayed: 0 }, all = [...ctx.access.byId.keys()];
+  const same = (id: string) => (cf.store.get(id) as { updated_at?: string } | undefined)?.updated_at === at.get(id);
+  return cf.store.tx(() => {
+    const drop = (ids: string[]) => { for (const ref of ids) { try { forget(ctx, { ref, mode: "delete" }); out.gone++; } catch (e) { if (!(e instanceof CFError)) throw e; out.stayed++; } } };
+    const there = [...at.keys()].filter((id) => cf.store.get(id)), of = (prefix: string) => there.filter((id) => id.startsWith(prefix));
+    out.stayed += there.filter((id) => !same(id)).length;
+    drop(of("lnk_").filter(same)); drop(of("mem_").filter(same));
+    const used = new Set([...cf.store.memories(all).flatMap((m) => [...m.about, ...m.scope]), ...cf.store.links(all).flatMap((l) => [l.from, l.to])]);
+    const people = of("ent_").filter(same);
+    out.stayed += people.filter((id) => used.has(id)).length;
+    drop(people.filter((id) => !used.has(id)));
+    return out;
+  });
+}
+
 export interface PasteResult {
+  /** Ids of what is new. */
+  made: string[];
   created: { entities: number; memories: number; links: number };
   merged: number;
   proposed_rules: number;
@@ -189,7 +286,7 @@ export async function importPaste(cf: CF, user: string, ctx: PastedContext, tool
   const conn: Connection = { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~",
                              elicitation: false, trusted_for_rules: false, client: "paste-import" };
   const source = { kind: "import", note: `pasted from ${tool}` };
-  const out: PasteResult = { created: { entities: 0, memories: 0, links: 0 }, merged: 0, proposed_rules: 0, skipped: [] };
+  const out: PasteResult = { made: [], created: { entities: 0, memories: 0, links: 0 }, merged: 0, proposed_rules: 0, skipped: [] };
   const ids = new Map<string, string>([["me", "me"]]);
   const chunk = <T>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / LIMITS.max_batch_items) }, (_, i) => xs.slice(i * LIMITS.max_batch_items, (i + 1) * LIMITS.max_batch_items));
 
@@ -201,7 +298,9 @@ export async function importPaste(cf: CF, user: string, ctx: PastedContext, tool
       out.skipped.push({ item: "batch", reason: err?.message ?? "refused" });
       return undefined;
     }
-    return r.structuredContent as unknown as Report;
+    const report = r.structuredContent as unknown as Report;
+    out.made.push(...report.created.map((c) => c.id));
+    return report;
   };
   const index = (path: string) => Number(path.split("/")[2]);
 
@@ -221,16 +320,17 @@ export async function importPaste(cf: CF, user: string, ctx: PastedContext, tool
   }
   const mapRefs = (refs: string[]) => refs.map((h) => ids.get(h)).filter((x): x is string => !!x);
 
-  // A status is "where X stands now", and a new one about the same thing ends the previous one (spec §4.3.2).
-  // AIs often write several "statuses" about one project that are really its history; saving them as statuses
-  // would end all but the last. So when several statuses share the same subject, they're saved as facts.
-  const subject = (m: { about: string[] }) => [...m.about].sort().join(",");
-  const statusCount = new Map<string, number>();
-  for (const m of ctx.memories) if (m.kind === "status") statusCount.set(subject(m), (statusCount.get(subject(m)) ?? 0) + 1);
-  const memories = ctx.memories.map((m) => (m.kind === "status" && (statusCount.get(subject(m)) ?? 0) > 1 ? { ...m, kind: "fact" } : m));
+  // A status is "where X stands now", and a new one about the same thing ends the one before (spec §4.3.2). AIs often
+  // write several about one project that are really its history, and what another AI remembers may be older than what is
+  // here. Bringing things in never ends anything: where there is more than one, they are saved as facts.
+  const u = cf.store.user(user)!, holds = ["status", "handoff"], places = new Map<string, number>();
+  const placed = (kind: string, id = u.me) => { const k = `${kind} ${id}`; places.set(k, (places.get(k) ?? 0) + 1); return k; };
+  for (const m of cf.store.memories([u.root_space])) if (isCurrent(m) && holds.includes(m.kind)) placed(m.kind, m.about[0]);
+  const want = ctx.memories.map(({ chat: _, ...m }) => { const about = mapRefs(m.about); return { m: { ...m, about }, place: holds.includes(m.kind) ? placed(m.kind, about[0] === "me" ? u.me : about[0]) : "" }; });
+  const memories = want.map(({ m, place }) => (place && places.get(place)! > 1 ? { ...m, kind: "fact" } : m));
 
   for (const batch of chunk(memories)) {
-    const r = await call({ memories: batch.map((m) => ({ ...m, about: mapRefs(m.about) })) });
+    const r = await call({ memories: batch });
     if (!r) continue;
     for (const c of r.created) { out.created.memories++; if (c.state === "proposed") out.proposed_rules++; }
     out.merged += r.merged.length;

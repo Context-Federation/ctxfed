@@ -50,6 +50,8 @@ export interface ApiOptions extends Partial<SettingsApiOptions> {
   isAdmin?: (user: string) => boolean;
   /** Extra menu links for one person. */
   linksFor?: (user: string) => { href: string; label: string }[];
+  /** This person's plan in a few words, for the row in Settings that leads to it. */
+  planFor?: (user: string) => string | undefined;
   /** Features the app shows when the product provides them, e.g. "plan" for a product that serves /api/v1/plan. */
   features?: string[];
   /** A product's own JSON endpoints, mounted under /api/v1 with the same session and CSRF checks. */
@@ -138,7 +140,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       invitations: invitesForUser(cf, user), last_read: lastRead(user),
       tools: (opts.provider?.listConnections(user) ?? []).length + listHookKeys(cf, user).length,
       spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, name: s.path.startsWith("~") ? s.name : access.called(access.byPath(s.path)!.id), writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
-      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false,
+      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false, plan: opts.planFor?.(user),
     });
   });
 
@@ -184,6 +186,8 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     // One memory by id; or only what needs an update: a "where it stands" that nobody touched for a while.
     const id = typeof req.query.id === "string" ? req.query.id : "";
     const old = req.query.old === "1" ? new Date(Date.now() - STALE_DAYS * 86_400_000).toISOString() : "";
+    // What was brought in from another AI since a moment: "See them", right after.
+    const brought = typeof req.query.brought === "string" ? req.query.brought : "";
     const entities = cf.store.entities(access.readable).filter((e: Entity) => isCurrent(e));
     const byId = new Map(entities.map((e) => [e.id, e]));
     const meId = cf.store.user(user)!.me;
@@ -193,6 +197,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const memories = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m))
       .filter((m) => (!kind || m.kind === kind) && inSpace(m.space) && (!about || m.about.includes(about) || m.scope.includes(about)))
       .filter((m) => (!id || m.id === id) && (!old || (m.kind === "status" && m.state === "confirmed" && m.updated_at < old)))
+      .filter((m) => !brought || (m.created_at >= brought && m.provenance.sources.some((s) => s.kind === "import")))
       .filter((m) => !q || matchesQuery(q, `${m.text} ${m.about.map(label).join(" ")}`))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .slice(0, 500)

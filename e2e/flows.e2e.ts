@@ -286,7 +286,7 @@ test.describe("knowledge", () => {
       buffer: Buffer.from("# On-call\n\n## Paging\n\nThe pager rotates every Monday at 10:00.\n\n## Keys\n\nThe old key was AKIAIOSFODNN7EXAMPLE.\n") });
     await app.getByRole("button", { name: "Add files" }).click();
     await expect(app.getByRole("status")).toContainText("on-call.md: Added.");
-    await expect(app.getByRole("status")).toContainText("1 secret was replaced");
+    await expect(app.getByRole("status")).toContainText("We took out 1 password or key");
     await app.getByRole("button", { name: /^on call/i }).click();
     const sheet = app.getByRole("dialog");
     await expect(sheet.getByText("The pager rotates every Monday at 10:00.")).toBeVisible();
@@ -314,7 +314,7 @@ test.describe("knowledge", () => {
     await app.getByLabel("Files").setInputFiles({ name: "expense-policy.pdf", mimeType: "application/pdf",
       buffer: makePdf([["# Expense policy", "This policy covers travel and equipment."], null, ["## Refunds", "Approved expenses are refunded within 14 days."]]) });
     await app.getByRole("button", { name: "Add files" }).click();
-    await expect(app.getByRole("status")).toContainText("expense-policy.pdf: Added.");
+    await expect(app.getByRole("status")).toContainText("Added: expense-policy.pdf.");
     await app.getByRole("button", { name: /^expense policy/i }).click();
     const sheet = app.getByRole("dialog");
     await expect(sheet.getByText("Approved expenses are refunded within 14 days.")).toBeVisible();
@@ -394,7 +394,7 @@ test.describe("knowledge sources", () => {
     await expect(sources.getByRole("alert")).toContainText(/Linear refused/);
     await sources.getByLabel(/^New API key/).fill(up.state.linearKey);
     await sources.getByRole("button", { name: "Save API key" }).click();
-    await expect(app.getByRole("status")).toContainText("Saved. The new credential works");
+    await expect(app.getByRole("status")).toContainText("Saved. It works");
     await expect(sources.getByText("Stopped", { exact: true })).toHaveCount(0);
     await expect(sources.getByRole("button", { name: "Sync now" })).toBeVisible();
     await expect(sources.getByText(/connected by Sarah Chen/)).toBeVisible();
@@ -420,7 +420,7 @@ test.describe("knowledge sources", () => {
     await sources.getByRole("button", { name: "Connect source" }).click();
     await expect(app.getByRole("status")).toContainText("Connected.");
     await expect(sources.getByText(/^4 documents/)).toBeVisible();
-    await expect(sources.getByText(/Twenty: crm.novapay.example; company, person, opportunity, note/)).toBeVisible();
+    await expect(sources.getByText(/Twenty, crm.novapay.example; company, person, opportunity, note/)).toBeVisible();
     await sources.getByRole("link", { name: "Documents" }).click();
     await app.getByRole("button", { name: /^Acme Legal/ }).click();
     const sheet = app.getByRole("dialog");

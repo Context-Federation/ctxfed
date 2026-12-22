@@ -7,11 +7,12 @@ import { sharing } from "../components/Layout";
 import { useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
 import { Back } from "../components/Nav";
-import { PastSheet, useBringBack, useUndo } from "../components/Past";
+import { Already, broughtBack, PastSheet, useBringBack, useUndo } from "../components/Past";
+import { usePanel } from "../components/panel";
 import { TYPE } from "./Context";
-import { Button, inputCls, KindMark, LoadError, spaceName } from "../components/ui";
+import { Button, inputCls, KindMark, list, LoadError, spaceName, TextButton } from "../components/ui";
 
-const VERB = { added: "Added", changed: "Changed", ended: "Ended", back: "Brought back" } as const;
+const VERB = { added: "Added", changed: "Changed", suggested: "Suggested", ended: "Ended", back: "Brought back" } as const;
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 const PAGE = 50;
@@ -42,11 +43,23 @@ export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
   useEffect(() => { setEvents(null); void load(); }, [load]);
   useChanges(() => { void load(); onChange(); });
 
-  /** One that counts now opens to be changed, one that doesn't to be read and brought back. */
-  const show = async (id: string, current: boolean) => {
-    if (!current) { setPast(id); return; }
-    try { const d = await api.context({ id }); setPast(null); if (d.memories[0]) setOpen({ item: d.memories[0], entities: d.entities }); else setPast(id); }
-    catch (e) { say({ text: (e as Error).message, tone: "error" }); }
+  /** One that is there now opens to be changed, one that isn't to be read and brought back. */
+  const panel = usePanel("show"), at = panel.value;
+  useEffect(() => {
+    setOpen(null); setPast(null);
+    if (!at) return;
+    if (events?.some((e) => e.record.id === at && !e.record.current)) { setPast(at); return; }
+    let here = true;
+    api.context({ id: at }).then((d) => { if (!here) return; if (d.memories[0]) setOpen({ item: d.memories[0], entities: d.entities }); else setPast(at); },
+      (e: Error) => { if (here) panel.close(() => say({ text: e.message, tone: "error" })); });
+    return () => { here = false; };
+  }, [at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const again = async (id: string, seen: string) => {
+    const r = await bring(id, seen);
+    if (!r) return;
+    if ("done" in r) { tell({ text: broughtBack(r.done, false) }, r.done.undo); return; }
+    const { status, message } = r.failed;
+    say(status === 409 || status === 404 ? { text: message, focus: true } : { text: message, tone: "error" });
   };
 
   const days: [string, TimelineEvent[]][] = [];
@@ -55,16 +68,17 @@ export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
     if (days.at(-1)?.[0] === d) days.at(-1)![1].push(e); else days.push([d, [e]]);
   }
   const line = (e: TimelineEvent) => {
-    const r = e.record, over = e.type === "ended", arrow = r.kind === "memory" || (r.kind === "entity" && r.current);
+    const r = e.record, over = e.type === "ended", clamp = "line-clamp-3 [overflow-wrap:anywhere]", arrow = r.kind === "memory" || (r.kind === "entity" && r.current);
     const cls = "group flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper/60";
     const body = <><span className="min-w-0 flex-1">
-      <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-graphite"><span className={over ? "" : "font-medium text-ink"}>{VERB[e.type]}</span>
+      <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-graphite"><span className={over ? "" : "font-medium text-ink"}>{e.unaccepted ? "Taken back" : VERB[e.type]}</span>
         {r.kind === "memory" ? <KindMark kind={r.type} label={kindName(r.type)} /> : <span>{r.kind === "entity" ? TYPE[r.type] ?? r.type : "Link"}</span>}<span className="ml-auto tabular-nums">{time(e.at)}</span></span>
-      <span className={`mt-0.5 block font-serif text-[17px] leading-snug [overflow-wrap:anywhere] ${over ? "text-graphite" : ""} ${arrow ? "group-hover:text-iris" : ""}`}>{r.text}</span>
-      {e.replaces ? <span className="mt-1 block text-[13px] text-graphite [overflow-wrap:anywhere]">Was: {e.replaces.text}</span> : null}
+      <span className={`mt-0.5 font-serif text-[17px] leading-snug ${clamp} ${over ? "text-graphite" : ""} ${arrow ? "group-hover:text-iris" : ""}`}>{r.text}</span>
+      {e.replaces ? <span className={`mt-1 text-[13px] text-graphite ${clamp}`}>{e.type === "suggested" ? "Would replace:" : "Was:"} {e.replaces.text}</span> : null}
+      {e.waits ? <span className="mt-1 block text-[13px] font-medium">Waiting for {e.waits.you ? "you" : e.waits.owners.length ? list(e.waits.owners, "or") : `an owner of ${spaceName(r.space)}`}</span> : null}
       <span className="mt-1 block text-[13px] text-graphite empty:hidden">{[r.about ? `about ${r.about}` : "", shares ? spaceName(r.space) : "", e.by ? `by ${e.by}` : ""].filter(Boolean).join(", ")}</span></span>
       {arrow ? <ChevronRight size={18} aria-hidden className="shrink-0 text-graphite group-hover:text-iris" /> : null}</>;
-    return r.kind === "memory" ? <button className={cls} onClick={() => void show(r.id, r.current)}>{body}</button>
+    return r.kind === "memory" ? <button className={cls} onClick={() => panel.open(r.id)}>{body}</button>
       : arrow ? <Link className={cls} to={`/context?about=${encodeURIComponent(r.id)}`}>{body}</Link> : <div className="flex items-center gap-3 px-4 py-3">{body}</div>;
   };
 
@@ -85,15 +99,16 @@ export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
             <h2 className="text-[15px] font-semibold">{d}</h2>
             <ol className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">{es.map((e) => (
               <li key={`${e.type}${e.record.id}${e.at}`}>{line(e)}
-                {e.back ? <div className="-mt-1 px-4 pb-3"><Button aria-label={`Bring it back: ${e.record.text}`} aria-busy={busy === e.record.id} onClick={() => { if (e.back!.ask) setPast(e.record.id); else void bring(e.record.id, e.back!.seen); }}>Bring it back</Button></div> : null}
+                {e.back ? <div className="-mt-1 px-4 pb-3"><Button aria-label={`${e.back.suggest ? "Suggest it again" : "Bring it back"}: ${e.record.text}`} aria-busy={busy === e.record.id} onClick={() => { if (e.back!.ask) panel.open(e.record.id); else void again(e.record.id, e.back!.seen); }}>{e.back.suggest ? "Suggest it again" : "Bring it back"}</Button></div>
+                  : e.again ? <p className="-mt-2 flex flex-wrap items-center gap-x-2 px-4 pb-1 text-[13px] text-graphite"><Already same={e.again} you={e.again.you} /><TextButton aria-label={`Open it: ${e.record.text}`} onClick={() => panel.open(e.again!.id)}>Open it</TextButton></p> : null}
               </li>))}</ol>
           </section>))}
       {next ? <div className="mt-6"><Button onClick={() => void load(next)} disabled={loading}>{loading ? "Loading…" : "Show older"}</Button></div> : null}
 
-      <PastSheet id={past} onClose={() => setPast(null)} onOpen={(id) => void show(id, true)} />
-      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} onClose={() => setOpen(null)}
-        onDone={(msg, _id, _where, undo) => { setOpen(null); tell({ text: msg, focus: true }, undo); void load(); onChange(); }} onMove={(id) => setMoving([id])} />
-      <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => setOpen(null)} />
+      <PastSheet id={past} plan={me.features.includes("plan")} onClose={panel.close} onOpen={panel.open} />
+      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} onClose={() => panel.close()}
+        onDone={(msg, _id, _where, undo) => { panel.close(() => tell({ text: msg, focus: true }, undo)); void load(); onChange(); }} onMove={(id) => setMoving([id])} />
+      <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => panel.close()} />
     </div>
   );
 }

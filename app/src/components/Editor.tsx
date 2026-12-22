@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem, type MemoryVersion, type ReviewItem, type Undo } from "../api";
 import { announceChange } from "./Messages";
-import { broughtBack, Means } from "./Past";
+import { Already, broughtBack, Means } from "./Past";
 import { More } from "./SpacePicker";
 import { Button, Confirm, day, inputCls, LoadError, Notice, Sheet, spaceName, Still } from "./ui";
 import { Suggestion, useAnswer } from "./Waiting";
@@ -141,7 +141,8 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
                   </div>
                 </div>}
               </div>
-              <Versions history={history} busy={busy} onUse={(v) => { if (changed) { setError("Save your changes first, then choose an earlier version."); return; } void run(() => api.reopen(v.id, v.back!.seen, m.id), broughtBack); }} />
+              <Versions history={history} busy={busy} onUse={(v) => { if (changed) { setError("Save your changes first, then choose an earlier version."); return; } void run(() => api.reopen(v.id, v.back!.seen, m.id).catch(async (e: Error) => {
+                await api.history(m.id).then((h) => setHistory(h.versions), () => undefined); throw e; }), (r) => broughtBack(r)); }} />
               <Confirm title="Delete this for good?" action="Delete" onConfirm={() => run(() => api.remove(m.id), "Deleted.")}
                 body={<><p className="font-serif text-[16px] text-ink">"{m.text}"</p><p className="mt-2">It goes from your context and its history. This can't be undone.</p></>}
                 trigger={<Button type="button" className="text-danger" disabled={busy}>Delete for good</Button>} />
@@ -154,18 +155,23 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
 
 /** What it said before. Each can count again: saved as a new version, so that nothing here is lost by it. */
 function Versions({ history, busy, onUse }: { history: MemoryVersion[] | null; busy: boolean; onUse: (v: MemoryVersion) => void }) {
-  if (history && history.length < 2) return null;
+  // Each wording once, with its latest date, without the one above. What is in force under a suggestion is always there.
+  const words = (v: MemoryVersion) => JSON.stringify([v.kind, v.text.toLowerCase().replace(/\s+/g, " ").trim(), v.detail]), seen = new Set(history?.slice(0, 1).map(words)), now = history?.[0]?.id;
+  const older = history?.slice(1).filter((v) => { const w = words(v), again = seen.has(w); seen.add(w); return !again || v.in_force; });
+  if (older && !older.length) return null;
   return (
     <div><h3 className="font-medium">Earlier versions</h3>
-      {history === null ? <p className="mt-1 text-[13px] text-graphite">Loading…</p> : (
-        <ol className="mt-2 space-y-4">{history.slice(1).map((v) => { const b = v.back; return (
+      {!older ? <p className="mt-1 text-[13px] text-graphite">Loading…</p> : (
+        <Still sig={older.map((v) => v.back?.seen).join()} busy={busy}><ol className="mt-2 space-y-4">{older.map((v) => { const b = v.back, act = b?.withdraws ? "Keep this one" : b?.waits && !b.yours ? "Suggest this version" : "Use this version"; return (
           <li key={v.id} className="border-l-2 border-rule pl-3">
             <p id={`v-${v.id}`} className="font-serif text-[16px] leading-snug [overflow-wrap:anywhere]">{v.text}</p>
+            {v.detail ? <p className="mt-0.5 whitespace-pre-wrap text-sm text-graphite [overflow-wrap:anywhere]">{v.detail}</p> : null}
             <p className="mt-0.5 text-[13px] text-graphite">{v.in_force ? "In force now" : `${v.from}, ${day(v.created_at)}${v.ended_at && day(v.ended_at) !== day(v.created_at) ? ` to ${day(v.ended_at)}` : ""}`}</p>
-            {!b ? null : b.more.count ? <Confirm title="Share these words?" action="Use this version" onConfirm={() => onUse(v)} body={<><p className="font-serif text-[16px] text-ink">"{v.text}"</p><div className="mt-2"><Means back={b} known /></div></>}
-                trigger={<Button type="button" className="mt-2" aria-describedby={`v-${v.id}`} disabled={busy}>Use this version</Button>} />
-              : <Button type="button" className="mt-2" aria-describedby={`v-${v.id}`} disabled={busy} onClick={() => onUse(v)}>{b.withdraws ? "Keep this one" : "Use this version"}</Button>}
-          </li>); })}</ol>)}</div>);
+            {v.same ? <p className="mt-1 text-sm text-graphite"><Already same={v.same} why={v.why} /></p> : null}
+            {!b ? null : b.more.count ? <Confirm title="Share these words?" action={act} onConfirm={() => onUse(v)} body={<><p className="font-serif text-[16px] text-ink">"{v.text}"</p><div className="mt-2"><Means back={b} known={now} /></div></>}
+                trigger={<Button type="button" className="mt-2" aria-describedby={`v-${v.id}`} >{act}</Button>} />
+              : <><div className="mt-2 empty:hidden"><Means back={b} known={now} /></div><Button type="button" className="mt-2" aria-describedby={`v-${v.id}`} onClick={() => onUse(v)}>{act}</Button></>}
+          </li>); })}</ol></Still>)}</div>);
 }
 
 /** Who or what a memory is about: the first is its main subject (it's listed under it). */

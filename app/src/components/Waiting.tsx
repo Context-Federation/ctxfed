@@ -87,6 +87,7 @@ export function Suggestion({ p, act, tight = false }: { p: ReviewItem; act: Act;
   return (
     <div>
       <p className={small}><span className="font-medium text-ink">{kindName(p.kind)}</span> from {p.by}{p.about ? `, about ${p.about === "(hidden entity)" ? "something you can't see" : p.about}` : ""}{shared ? <>, in <span className="font-medium text-ink">{spaceName(p.space)}</span></> : ""}</p>
+      {p.before ? <p className="mt-1.5 text-sm">{[p.before.version ? "" : `${rule ? "This rule" : "This"} ended on ${day(p.before.ended_at)}.`, p.by === "you" ? p.before.version ? "This is an earlier version." : "" : `${p.by.split(", with ")[0]} wants ${p.before.version ? "to go back to this earlier version" : "it back"}.`].filter(Boolean).join(" ")}</p> : null}
       {editing ? <div className="mt-2 space-y-3">
         <div><label className="block text-[13px] font-medium" htmlFor={field}>What your AI tools should know</label>
           <textarea id={field} autoFocus aria-invalid={missing || undefined} aria-describedby={`${field}-e`} className={`mt-1 ${inputCls} [field-sizing:content] max-h-[50dvh] font-serif text-[17px] ${missing ? "border-danger" : ""}`} rows={3} value={words} onChange={(e) => { setWords(e.target.value); setMissing(false); }} />

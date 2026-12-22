@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { api, ApiError, type KnowledgeChunk, type KnowledgeDoc, type KnowledgeHit, type Me } from "../api";
 import { Button, Confirm, day, inputCls, LoadError, Notice, plural, Sheet, spaceName } from "../components/ui";
 import { ContextTabs } from "../components/Nav";
+import { usePanel } from "../components/panel";
 import { useMessages } from "../components/Messages";
 import { More } from "../components/SpacePicker";
 import { problem, SourcesRow, useSources } from "./KnowledgeSources";
@@ -42,7 +43,7 @@ export function Knowledge({ me, onChange }: { me: Me; onChange: () => void }) {
   const at = `space=${encodeURIComponent(space)}`;
   const open = (id: string, anchor?: string) => navigate(`/knowledge/${id}?${at}${anchor ? `#${anchor}` : ""}`);
   const close = () => navigate(`/knowledge?${at}`);
-  const adding = params.has("add"), setAdding = (on: boolean) => setParams({ space, ...(on ? { add: "1" } : {}) }, { replace: true });
+  const add = usePanel("add");
 
   const kept = sources ? <SourcesRow data={sources} to={`/knowledge/sources?${at}`} /> : null, broken = !!sources?.sources.some(problem);
   const box = "divide-y divide-rule rounded-md border border-rule bg-sheet", row = "group grid w-full grid-cols-[1fr_20px] gap-2 px-4 py-4 text-left hover:bg-paper/60";
@@ -51,7 +52,7 @@ export function Knowledge({ me, onChange }: { me: Me; onChange: () => void }) {
   return (
     <div>
       <div className="flex min-h-11 items-center justify-between gap-3 sm:min-h-9"><h1 className="text-[28px] font-semibold tracking-tight">Documents</h1>
-        {data?.writable ? <Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} aria-hidden />Add documents</Button> : null}</div>
+        {data?.writable ? <Button variant="primary" onClick={() => add.open("1")}><Plus size={16} aria-hidden />Add documents</Button> : null}</div>
       <ContextTabs me={me} on="documents" />
 
       <div className="mt-4 flex gap-2">
@@ -80,7 +81,7 @@ export function Knowledge({ me, onChange }: { me: Me; onChange: () => void }) {
             <span className="min-w-0">
               <span className="block font-medium [overflow-wrap:anywhere] group-hover:text-iris">{d.title}</span>
               <span className="mt-0.5 block text-[13px] text-graphite [overflow-wrap:anywhere]">{d.source_kind && d.source_kind !== "upload" ? `${SOURCE[d.source_kind] ?? d.source_kind}, ${d.source_kind === "github" ? d.item_id : day(d.updated_at)}` : d.author ? `${d.author}, ${day(d.updated_at)}` : day(d.updated_at)}</span>
-              {d.redactions ? <span className="mt-0.5 block text-[13px] text-danger">{plural(d.redactions, "secret")} removed</span> : null}
+              {d.redactions ? <span className="mt-0.5 block text-[13px] text-danger">{plural(d.redactions, "password or key", "passwords or keys")} taken out</span> : null}
             </span>{arrow}
           </button></li>))}</ul>{data.usage.documents > data.documents.length ? <p className="mt-3 text-sm text-graphite">These are the newest {data.documents.length} of {data.usage.documents}. Search to find the others.</p> : null}</>
         : <div className="border-y border-rule py-10 text-center"><p className="font-medium">No documents{places ? ` in ${spaceName(space)}` : ""} yet.</p>
@@ -88,48 +89,64 @@ export function Knowledge({ me, onChange }: { me: Me; onChange: () => void }) {
       </div> : !failed ? <div aria-busy className="mt-4 h-40 rounded-md bg-sheet" /> : null}
       {broken || !data ? null : <div className="mt-6 empty:hidden">{kept}</div>}
 
-      {data?.writable ? <AddFiles open={adding} space={space} named={places} maxBytes={data.limits.max_original_bytes} onClose={() => setAdding(false)} onAdded={changed} /> : null}
+      {data?.writable ? <AddFiles open={!!add.value} space={space} named={places} maxBytes={data.limits.max_original_bytes} onClose={add.close} onAdded={changed} /> : null}
       {openId ? <DocumentSheet id={openId} onClose={close} onDeleted={(m) => { close(); say({ text: m, focus: true }); changed(); }} /> : null}
     </div>
   );
 }
 
-/** Files into one space. What could not be read is said here, beside the files to choose again. */
-function AddFiles({ open, space, named, maxBytes, onClose, onAdded }: { open: boolean; space: string; named: boolean; maxBytes: number; onClose: () => void; onAdded: () => void }) {
-  const file = useRef<HTMLInputElement>(null), running = useRef(false);
-  const [busy, setBusy] = useState(""), [problems, setProblems] = useState<string[]>([]);
+interface Added { name: string; message: string; redactions: number }
+interface NotAdded { name: string; why: string; file?: File }
+/** One line for the files that simply arrived, and one for each with more to say. */
+const told = (added: Added[]) => {
+  const plain = added.filter((a) => a.message === "Added.").map((a) => a.name), more = added.filter((a) => a.message !== "Added.");
+  return [...(plain.length ? [plain.length < 4 ? `Added: ${plain.join(", ")}.` : `${plain.length} documents added.`] : []),
+    ...(more.length < 4 ? more : more.filter((a) => a.redactions)).map((a) => `${a.name}: ${a.message}`), ...(more.length < 4 ? [] : [`${more.length} were here already.`])];
+};
+
+/** Files into one space. While the panel is open everything is said in it; closed, in the message on the page. */
+function AddFiles({ open, space, named, maxBytes, onClose, onAdded }: { open: boolean; space: string; named: boolean; maxBytes: number; onClose: (then?: () => void) => void; onAdded: () => void }) {
+  const file = useRef<HTMLInputElement>(null), left = useRef(0), shown = useRef(open);      // `left`: files still on their way
+  const [busy, setBusy] = useState(""), [missing, setMissing] = useState(false), [done, setDone] = useState<string[]>([]), [not, setNot] = useState<NotAdded[]>([]);
   const { say } = useMessages();
-  useEffect(() => { if (open) setProblems([]); }, [open]);
+  const again = not.flatMap((n) => n.file ?? []);
+  useEffect(() => { shown.current = open; if (open && !left.current) { setMissing(false); setDone([]); setNot([]); } }, [open]);
+  const still = () => { if (left.current) say({ text: `Still adding ${plural(left.current, "document")}.`, keep: true }); };
+  // Leaving the page doesn't stop it either.
+  useEffect(() => () => { if (shown.current) { shown.current = false; still(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const go = async () => {
-    const files = [...(file.current?.files ?? [])];
-    if (running.current) return;
-    if (!files.length) { setProblems(["Choose one or more files first."]); file.current?.focus(); return; }
-    running.current = true; setProblems([]);
-    const added: { name: string; message: string; redactions: number }[] = [], not: string[] = [];
+    const files = again.length ? again : [...(file.current?.files ?? [])];
+    if (left.current) return;
+    if (!files.length) { setMissing(true); file.current?.focus(); return; }
+    left.current = files.length; setDone([]); setNot([]);
+    const added: Added[] = [], failed: NotAdded[] = [];
     for (const [i, f] of files.entries()) {
       setBusy(files.length > 1 ? `Reading ${i + 1} of ${files.length}…` : "Reading…");
-      if (f.size > maxBytes) { not.push(`${f.name}: larger than ${Math.round(maxBytes / 1048576)} MB, not added.`); continue; }
-      try { added.push({ name: f.name, ...await api.putFile<{ message: string; redactions: number }>(`/knowledge/documents?space=${encodeURIComponent(space)}&name=${encodeURIComponent(f.name)}`, f) }); }
-      catch (e) { not.push(`${f.name}: ${(e as Error).message}`); }
+      if (f.size > maxBytes) failed.push({ name: f.name, why: `larger than ${Math.round(maxBytes / 1048576)} MB.` });
+      else try { added.push({ name: f.name, ...await api.putFile<{ message: string; redactions: number }>(`/knowledge/documents?space=${encodeURIComponent(space)}&name=${encodeURIComponent(f.name)}`, f) }); }
+      catch (e) { const { status, message } = e as ApiError; failed.push({ name: f.name, why: message, ...(!status || status === 408 || status === 429 || status >= 500 ? { file: f } : {}) }); }
+      left.current--;
     }
-    running.current = false; setBusy("");
-    if (file.current) file.current.value = "";
-    if (added.length) {
-      // One file: what happened to it. Several: how many, and the ones that held a secret.
-      const some = added.length < 4 ? added : added.filter((a) => a.redactions);
-      say({ text: [...(added.length < 4 ? [] : [`${added.length} documents added or already here.`]), ...some.map((a) => `${a.name}: ${a.message}`)].join(" "), focus: !not.length, keep: some.some((a) => a.redactions) });
-      onAdded();
-    }
-    if (not.length) setProblems(not); else onClose();
+    setBusy("");
+    // Files that can be tried again stay chosen; one that can't be read doesn't.
+    if (file.current && failed.filter((n) => n.file).length < files.length) file.current.value = "";
+    const lines = told(added), secret = added.some((a) => a.redactions);
+    if (added.length) onAdded();
+    if (!failed.length) { const text = lines.join(" "); if (shown.current) onClose(() => say({ text, focus: true, keep: secret })); else say({ text, keep: secret }); return; }
+    setDone(lines); setNot(failed);
+    if (!shown.current) say({ text: [...lines, `Not added: ${failed.map((n) => `${n.name}: ${n.why}`).join(" ")}`].join(" "), tone: "error" });
   };
   return (
-    <Sheet open={open} onOpenChange={(o) => { if (!o) onClose(); }} title="Add documents" description={named || !space.startsWith("~") ? `To ${spaceName(space)}.${space.startsWith("~") ? " Only you can read them." : " Everyone in it can read them."}` : undefined}>
+    <Sheet open={open} onOpenChange={(o) => { if (!o) onClose(still); }} title="Add documents" description={named || !space.startsWith("~") ? `To ${spaceName(space)}.${space.startsWith("~") ? " Only you can read them." : " Everyone in it can read them."}` : undefined}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); void go(); }} className="flex flex-col gap-4">
-        <label className="text-sm font-medium">Files<input ref={file} type="file" multiple aria-describedby="add-kinds" accept=".md,.markdown,.mdx,.txt,.text,.html,.htm,.pdf,text/markdown,text/plain,text/html,application/pdf"
+        <label className="text-sm font-medium">Files<input ref={file} type="file" multiple onChange={() => { setMissing(false); setDone([]); setNot([]); }} aria-invalid={missing || undefined} aria-describedby="add-kinds" accept=".md,.markdown,.mdx,.txt,.text,.html,.htm,.pdf,text/markdown,text/plain,text/html,application/pdf"
           className="mt-2 block w-full rounded-md border border-dashed border-rule bg-paper p-3 text-sm font-normal text-graphite file:mr-3 file:min-h-11 file:rounded-md file:border file:border-solid file:border-rule file:bg-sheet file:px-3 file:text-ink" /></label>
         <p id="add-kinds" className="-mt-2 text-sm text-graphite">PDF, Markdown, text or HTML.</p>
-        {problems.length ? <ul role="alert" className="space-y-1 text-sm text-danger">{problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}
-        <div><Button variant="primary" type="submit" aria-busy={!!busy}>{busy || "Add files"}</Button></div>
+        <div role="alert" className="space-y-2 text-sm empty:hidden">
+          {missing ? <p className="text-danger">Choose one or more files first.</p> : null}
+          {done.map((d) => <p key={d}>{d}</p>)}
+          {not.length ? <div className="text-danger"><p className="font-medium">Not added:</p><ul className="mt-1 space-y-1">{not.map((n, i) => <li key={i} className="[overflow-wrap:anywhere]">{n.name}: {n.why}</li>)}</ul></div> : null}</div>
+        <div><Button variant="primary" type="submit" aria-busy={!!busy}>{busy || (again.length > 1 ? `Try ${again.length} files again` : again.length ? "Try again" : "Add files")}</Button></div>
         <details><More className="text-sm">More about files</More>
           <ul className="mt-1 list-disc space-y-1.5 pl-5 text-sm text-graphite">
             <li>Word and other office files: save them as PDF first.</li>
@@ -164,7 +181,7 @@ function DocumentSheet({ id, onClose, onDeleted }: { id: string; onClose: () => 
       {doc && d ? <div className="text-sm">
         <p className="text-graphite">{d.source.kind === "upload" ? "Added" : `From ${SOURCE[d.source.kind] ?? d.source.kind}, fetched`} <time dateTime={d.source.fetched_at}>{day(d.source.fetched_at)}</time>{d.author ? ` by ${d.author.name}` : ""}</p>
         {d.source.url ? <p className="mt-1"><a href={d.source.url} target="_blank" rel="noreferrer noopener" className="font-medium text-iris underline">Open in {SOURCE[d.source.kind] ?? "the original"}</a></p> : null}
-        {d.privacy.redactions ? <p className="mt-2 text-danger">{d.privacy.redactions} secret{d.privacy.redactions === 1 ? " was" : "s were"} replaced with [REDACTED]. Rotate {d.privacy.redactions === 1 ? "it" : "them"} where the file came from.</p> : null}
+        {d.privacy.redactions ? <p className="mt-2 text-danger">We took out {plural(d.privacy.redactions, "password or key", "passwords or keys")} before saving. Change {d.privacy.redactions === 1 ? "it where it is" : "them where they are"} used, because {d.privacy.redactions === 1 ? "it was" : "they were"} in a file.</p> : null}
         {d.truncated ? <p className="mt-2 text-graphite">This file was longer than we keep; the end was left out.</p> : null}
         {doc.can_draft ? <div className="mt-3"><Button onClick={() => void draftNow()}>Draft memories now</Button>
           <p className="mt-1 text-[12px] text-graphite">An AI reads this document and suggests memories. They wait for your answer.</p></div> : null}

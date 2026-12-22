@@ -90,7 +90,7 @@ function NotFound() {
     <div className="max-w-[60ch]">
       <p className="text-[13px] text-graphite">Error 404</p>
       <h1 className="mt-1 text-[28px] font-semibold tracking-tight">Page not found</h1>
-      <p className="mt-2 text-graphite">There's nothing at this address. It may have moved when the app was rebuilt.</p>
+      <p className="mt-2 text-graphite">There's nothing at this address.</p>
       <Link to="/" className="mt-6 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Go to Home</Link>
     </div>
   );

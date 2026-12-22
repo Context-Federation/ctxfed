@@ -19,10 +19,13 @@ export interface MemoryItem { id: string; kind: Kind; text: string; detail: stri
   move_to?: string; move_ask?: string }
 /** The way back from what was just done (src/hosted/back.ts): end the new one, or bring the earlier one back in place of `over`. */
 export type Undo = { end: string } | { back: string; over?: string; seen: string };
-/** What bringing a memory back would do: what `ends`, who else would see it (`more`, in `to`), whether it only `waits` for one of `owners`. */
-export interface Back { ends: { id: string; text: string }[]; more: People; to: string; waits: boolean; owners: string[]; withdraws?: true; seen: string }
+/** What bringing a memory back would do: what `ends`, who else would see it (`more`, in `to`), whether it only `waits`, for this
+ *  person (`yours`) or one of `owners`, and what a rule is for then, when that is something else than now (`applies`). */
+export interface Back { ends: { id: string; text: string }[]; more: People; to: string; waits: boolean; yours: boolean; owners: string[]; applies?: string[]; withdraws?: true; seen: string }
+/** The one with the same words that is there already, or that `by` (null: this person) suggested and `owners` can accept. */
+export interface Same { id: string; by: string | null; owners: string[] }
 export type Brought = Back & { id: string; state: "proposed" | "confirmed"; undo?: Undo };
-export interface MemoryVersion { id: string; kind: Kind; text: string; detail: string | null; from: string; space: string; created_at: string; ended_at: string | null; in_force: boolean; back?: Back; /** Why it can't come back. */ why?: string }
+export interface MemoryVersion { id: string; kind: Kind; text: string; detail: string | null; from: string; space: string; created_at: string; ended_at: string | null; in_force: boolean; back?: Back; /** Why it can't come back. */ why?: string; same?: Same }
 export interface MemoryHistory { versions: MemoryVersion[]; /** What counts now, when this one was replaced. */ newer: { id: string; text: string } | null }
 /** One line of what AI tools read first. */
 export interface BriefLine { id: string; kind: Kind; text: string; space: string; about: string | null }
@@ -54,6 +57,8 @@ export interface SourceChangedItem { id: string; kind: string; text: string; spa
     cited_anchor: string | null; anchor: string | null; heading_path: string[]; passage: string | null; quote: string | null } }
 export interface ReviewItem { id: string; kind: string; text: string; detail?: string | null; space: string; by: string; at: string;
   about?: string | null; citation?: ReviewCitation; possible_duplicate?: { id: string; text: string } | null; widening?: boolean;
+  /** When the same words were in force before, and whether as an earlier version of what it replaces. */
+  before?: { ended_at: string; version: boolean } | null;
   /** What accepting it ends. */
   replaces?: { id: string; text: string }[];
   /** When it ends by itself. */
@@ -117,7 +122,7 @@ export interface RunSummary { started_at: string; finished_at: string; full_list
 export interface KnowledgeSourceItem { id: string; kind: string; name: string; summary: string; state: "active" | "paused" | "error" | "disabled"; documents: number; running: boolean;
   can_manage: boolean; schedule: { every_minutes: number } | { manual: true }; last_ok_at: string | null; last_run: RunSummary | null; next_run_at: string | null;
   credential: null | { account: string; scopes: string[]; owner: string }; config: Record<string, unknown>; propose: "off" | "manual" | "on_change" }
-export interface SourcesData { enabled: boolean; visible: boolean; message?: string; can_manage?: boolean; members?: number; space?: string; schedules?: number[]; server_proposals?: boolean;
+export interface SourcesData { enabled: boolean; visible: boolean; message?: string; can_manage?: boolean; owners?: string[]; members?: number; space?: string; schedules?: number[]; server_proposals?: boolean;
   kinds: { kind: string; label: string; credential: null | { required: boolean; scopes: string[]; hint: string } }[]; sources: KnowledgeSourceItem[] }
 export interface KnowledgeChunk { anchor: string; heading_path: string[]; hash: string; tokens: number; text: string; page?: number }
 
@@ -225,10 +230,12 @@ export interface HealthData { hours: { hour: string; requests: number; errors: n
 /** Something that brings documents into a space. `current`: its last sync worked and is recent enough. */
 export interface OverviewSource { id: string; name: string; space: string; state: "active" | "paused" | "error" | "disabled"; running: boolean; current: boolean; last_ok_at: string | null;
   last_run: { finished_at: string; outcome: "ok" | "partial" | "failed"; errors: { code: string; message: string }[] } | null }
-export interface TimelineEvent { at: string; type: "added" | "changed" | "ended" | "back";
+export interface TimelineEvent { at: string; type: "added" | "changed" | "suggested" | "ended" | "back";
   record: { kind: "memory" | "entity" | "link"; id: string; text: string; type: string; space: string; about?: string; current: boolean }; by: string; replaces?: { id: string; text: string };
   /** This person can bring it back; `ask`: something else happens with it, so its panel says that first. */
-  back?: { seen: string; ask: boolean } }
+  back?: { seen: string; ask: boolean; suggest: boolean };
+  /** A suggestion that waits; one that ended and never counted; the same words, suggested again already. */
+  waits?: { you: boolean; owners: string[] }; unaccepted?: true; again?: Same & { you: boolean } }
 /** Someone in a space. `role`: what they can do, wherever it comes from; `direct`: what was set here, which can be less. `through`: the space around it that lets them in as well. Email and `also_in` (spaces inside where they have a place of their own): owners only. */
 export interface SpaceMember { user: string; label: string; role: SpaceRole; direct: SpaceRole | null; you: boolean; inherited: boolean; through: { name: string; role: SpaceRole } | null; email?: string | null; also_in?: string[] }
 /** `parent`: the path of the space around it, when they can see that; `outer`: what it is called. `tools`: how many of their AI tools read this space. */

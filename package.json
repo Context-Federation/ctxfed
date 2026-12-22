@@ -39,6 +39,7 @@
     "pretest": "npm run build",
     "prepare": "npm run build",
     "build:app": "cd app && npm ci && npm run build",
+    "app-commands": "node scripts/app-commands.mjs",
     "regression": "node scripts/regression.mjs",
     "e2e": "playwright test",
     "test:e2e": "playwright test",

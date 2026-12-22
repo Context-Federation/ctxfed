@@ -371,7 +371,7 @@ function MoveYourItems({ path, onMoved }: { path: string; onMoved: (message: str
       const r = await api.bulk({ ids: [...picked], move_to: path });
       const waiting = r.moved.proposed, done = r.moved.done;
       onMoved(waiting ? `${plural(waiting, "item")} will move to ${path} once you confirm in Review: more people will see ${waiting === 1 ? "it" : "them"} there.${done ? ` ${plural(done, "item")} moved now.` : ""}`
-        : `Moved ${plural(done, "item")} to ${path}.`);
+        : `Moved ${plural(done, "item")} to ${path}.${r.skipped.count ? ` ${plural(r.skipped.count, "item")} stayed: ${(r.skipped.reasons ?? ["something changed in between"]).join(" ")}` : ""}`);
       await load();
     } catch (e) { setMoveError((e as Error).message); } finally { setBusy(false); }
   };

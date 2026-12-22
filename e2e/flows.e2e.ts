@@ -204,6 +204,22 @@ test.describe("review", () => {
     await app.getByRole("button", { name: "Keep the newer one" }).click();
     await expect(app.getByText(/Kept the newer one/)).toBeVisible();
   });
+
+  test("merging a private name into a shared one shows both spaces and keeps the private name to yourself", async ({ app, world }) => {
+    const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
+    await world.cf.callTool(conn, "remember", { entities: [{ type: "organization", label: "Globex", space: "novapay", distinct: true }] });
+    await world.cf.callTool(conn, "remember", { entities: [{ type: "organization", label: "Globex Corp", space: "~", distinct: true, aliases: ["Project Kite"] }] });
+    await nav(app, "Review");
+    const row = app.getByRole("listitem").filter({ hasText: "Globex Corp" });
+    await expect(row).toContainText("In novapay");
+    await expect(row).toContainText("Only you");
+    await expect(row.getByRole("button", { name: /instead$/ })).toHaveCount(0);
+    await expect(row.getByLabel(/Also show its names and description to everyone in novapay/)).not.toBeChecked();
+    await row.getByRole("button", { name: "Merge into Globex" }).click();
+    await expect(app.getByText(/^Merged "/).first()).toBeVisible();
+    const kept = world.cf.store.entities(world.cf.store.spaces().map((s) => s.id)).filter((e) => e.label.startsWith("Globex") && !e.valid_to);
+    expect(kept.map((e) => [e.label, e.aliases])).toEqual([["Globex", []]]);
+  });
 });
 
 test.describe("map and timeline", () => {
@@ -401,6 +417,20 @@ test.describe("settings pages", () => {
   test("spaces list the shared space and its members", async ({ app }) => {
     await nav(app, "Spaces");
     await expect(app.getByText("novapay").first()).toBeVisible();
+  });
+
+  test("removing a member names the spaces inside where they'd stay, and removes them there too unless unticked", async ({ app, world }) => {
+    const { addMember, createSharedSpace } = await import("../dist/hosted/accounts.js");
+    createSharedSpace(world.cf, { path: "novapay/engineering", owner: "sarah" });
+    addMember(world.cf, "novapay/engineering", "rob", "editor");
+    await nav(app, "Spaces");
+    await app.getByRole("button", { name: "Remove…" }).first().click();
+    const dialog = app.getByRole("alertdialog", { name: "Remove Rob Diaz from novapay?" });
+    await expect(dialog.getByRole("listitem")).toHaveText(["novapay/engineering"]);
+    await expect(dialog.getByLabel("Remove from this too")).toBeChecked();
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(app.getByText("Removed Rob Diaz from novapay, novapay/engineering.")).toBeVisible();
+    expect(world.cf.store.members().filter((m) => m.user === "rob")).toEqual([]);
   });
 
   test("unknown pages show the styled not-found page", async ({ app, world }) => {

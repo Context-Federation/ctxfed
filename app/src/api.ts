@@ -7,9 +7,10 @@ export interface MemoryItem { id: string; kind: Kind; text: string; detail: stri
   writable: boolean; about: { id: string; label: string; me: boolean }[]; from: string; created_at: string; updated_at: string }
 export interface EntityItem { id: string; label: string; type: string; space: string; aliases: string[]; description: string | null; memories: number; writable: boolean }
 export interface MemoryDuplicate { similarity: number; items: { id: string; kind: string; text: string; space: string; about: string; updated_at: string }[] }
-export interface Duplicate { reason: string; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
-export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string }
-export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number> }; review_group?: string }
+/** `widens`: more people see the first than the second. */
+export interface Duplicate { reason: string; widens: boolean; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
+export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string; widens?: boolean; then_owner?: boolean }
+export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number>; reasons?: string[] }; review_group?: string }
 export interface ReviewCitation { document: { id: string; title: string; url: string | null; space: string; source_kind: string } | null; anchor: string | null;
   passage: string | null; heading_path: string[]; status: "current" | "moved" | "changed" | "deleted" }
 /** A confirmed memory whose cited passage changed or went in a later sync (Knowledge Library §9.5). */
@@ -96,10 +97,10 @@ export const api = {
   context: (p: { q?: string; kind?: string; space?: string; about?: string } = {}) =>
     call<{ memories: MemoryItem[]; entities: EntityItem[] }>(`/context?${new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][])}`),
   graph: (space?: string) => call<GraphData>(`/graph${space ? `?space=${encodeURIComponent(space)}` : ""}`),
-  add: (b: { kind: Kind; text: string; space?: string; about?: string[] }) => call<{ id: string }>("/memories", { method: "POST", body: b }),
+  add: (b: { kind: Kind; text: string; space?: string; about?: string[] }) => call<{ id: string; state: "proposed" | "confirmed" | null }>("/memories", { method: "POST", body: b }),
   split: (id: string, parts: { text: string; kind: Kind; about: string[] }[]) => call<{ ids: string[] }>(`/memories/${encodeURIComponent(id)}/split`, { method: "POST", body: { parts } }),
   history: (id: string) => call<{ versions: { id: string; kind: string; text: string; from: string; created_at: string; ended_at: string | null }[] }>(`/memories/${encodeURIComponent(id)}/history`),
-  edit: (id: string, b: { text?: string; kind?: Kind; about?: string[] }) => call<{ id: string }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
+  edit: (id: string, b: { text?: string; kind?: Kind; about?: string[] }) => call<{ id: string; state?: "proposed" | "confirmed" | null }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
   end: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
   remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
   review: () => call<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] }>("/review"),
@@ -117,7 +118,7 @@ export const api = {
   skillVersion: (id: string, v: number) => call<SkillReview>(`/skills/${encodeURIComponent(id)}/versions/${v}`),
   duplicates: () => call<{ suggestions: Duplicate[]; memories: MemoryDuplicate[] }>("/duplicates"),
   keepMemory: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "keep_memory", keep, drop } }),
-  merge: (keep: string, drop: string) => call<{ moved: number }>("/duplicates", { method: "POST", body: { action: "merge", keep, drop } }),
+  merge: (keep: string, drop: string, share = false) => call<{ moved: number }>("/duplicates", { method: "POST", body: { action: "merge", keep, drop, share } }),
   notDuplicate: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "dismiss", keep, drop } }),
   get: <T,>(path: string) => call<T>(path),
   post: <T,>(path: string, body?: unknown) => call<T>(path, { method: "POST", body: body ?? {} }),
@@ -139,7 +140,7 @@ export const kindName = (k: string) => KINDS.find((x) => x.id === k)?.one ?? k;
 
 export interface Connection { id: string; name: string; site: string; granted: string[]; saves_to: string; since: string; family: "claude" | "claude-code" | "chatgpt" | "other"; setup_done: boolean }
 export interface SpaceInfo { path: string; description: string; personal: boolean; restricted: boolean; writable: boolean; role: string; inherited: boolean;
-  members?: { user: string; label: string; role: string; email: string | null; you: boolean }[]; invites?: { email: string; role: string }[]; items?: number }
+  members?: { user: string; label: string; role: string; email: string | null; you: boolean; also_in: string[] }[]; invites?: { email: string; role: string }[]; items?: number }
 export interface HookKey { id: string; label: string; created_at: string; last_used: string | null; spaces: string[] }
 export interface PlanInfo { plan: { id: string; label: string; price?: string; commercialUse: boolean }; status: string; usage: { label: string; used: number; max: number | null; unit?: string }[];
   plans?: { id: string; label: string; price: string; features: string[]; current: boolean; purchasable: boolean }[];

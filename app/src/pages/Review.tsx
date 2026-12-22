@@ -74,23 +74,7 @@ export function Review({ onChange }: { onChange: () => void }) {
       {dups?.length ? <section className="mt-10" aria-labelledby="dup-h">
         <h2 id="dup-h" className="text-[17px] font-semibold">Possible duplicates</h2>
         <p className="mt-1 max-w-[60ch] text-sm text-graphite">Merging moves everything onto the first one and keeps the other name as an alias, so your AI tools still recognise it.</p>
-        <ul className="mt-3 divide-y divide-rule rounded-md border border-rule bg-sheet">{dups.map((d) => {
-          const [keep, drop] = d.items;
-          const card = (x: Duplicate["items"][number], role: string) => (
-            <div className="min-w-0 flex-1"><span className="text-[12px] text-graphite">{role}</span>
-              <p className="truncate font-serif text-[18px]">{x.label}</p>
-              <p className="text-[12px] text-graphite">{x.memories} {x.memories === 1 ? "memory" : "memories"}, {x.links} {x.links === 1 ? "link" : "links"}{x.aliases.length ? `, also called ${x.aliases.slice(0, 3).join(", ")}` : ""}</p></div>);
-          return (
-            <li key={`${keep.id}${drop.id}`} className="px-5 py-5">
-              <p className="text-[13px] text-graphite">Same type, {d.reason}</p>
-              <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-6">{card(keep, "Keeps its name")}{card(drop, "Becomes an alias")}</div>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Button variant="primary" onClick={() => act(() => api.merge(keep.id, drop.id), `Merged "${drop.label}" into "${keep.label}".`)}>Merge into {keep.label.length > 24 ? "the first" : keep.label}</Button>
-                <Button onClick={() => act(() => api.merge(drop.id, keep.id), `Merged "${keep.label}" into "${drop.label}".`)}>Keep {drop.label.length > 24 ? "the second" : drop.label} instead</Button>
-                <Button variant="plain" className="text-graphite" onClick={() => act(() => api.notDuplicate(keep.id, drop.id), "Got it. They won't be suggested again.")}>They're different</Button>
-              </div>
-            </li>);
-        })}</ul></section> : null}
+        <ul className="mt-3 divide-y divide-rule rounded-md border border-rule bg-sheet">{dups.map((d) => <MergeRow key={d.items.map((x) => x.id).join()} d={d} act={act} />)}</ul></section> : null}
       {memDups.length ? <section className="mt-10" aria-labelledby="memdup-h">
         <h2 id="memdup-h" className="text-[17px] font-semibold">Memories that say nearly the same thing</h2>
         <p className="mt-1 max-w-[60ch] text-sm text-graphite">Keep one; the other ends and stays in its history. The newer one is first.</p>
@@ -109,13 +93,43 @@ export function Review({ onChange }: { onChange: () => void }) {
               </div>
             </li>);
         })}</ul></section> : null}
-      {items?.moves.length ? <section className="mt-10"><h2 className="text-[15px] font-semibold">Moves that widen who can see something</h2>
+      {items?.moves.length ? <section className="mt-10"><h2 className="text-[15px] font-semibold">Moves waiting for you</h2>
+        <p className="mt-1 max-w-[60ch] text-sm text-graphite">Other people would start or stop seeing these, so they move only when you say so.</p>
         {groups.map(([g, ms]) => <MoveGroup key={g} id={g} moves={ms} decide={decide} />)}
         {single.length ? <ul className="mt-2 divide-y divide-rule border-y border-rule">{single.map((m) => (
           <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><span><span className="font-serif text-[17px]">{m.label}</span>
-            <span className="block text-[13px] text-graphite">from {m.from} to {m.to}</span></span>
-            <span className="flex gap-2"><Button variant="primary" onClick={() => decide(m.id, "confirm", "Moved.")}>Move it</Button><Button onClick={() => decide(m.id, "reject", "Kept where it was.")}>Keep it where it is</Button></span></li>))}</ul> : null}</section> : null}
+            <span className="block text-[13px] text-graphite">from {spaceName(m.from)} to {spaceName(m.to)}. {moveEffect(m)}</span></span>
+            <span className="flex gap-2"><Button variant="primary" onClick={() => decide(m.id, "confirm", m.then_owner ? `Moved. The rule applies there once an owner of ${spaceName(m.to)} confirms it.` : "Moved.")}>Move it</Button><Button onClick={() => decide(m.id, "reject", "Kept where it was.")}>Keep it where it is</Button></span></li>))}</ul> : null}</section> : null}
     </div>
+  );
+}
+
+/** Who starts or stops seeing it, in one sentence. */
+const moveEffect = (m: MoveItem) => (m.widens === false ? `Others in ${spaceName(m.from)} would no longer see it.` : `Everyone in ${spaceName(m.to)} would see it.`)
+  + (m.then_owner ? ` A rule applies there once an owner of ${spaceName(m.to)} confirms it.` : "");
+
+/** Two people, projects or organisations that look like one. When more people see the first, the second's names and
+ *  description go there only if the person says so. */
+function MergeRow({ d, act }: { d: Duplicate; act: (f: () => Promise<unknown>, msg: string) => Promise<void> }) {
+  const [share, setShare] = useState(false);
+  const [keep, drop] = d.items;
+  const card = (x: Duplicate["items"][number], role: string) => (
+    <div className="min-w-0 flex-1"><span className="text-[12px] text-graphite">{role}</span>
+      <p className="truncate font-serif text-[18px]">{x.label}</p>
+      <p className="text-[12px] text-graphite">{x.space.startsWith("~") ? spaceName(x.space) : `In ${x.space}`} · {x.memories} {x.memories === 1 ? "memory" : "memories"}, {x.links} {x.links === 1 ? "link" : "links"}{x.aliases.length ? `, also called ${x.aliases.slice(0, 3).join(", ")}` : ""}</p></div>);
+  return (
+    <li className="px-5 py-5">
+      <p className="text-[13px] text-graphite">Same type, {d.reason}</p>
+      <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-6">{card(keep, "Keeps its name")}{card(drop, d.widens && !share ? "Its name stays private" : "Becomes an alias")}</div>
+      {d.widens ? <label className="mt-3 flex cursor-pointer items-start gap-3 text-[14px]"><input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--color-iris)]" />
+        <span>Also show its names and description to everyone in {spaceName(keep.space)}
+          <span className="block text-[13px] text-graphite">Fewer people see the second one, so it can't be the one that's kept.</span></span></label> : null}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="primary" onClick={() => act(() => api.merge(keep.id, drop.id, share), `Merged "${drop.label}" into "${keep.label}".`)}>Merge into {keep.label.length > 24 ? "the first" : keep.label}</Button>
+        {!d.widens ? <Button onClick={() => act(() => api.merge(drop.id, keep.id), `Merged "${keep.label}" into "${drop.label}".`)}>Keep {drop.label.length > 24 ? "the second" : drop.label} instead</Button> : null}
+        <Button variant="plain" className="text-graphite" onClick={() => act(() => api.notDuplicate(keep.id, drop.id), "Got it. They won't be suggested again.")}>They're different</Button>
+      </div>
+    </li>
   );
 }
 
@@ -127,7 +141,7 @@ function MoveGroup({ id, moves, decide }: { id: string; moves: MoveItem[];
   return (
     <div className="mt-3 rounded-md border border-rule bg-sheet px-5 py-5">
       <p className="font-medium">Move {moves.length} items from {froms.map(spaceName).join(", ")} to {spaceName(moves[0].to)}</p>
-      <p className="mt-1 text-[13px] text-graphite">Asked for together. Untick any that should stay where they are.</p>
+      <p className="mt-1 text-[13px] text-graphite">Asked for together. {moveEffect(moves.find((m) => m.then_owner) ?? moves[0])} Untick any that should stay where they are.</p>
       <ul className="mt-3 space-y-1">{moves.map((m) => (
         <li key={m.id}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-1 sm:min-h-0">
           <input type="checkbox" checked={keep.has(m.id)} className="mt-1 h-5 w-5 shrink-0 accent-[var(--color-iris)]"

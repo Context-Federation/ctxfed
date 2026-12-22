@@ -161,9 +161,10 @@ function BulkBar({ me, entities, ids, all, onSelect, onDone, onError }: { me: Me
       const r = await api.bulk({ ids, ...body });
       const parts = [
         r.moved.done ? `Moved ${r.moved.done} to ${spaceName(body.move_to ?? "")}.` : "",
-        r.moved.proposed ? `${r.moved.proposed} ${r.moved.proposed === 1 ? "waits" : "wait"} for review in Review, because more people would see ${r.moved.proposed === 1 ? "it" : "them"}.` : "",
+        r.moved.proposed ? `${r.moved.proposed} ${r.moved.proposed === 1 ? "waits" : "wait"} for review in Review, because other people would start or stop seeing ${r.moved.proposed === 1 ? "it" : "them"}.` : "",
         r.retagged ? `Filed ${r.retagged} under ${what}.` : "",
         r.skipped.count ? `${r.skipped.count} left as ${r.skipped.count === 1 ? "it was" : "they were"}.` : "",
+        ...(r.skipped.reasons ?? []),
       ].filter(Boolean);
       onDone(parts.join(" ") || "Nothing needed changing.");
     } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
@@ -222,13 +223,14 @@ function Editor({ me, item, entities, defaultAbout, onClose, onDone }: { me: Me;
   useEffect(() => { if (isNew) { try { localStorage.setItem(DRAFT, JSON.stringify({ text, kind })); } catch { /* storage off */ } } }, [isNew, text, kind]);
   const empty = !text.trim();
 
-  const run = async (f: () => Promise<unknown>, msg: string) => {
+  const run = async <T,>(f: () => Promise<T>, msg: string | ((r: T) => string)) => {
     setBusy(true); setError("");
-    try { await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(msg); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { const r = await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const save = () => isNew
-    ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), kind === "rule" && !space.startsWith("~") ? "Added. A space owner confirms rules there before they're used." : "Added. Your AI tools see it from their next conversation.")
-    : run(() => api.edit(m!.id, { text, kind, about: aboutIds }), "Saved. The old version is kept in its history.");
+    ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. It isn't in force yet: an owner of ${spaceName(space)} confirms rules there first.` : "Added. Your AI tools see it from their next conversation.")
+    : run(() => api.edit(m!.id, { text, kind, about: aboutIds }), (r) => r.state === "proposed" && m!.state === "confirmed"
+      ? `Saved as a suggestion. The current rule stays in force until an owner of ${spaceName(m!.space)} confirms yours.` : "Saved. The old version is kept in its history.");
   const readOnly = !!m && !m.writable;
   const hint = KINDS.find((k) => k.id === kind)?.hint;
 

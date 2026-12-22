@@ -20,7 +20,8 @@ All notable changes to this project are listed here. The format follows
 - Leaving a space answers the same for one you can't see and one that doesn't exist.
 - One account can't take everybody's time: a source holds at most 2,000 characters (`max_source_chars`) and a record's
   sources 8,000; a search reads the first 1,000 characters (200 in the app's filter); a tree holds 500 spaces; and one
-  person may ask the web app's API 300 times a minute (`apiRateLimit`).
+  person may ask the web app's API 300 times a minute (`apiRateLimit`). Pages read only what is in force, not years of
+  what ended.
 - `CFHooks.beforeTool` gets each new thing with the space the person picked for it, so a product can check that space's owner.
 - Uploaded PDF, HTML and skill ZIP files are read by a separate process with limits on time and memory, one at a time,
   so a small file can't hold up or crash the server. Text handling (HTML, chunks, redaction) takes time in line with length.

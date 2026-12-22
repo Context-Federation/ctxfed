@@ -1,5 +1,6 @@
 // Shared setup for the browser tests: every test gets its own server with its own in-memory database, seeded with
 // the same realistic context, and a page that's already signed in. Nothing is shared between tests.
+import AxeBuilder from "@axe-core/playwright";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test as base, expect, type Page } from "@playwright/test";
@@ -129,6 +130,38 @@ export const test = base.extend<{ world: World; app: Page; errors: string[] }>({
   app: async ({ page, world, errors }, use) => { void errors; await signIn(page, world.base); await use(page); },
 });
 export { expect };
+
+/** What axe calls serious or worse on this page, as it is now. */
+export async function seriousProblems(page: Page): Promise<string[]> {
+  const r = await new AxeBuilder({ page }).disableRules(["region"]).analyze();
+  return r.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.help} (${v.nodes.length}× e.g. ${v.nodes[0]?.target})`);
+}
+
+/** Fields a phone zooms into, and things too small to tap. */
+export function touchProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const visible = (el: Element) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden"; };
+    // iOS zooms into fields under 16px.
+    for (const el of document.querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea"))
+      if (visible(el) && parseFloat(getComputedStyle(el).fontSize) < 16) out.push(`field under 16px: ${(el as HTMLInputElement).name || el.id || el.outerHTML.slice(0, 60)}`);
+    // Tap targets of at least 44×44 (WCAG 2.5.5); inline links in text are exempt.
+    for (const el of document.querySelectorAll("button, [role=button], summary, select, a.inline-flex, nav a")) {
+      if (!visible(el) || el.closest("[data-canvas]") || el.closest("canvas")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < 43.5 || r.width < 43.5) out.push(`tap target ${Math.round(r.width)}×${Math.round(r.height)}: ${(el.textContent || el.getAttribute("aria-label") || el.tagName).trim().slice(0, 40)}`);
+    }
+    return out;
+  });
+}
+
+/** Both, and no sideways scrolling: for a page, sheet or step that isn't in PAGES. */
+export async function expectUsable(page: Page, phone: boolean) {
+  await page.waitForTimeout(350);                      // a sheet that is still sliding in has no colours to judge
+  expect(await seriousProblems(page)).toEqual([]);
+  expect(await page.evaluate(() => document.scrollingElement!.scrollWidth - window.innerWidth), "horizontal scroll").toBeLessThanOrEqual(0);
+  if (phone) expect(await touchProblems(page)).toEqual([]);
+}
 
 /** The app's pages, for visual, accessibility and layout sweeps. */
 export const PAGES = [

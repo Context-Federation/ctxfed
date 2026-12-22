@@ -11,8 +11,9 @@ const OLD: [from: string, heading: string | RegExp, at?: RegExp][] = [
   ["/app/connections", "AI tools"], ["/app/connections#claude-code", "AI tools"], ["/app/connections#claude", "AI tools"], ["/app/connections#add", "AI tools"],
   ["/app/spaces", "Spaces"], ["/app/spaces/novapay", "novapay"], ["/app/spaces/~", "Context", /\/context\?space=(~|%7E)$/], ["/app/setup/company", /Share/, /\/share$/],
   ["/app/settings", "Settings"], ["/app/settings#import", "Bring things in", /\/settings\/import$/], ["/app/settings#files", "Bring things in", /\/settings\/import#files$/],
-  ["/app/settings#delete", "Delete account", /\/settings\/delete$/], ["/app/settings#plan", "Billing", /\/billing$/],
-  ["/app/billing", "Billing"], ["/app/billing?upgraded=1", "Billing"], ["/app/team", "Team"], ["/app/admin", "Admin"],
+  ["/app/settings#delete", "Delete account", /\/settings\/delete$/], ["/app/settings#plan", "Plan and people", /\/billing$/],
+  ["/app/settings/import#files", "Bring things in"], ["/app/chats#import", "Chats"],
+  ["/app/billing", "Plan and people"], ["/app/billing?upgraded=1", "Plan and people"], ["/app/billing#plans", "Plan and people"], ["/app/team", "Plan and people", /\/billing#people$/], ["/app/admin", "Admin"],
   // The server's own addresses, from before there was an app.
   ["/review", "Needs you", /\/app\/review$/], ["/graph", "Map", /\/app\/map$/], ["/spaces", "Spaces", /\/app\/spaces$/], ["/data", "Settings", /\/app\/settings$/],
   ["/claude-code", "AI tools", /\/app\/connections#claude-code$/], ["/claude-code/keys/revoke", "AI tools", /#claude-code$/], ["/account", "AI tools", /\/app\/connections$/], ["/admin", "Admin", /\/app\/admin$/],
@@ -26,7 +27,7 @@ test("every address from before the new menu opens its page", async ({ page, err
     r.get("/assistant/status", (_q, s) => { s.json({ enabled: false }); });
     r.get("/plan/invoices", (_q, s) => { s.json({ invoices: [] }); });
     r.get("/plan", (_q, s) => { s.status(404).json({ error: "The plan isn't available right now." }); });
-    r.get("/team", (_q, s) => { s.json({ role: null, canBuy: true }); });
+    r.get("/team", (_q, s) => { s.json({ role: null }); });
   } });
   try {
     await signIn(page, w.base);
@@ -43,7 +44,6 @@ test("every address from before the new menu opens its page", async ({ page, err
     await expect(page.getByRole("dialog").getByText(/redeploy the previous image tag/)).toBeVisible();
     // What a product adds is one tap from Settings.
     await page.goto(`${w.base}/app/settings`);
-    for (const name of ["Billing", "Team", "Admin"]) await expect(page.getByRole("main").getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
-    await expect(page.getByText("A seat does not add someone to a space.")).toBeVisible();
+    for (const name of ["Plan and people", "Admin"]) await expect(page.getByRole("main").getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
   } finally { w.server.close(); }
 });

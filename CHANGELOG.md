@@ -77,8 +77,18 @@ All notable changes to this project are listed here. The format follows
   (`PATCH /api/v1/connections/:id`, and `/claude-code/keys/:id`; spec §4.7.3). Only its signed-in owner can, and it counts
   at once. After creating or joining a space, one tap lets your tools use it.
 - AI tools shows when each tool last read your context, so you can see that it works.
+- **Bring things in** (`/app/settings/import`): what another AI knows about you, old ChatGPT or Claude chats, and a Context
+  Federation file on one page. Any answer can be pasted: one that isn't in the form asked for becomes separate notes, as
+  information and never as rules. Everything is shown before it is saved, can be left out line by line, and has See them and
+  Undo afterwards (`POST /api/v1/data/apply/:id` takes `leave` and returns `undo`; `POST /api/v1/data/undo/:id`).
+- For products: `appPlanFor` (a line on the "Plan and people" row in Settings), and `peopleOf`, `inviteToSpaces` and
+  `takeOutOfSpaces` for the people in the spaces somebody owns, by the same rules as a space's own page.
 
 ### Changed
+- Billing and Team are one page, "Plan and people" (`/app/billing`), for products that have plans. What a change costs is
+  shown before the button, and a seat and a space are two choices. `/app/team` leads there.
+- `POST /api/v1/data/paste` answers with a list to choose from, and `GET /api/v1/data/prompts` no longer has `connected`.
+- Importing pasted text or chats never ends a current status.
 - The web app has five entries, the same on a phone and a computer: Home, Context, AI tools, Spaces (once you share one)
   and Settings. The phone's Menu is gone. Map, History, Skills and selecting are under More in Context; Documents and
   Chats are tabs there; Team, Billing, Admin and signing out are in Settings. Every old address keeps working.

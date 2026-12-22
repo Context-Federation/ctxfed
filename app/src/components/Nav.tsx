@@ -4,8 +4,10 @@ import { Link } from "react-router-dom";
 import type { Me } from "../api";
 
 /** The way back from a page that is reached from another one. */
-export const Back = ({ to, children }: { to: string; children: ReactNode }) => (
-  <Link to={to} className="-ml-1 -mt-2 mb-1 inline-flex min-h-11 items-center gap-1 pr-3 text-sm text-graphite hover:text-ink sm:-mt-3"><ChevronLeft size={16} aria-hidden />{children}</Link>);
+const BACK = "-ml-1 -mt-2 mb-1 inline-flex min-h-11 items-center gap-1 pr-3 text-sm text-graphite hover:text-ink sm:-mt-3";
+export const Back = ({ to, onClick, children }: { to?: string; onClick?: () => void; children: ReactNode }) => (to
+  ? <Link to={to} className={BACK}><ChevronLeft size={16} aria-hidden />{children}</Link>
+  : <button type="button" onClick={onClick} className={BACK}><ChevronLeft size={16} aria-hidden />{children}</button>);
 
 /** Memories, Documents and Chats. Only what a person uses is there; the rest is added from More. */
 export function ContextTabs({ me, on }: { me: Me; on: "memories" | "documents" | "chats" }) {

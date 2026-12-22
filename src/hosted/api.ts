@@ -115,6 +115,8 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     });
   };
 
+  /** Left out when a product can't say it right now: the app opens all the same. */
+  const planLine = (user: string) => { try { return opts.planFor?.(user); } catch (e) { console.error(`The plan line failed: ${(e as Error).message}`); return undefined; } };
   router.get("/me", (_req, res) => {
     const user = me(res);
     const u = cf.store.user(user)!;
@@ -140,7 +142,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       invitations: invitesForUser(cf, user), last_read: lastRead(user),
       tools: (opts.provider?.listConnections(user) ?? []).length + listHookKeys(cf, user).length,
       spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, name: s.path.startsWith("~") ? s.name : access.called(access.byPath(s.path)!.id), writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
-      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false, plan: opts.planFor?.(user),
+      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false, plan: planLine(user),
     });
   });
 

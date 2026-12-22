@@ -137,6 +137,25 @@ describe("web app API", () => {
   });
 });
 
+describe("a product's plans", () => {
+  it("one line about the plan is in /me for each person, and nothing at all without plans or when it can't be read", async () => {
+    const { cf, sarah, api, close } = await setup();
+    expect((await api(sarah, "/me")).body).not.toHaveProperty("plan");
+    close();
+    const server = createServer(); await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    server.on("request", createHostedApp(cf, { baseUrl: new URL(base), purge: false, appPlanFor: (u) => { if (u === "rob") throw new Error("the shop is closed"); return "Team, 2 of 3 seats used"; } }).app);
+    const me = async (user: string) => {
+      const cookie = (await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ user, password: "correct horse battery staple", return: "/app" }).toString() })).headers.get("set-cookie")!.split(";")[0];
+      const r = await fetch(`${base}/api/v1/me`, { headers: { cookie } }); return { status: r.status, body: await r.json() as Record<string, unknown> };
+    };
+    expect((await me("sarah")).body.plan).toBe("Team, 2 of 3 seats used");
+    const rob = await me("rob"); expect(rob.status).toBe(200); expect(rob.body).not.toHaveProperty("plan");       // the app must open all the same
+    server.close();
+  });
+});
+
 describe("self-hosted admin", () => {
   it("lists people, invites by email (reserving an account), removes invites; 404 for non-admins", async () => {
     const cf = new CF();

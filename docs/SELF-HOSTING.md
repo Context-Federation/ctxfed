@@ -89,7 +89,7 @@ docker compose exec cf node -e "new (require('node:sqlite').DatabaseSync)('/data
 docker compose cp cf:/data/backup.db ./cf-$(date +%F).db
 ```
 
-Each person can also export their own data from the app (Settings → Export), and import it on any server.
+Each person can also export their own data from the app (Settings, Download everything), and bring it in on any server.
 
 Update: `docker compose pull && docker compose up -d`. Database migrations run on start; take a backup first.
 Pin a version instead of `latest` with `image: ghcr.io/context-federation/ctxfed:<version>`.

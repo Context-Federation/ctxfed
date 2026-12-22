@@ -9,11 +9,11 @@ import { Context } from "./pages/Context";
 import { Home } from "./pages/Home";
 import { Review } from "./pages/Review";
 import { Timeline } from "./pages/Timeline";
-import { Billing } from "./pages/Billing";
-import { Team } from "./pages/Team";
+import { Plan } from "./pages/Plan";
 import { Chats } from "./pages/Chats";
 import { Connections } from "./pages/Connections";
-import { BringIn, DeleteAccount, Settings } from "./pages/Settings";
+import { BringIn } from "./pages/BringIn";
+import { DeleteAccount, Settings } from "./pages/Settings";
 import { Spaces } from "./pages/Spaces";
 import { SpaceOverviewPage } from "./pages/SpaceOverview";
 import { Share } from "./pages/Share";
@@ -42,8 +42,7 @@ export function App() {
           <Route path="/context" element={<Context me={me} onChange={refresh} />} />
           <Route path="/map" element={<Suspense fallback={<p className="p-8 text-graphite">Loading the map…</p>}><MapPage /></Suspense>} />
           <Route path="/timeline" element={<Timeline me={me} />} />
-          {me.features.includes("plan") ? <Route path="/billing" element={<Billing />} /> : null}
-          {me.features.includes("team") ? <Route path="/team" element={<Team />} /> : null}
+          {me.features.includes("plan") ? <><Route path="/billing" element={<Plan me={me} onChange={refresh} />} /><Route path="/team" element={<Navigate replace to="/billing#people" />} /></> : null}
           {me.features.includes("library") ? <><Route path="/chats" element={<Chats me={me} />} /><Route path="/sessions/:id" element={<Chats me={me} />} /></> : null}
           {/* One route, so opening and closing a document keeps the page (and its search) mounted. */}
           {me.features.includes("knowledge") ? <Route path="/knowledge/:id?" element={<Knowledge me={me} />} /> : null}
@@ -58,7 +57,7 @@ export function App() {
           {/* A space path can have slashes (novapay/engineering): the rest of the URL is the path. */}
           <Route path="/spaces/*" element={<Space me={me} onChange={refresh} />} />
           <Route path="/settings" element={<Settings me={me} />} />
-          <Route path="/settings/import" element={<BringIn onChange={refresh} />} />
+          <Route path="/settings/import" element={<BringIn me={me} onChange={refresh} />} />
           <Route path="/settings/delete" element={<DeleteAccount me={me} />} />
           {me.admin ? <Route path="/admin" element={<Admin />} /> : null}
           <Route path="*" element={<NotFound />} />

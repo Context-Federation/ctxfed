@@ -9,7 +9,9 @@ export interface Me { user: string; label: string; email: string | null; csrf: s
   documents_in?: string | null;
   /** The newest moment an AI tool read this person's context, and how many are connected. */
   last_read?: { name: string; at: string } | null; tools?: number;
-  spaces: { path: string; name?: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean }
+  spaces: { path: string; name?: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean;
+  /** The plan in a few words, from a product that has plans ("Team, 3 of 5 seats used"). */
+  plan?: string }
 export interface Invitation { space: string; name: string; role: "owner" | "editor" | "reader"; invited_by: string }
 export interface MemoryItem { id: string; kind: Kind; text: string; detail: string | null; space: string; state: "proposed" | "confirmed";
   writable: boolean; about: { id: string; label: string; me: boolean }[]; from: string; created_at: string; updated_at: string;
@@ -138,7 +140,7 @@ export const api = {
    *  stays open while it runs, so it gives up at some point. */
   move: (b: { ids: string[]; move_to: string; seen: string; restore?: string[] }) => call<Moved>("/bulk", { method: "POST", body: { ...b, confirm: true }, timeout: 30_000 }),
   bulk: (b: { ids: string[]; add_about?: string[]; remove_about?: string[] }) => call<BulkResult>("/bulk", { method: "POST", body: b }),
-  context: (p: { q?: string; kind?: string; space?: string; about?: string; old?: string; id?: string } = {}) =>
+  context: (p: { q?: string; kind?: string; space?: string; about?: string; old?: string; id?: string; brought?: string } = {}) =>
     call<{ memories: MemoryItem[]; entities: EntityItem[] }>(`/context?${new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][])}`),
   graph: (space?: string) => call<GraphData>(`/graph${space ? `?space=${encodeURIComponent(space)}` : ""}`),
   add: (b: { kind: Kind; text: string; space?: string; about?: string[] }) => call<{ id: string; state: "proposed" | "confirmed" | null }>("/memories", { method: "POST", body: b }),
@@ -200,10 +202,20 @@ export type SpaceRole = "reader" | "editor" | "owner";
 export interface HookKey { id: string; label: string; created_at: string; last_used: string | null; spaces: string[] }
 export interface PlanInfo { plan: { id: string; label: string; price?: string; commercialUse: boolean }; status: string; usage: { label: string; used: number; max: number | null; unit?: string }[];
   plans?: { id: string; label: string; price: string; features: string[]; current: boolean; purchasable: boolean }[];
-  subscription?: { renews_at: string | null; ends_at: string | null; seats: number | null; amount: number | null; currency: string | null; tax_included: boolean | null } | null;
+  subscription?: { /** The plan it pays for, also while that plan rests because a payment failed. */ label?: string; renews_at: string | null; ends_at: string | null; seats: number | null; amount: number | null; currency: string | null; tax_included: boolean | null; discount?: boolean } | null;
   billing: { upgrades: { id: string; label: string }[]; canManage: boolean } | null; admin: string | null;
   /** Someone else's Team plan covers you: their name. */
-  covered_by?: string | null }
+  covered_by?: string | null;
+  /** Something that doesn't work just now, in a full sentence. */
+  notice?: string | null }
+/** The people on the page "Plan and people" (GET /team), for a plan with seats: those with a seat, and those in the spaces this person owns.
+ *  `seat`: "unpaid" when there are more people with a seat than seats paid for. `label`: null while they haven't joined anything. */
+export interface TeamPerson { label: string | null; email: string | null; seat: "yes" | "unpaid" | null; spaces: { path: string; name: string; waiting: boolean }[] }
+export interface OwnTeam { role: "owner"; seats: number; used: number; /** The fewest seats one can pay for. */ least: number; seat_price: string; seat_gives: string;
+  spaces: { path: string; name: string; comes_with: string | null }[]; people: TeamPerson[] }
+export type TeamInfo = OwnTeam | { role: "member"; owner: string } | { role: null };
+/** What a change costs, before it is made (GET /plan/quote). Sent back with the change: another amount by then is asked about again. */
+export interface Quote { at: number; /** Cents; below zero it is credit for the next payments. */ now: number; monthly: number; currency: string; tax_included: boolean | null; /** There is a discount: `monthly` is before it. */ discount?: boolean; next: string | null; /** The plan was ended: when it stops. */ ends?: string | null; seats: number | null; plan: string }
 export interface AdminData { summary: { users: number; newThisWeek: number; items: number; tools: number };
   users: { id: string; label: string; email: string | null; since: string; items: number; tools: number; plan?: string; status?: string; billing?: boolean }[];
   plans?: { id: string; label: string }[]; problems: { at: string; client_id: string; reason: string }[];

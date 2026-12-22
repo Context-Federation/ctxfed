@@ -7,7 +7,7 @@ export type MenuItem = { label: string; icon?: ComponentType<{ size?: number; "a
 
 /** A button that opens a short list of links and actions. Escape, a click elsewhere or leaving it with Tab closes it; the arrow keys go through it.
  *  The list lines up with the right edge of the nearest `relative` box, so that two menus side by side both stay on a small screen. */
-export function ActionMenu({ label, icon, items, primary = false }: { label: string; icon?: ReactNode; items: (MenuItem | false | null | undefined)[]; primary?: boolean }) {
+export function ActionMenu({ label, icon, items, primary = false }: { label: ReactNode; icon?: ReactNode; items: (MenuItem | false | null | undefined)[]; primary?: boolean }) {
   const [open, setOpen] = useState(false);
   const id = useId(), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   useEffect(() => {

@@ -73,7 +73,13 @@ one) and Settings.
   Skills). Documents and Chats are tabs there once you have any. Documents opens in the first space that has some.
 - **AI tools** connects tools and says when each last read your context.
 - **Settings** holds the rest: sharing with other people, bringing things in, downloading everything, deleting the
-  account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health).
+  account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health). A product with plans adds "Plan and people".
+- **Bring things in** (`/app/settings/import`) takes three things: what another AI knows about you (copy the question, paste
+  its answer), your old chats (a ChatGPT or Claude export, where chats are kept) and a Context Federation file. You see what
+  would be saved and where, and untick what you don't want; nothing is saved before that. Answers and chats go to Personal.
+  An answer in another form than asked for becomes separate notes, always information and never rules; rules in a sorted
+  answer wait for you to accept them. Passwords and keys are never saved. Undo, for 15 minutes, takes back what was added
+  and not changed since.
 
 Someone who shares nothing sees no roles, members or space pickers. Addresses from before (`/app/review`,
 `/app/connections#claude-code`, `/app/settings#import`, …) keep working.
@@ -215,7 +221,7 @@ ctxfed sessions handoff <ses_id>          # a summary to paste into any other AI
 ```
 
 Secrets are replaced on your computer before anything is sent, and again on the server. ChatGPT and Claude exports
-can be uploaded on the Chats page (in Context, or "Keep your chats" under More). Format: [the session library spec](https://github.com/Context-Federation/specs).
+can be uploaded under Settings, Bring things in. Format: [the session library spec](https://github.com/Context-Federation/specs).
 
 ## Shared skills
 

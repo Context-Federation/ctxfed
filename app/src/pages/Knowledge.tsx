@@ -60,7 +60,7 @@ export function Knowledge({ me }: { me: Me }) {
       </div>
 
       {failed ? <div className="mt-4">{failed.status === 403
-        ? <Notice tone="error">{failed.message}{me.features.includes("plan") ? <> <Link to="/billing" className="font-medium underline">See plans</Link></> : null}</Notice>
+        ? <Notice tone="error">{failed.message}{me.features.includes("plan") ? <> <Link to="/billing#plans" className="font-medium underline">See plans</Link></> : null}</Notice>
         : <LoadError message={failed.message} retry={load} />}</div> : null}
 
       {full ? null : adding}

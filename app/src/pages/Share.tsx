@@ -77,7 +77,7 @@ function ShareForm({ me, onChange, inside }: { me: Me; onChange: () => void; ins
       <h1 className="break-words text-[28px] font-semibold tracking-tight">{title}</h1>
       {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div>
         : !data ? <div aria-busy aria-label="Loading" className="mt-6 h-40 rounded-md bg-sheet" />
-        : stop ? <div className="mt-4 space-y-4"><Notice>{stop}{!inside && me.features.includes("plan") ? <> <Link to="/billing" className="font-medium underline">See plans</Link></> : null}</Notice>
+        : stop ? <div className="mt-4 space-y-4"><Notice>{stop}{!inside && me.features.includes("plan") ? <> <Link to="/billing#plans" className="font-medium underline">See plans</Link></> : null}</Notice>
           {roots.length ? <p className="text-sm">You can still invite people to a space you have:</p> : null}
           {roots.length ? <ul className="divide-y divide-rule rounded-md border border-rule bg-sheet">{roots.map((s) => <li key={s.path}><Link to={`/spaces/${s.path}#invite`} className="flex min-h-12 items-center px-4 text-[15px] font-medium hover:text-iris">{s.name}</Link></li>)}</ul>
             : <Link to="/spaces" className={mainLink}>Go to Spaces</Link>}</div>

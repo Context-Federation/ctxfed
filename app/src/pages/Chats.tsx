@@ -1,8 +1,8 @@
-import { ChevronRight, Download, Upload } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ChevronRight, Download } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type LibDevice, type Me, type SessionEntry, type SessionInfo } from "../api";
-import { Button, Confirm, CopyField, inputCls, LoadError, Notice, plural, Section, Sheet, spaceName } from "../components/ui";
+import { Button, Confirm, CopyField, inputCls, LoadError, Notice, plural, Sheet, spaceName } from "../components/ui";
 import { ContextTabs } from "../components/Nav";
 import { useMessages } from "../components/Messages";
 
@@ -18,7 +18,7 @@ export function Chats({ me }: { me: Me }) {
   const [devices, setDevices] = useState<LibDevice[] | null>(null);
   const [q, setQ] = useState(""); const [tool, setTool] = useState("");
   const [open, setOpen] = useState<string | null>(() => location.pathname.match(/\/sessions\/(ses_[A-Za-z0-9]+)/)?.[1] ?? null);
-  const { setNotice, setError } = useMessages(); const [failed, setFailed] = useState("");
+  const { setNotice } = useMessages(); const [failed, setFailed] = useState("");
   const load = () => {
     const p = new URLSearchParams({ ...(q ? { q } : {}), ...(tool ? { tool } : {}) });
     api.get<NonNullable<typeof data>>(`/sessions?${p}`).then((d) => { setData(d); setFailed(""); }, (e: Error) => setFailed(e.message));
@@ -67,31 +67,11 @@ export function Chats({ me }: { me: Me }) {
 
       {data && !empty ? <p className="mt-6 text-sm text-graphite">{devices?.length ? `Kept from ${devices.map((d) => d.label).join(", ")}. ` : ""}<Link to={devices?.length ? "/connections#tools" : "/connections#claude-code"} className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">{devices?.length ? "Your computers" : "Keep the chats from a computer"}</Link></p> : null}
 
-      <Section id="import" title="Bring in chats from ChatGPT or Claude" description="Upload the export from ChatGPT (Settings, Data controls, Export) or Claude (Settings, Privacy, Export). The ZIP or the conversations.json inside it both work. Temporary chats are skipped.">
-        <ImportExport me={me} onDone={(m) => { setNotice(m); load(); }} onError={setError} />
-      </Section>
+      {/* It has a page with the other ways to bring things in; links to #import keep working. */}
+      <p id="import" className="mt-2 text-sm"><Link to="/settings/import#chats" className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">Bring in your old chats from ChatGPT or Claude</Link></p>
 
       {open ? <SessionSheet id={open} onClose={() => { setOpen(null); if (location.pathname.includes("/sessions/")) history.replaceState(null, "", "/app/chats"); }}
         onDeleted={(m) => { setOpen(null); setNotice(m); load(); }} /> : null}
-    </div>
-  );
-}
-
-function ImportExport({ me, onDone, onError }: { me: Me; onDone: (m: string) => void; onError: (m: string) => void }) {
-  const file = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false); const [space, setSpace] = useState("~");
-  const go = async () => {
-    const f = file.current?.files?.[0]; if (!f) { onError("Choose the export file first."); return; }
-    setBusy(true);
-    try { const r = await api.upload<{ message: string }>(`/sessions/import?space=${encodeURIComponent(space)}`, f); onDone(r.message); if (file.current) file.current.value = ""; }
-    catch (e) { onError((e as Error).message); } finally { setBusy(false); }
-  };
-  return (
-    <div className="flex flex-col gap-3 rounded-md border border-rule bg-sheet p-4 sm:flex-row sm:items-end">
-      <label className="flex-1 text-sm font-medium">Export file<input ref={file} type="file" accept=".zip,.json,application/zip,application/json" className="mt-1 block w-full text-sm file:mr-3 file:min-h-11 file:rounded-md file:border file:border-rule file:bg-paper file:px-3" /></label>
-      {me.spaces.filter((s) => s.writable).length > 1 ? <label className="text-sm font-medium sm:w-48">Save to<select value={space} onChange={(e) => setSpace(e.target.value)} className={`${inputCls} mt-1`}>
-        {me.spaces.filter((s) => s.writable).map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label> : null}
-      <Button variant="primary" onClick={go} disabled={busy} aria-busy={busy}><Upload size={16} aria-hidden />{busy ? "Importing…" : "Import"}</Button>
     </div>
   );
 }

@@ -96,6 +96,9 @@ const HINTS: Record<string, string> = {
 };
 const EVERYDAY = ["connect claude-code", "doctor", "brief", "search", "review", "confirm", "sessions login", "skills sync"];
 const COMMON_FLAGS = "db= help";
+/** What a group does on its own: only looks. */
+const ALONE: Record<string, string> = { sessions: "sessions sources", skills: "skills list", knowledge: "knowledge list", sources: "sources list" };
+const NUMBERS = new Set(["budget", "every", "port"]);
 
 const OPTIONS = `Options:
   --db <path>   Store location (default: $CF_DB or ~/.context-federation/cf.db)
@@ -111,6 +114,8 @@ const SIGN_IN = `Hosted sign-in (environment):
   CF_PASSWORD_LOGIN=0                                hide user + password sign-in`;
 
 const words = (path: string) => path.split(" ");
+/** The words a command needs are in its usage; a command without any is only its name and options. */
+const takesWords = (e: Entry) => e.usage.split("\n").some((u) => u.replace(/\[[^\]]*\]/g, "").replace(/--\S+(\s+[^-\s]\S*)?/g, "").trim() !== e.path);
 const commands = [...new Set(ENTRIES.map((e) => words(e.path)[0]))];
 const section = (e: Entry) => `${e.usage.split("\n").map((u) => `  ctxfed ${u}`).join("\n")}\n${e.about.split("\n").map((l) => `      ${l}`).join("\n")}`;
 const topicHelp = (t: Topic) => `${TOPICS[t]}:\n${ENTRIES.filter((e) => e.topic === t).map(section).join("\n")}${t === "hosting" ? `\n\n${SIGN_IN}` : ""}`;
@@ -185,13 +190,17 @@ function closest(word: string, of: string[]): string | undefined {
 /** What's wrong with a command line, in one or two sentences, or undefined when it can run. */
 export function usageError(pos: string[], flags: Flags): string | undefined {
   const [cmd, sub] = pos;
+  if (cmd === undefined) {
+    const k = Object.keys(flags).find((f) => !["db", "help", "version"].includes(f));
+    return k && `Unknown option --${k}. See ctxfed help.`;
+  }
   if (!commands.includes(cmd)) {
     const near = closest(cmd, commands);
     return `Unknown command "${cmd}". ${(Object.hasOwn(HINTS, cmd) ? HINTS[cmd] : undefined) ?? (near ? `Did you mean ctxfed ${near}?` : "See ctxfed help.")}`;
   }
   const own = ENTRIES.filter((e) => words(e.path)[0] === cmd);
   const subs = own.filter((e) => words(e.path).length > 1).map((e) => words(e.path)[1]);
-  let entries = own;
+  let entries = sub === undefined && ALONE[cmd] ? own.filter((e) => e.path === ALONE[cmd]) : own;
   if (subs.length && sub !== undefined && cmd !== "connect") {
     const path = ALIASES[`${cmd} ${sub}`] ?? `${cmd} ${sub}`;
     entries = own.filter((e) => e.path === path);
@@ -210,7 +219,13 @@ export function usageError(pos: string[], flags: Flags): string | undefined {
     }
     if (v === true && takesValue.has(k)) return `--${k} needs a value. See ctxfed ${label} --help.`;
     if (v !== true && !takesValue.has(k)) return `--${k} takes no value. See ctxfed ${label} --help.`;
+    // Not a number would mean "without a pause" or "without a limit" further on.
+    if (NUMBERS.has(k) && !/^\d+(\.\d+)?$/.test(String(v)) && !(k === "every" && v === "manual" && cmd === "sources")) return `--${k} needs a number, not "${v}". See ctxfed ${label} --help.`;
   }
+  // "export me.json" printed everything to the terminal, "brief acme" the unfocused brief. serve is left alone: it's in AI tools' own settings.
+  const [one] = entries;
+  if (entries.length === 1 && cmd !== "serve" && pos.length > words(one.path).length && !takesWords(one))
+    return `ctxfed ${label} doesn't take "${pos[words(one.path).length]}". Usage: ctxfed ${one.usage.split("\n")[0]}`;
   return undefined;
 }
 

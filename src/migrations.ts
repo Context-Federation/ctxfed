@@ -281,6 +281,7 @@ export function migrate(db: DatabaseSync, namespace: string, migrations: Migrati
     }
   }
   // One line for an upgrade, nothing for a new database: its setup is not news to anyone.
-  if (hasData) opts.log?.(`Updated the database (${namespace} schema ${newest} to ${applied.at(-1)})${backup ? `; a copy from before is at ${backup}` : ""}`);
+  // (Another namespace's first tables in a database that already has core's are new too.)
+  if (newest || backup) opts.log?.(`Updated the database (${namespace} schema ${newest} to ${applied.at(-1)})${backup ? `; a copy from before is at ${backup}` : ""}`);
   return applied;
 }

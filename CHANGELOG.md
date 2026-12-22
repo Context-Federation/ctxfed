@@ -29,6 +29,10 @@ All notable changes to this project are listed here. The format follows
   can't read. It refuses to run through npx, whose temporary folder the hooks would point into.
 - `ctxfed sources add twenty --objects a,b` ignored the list and synced every object. Values with "=" in them, given
   as `--option=value`, were cut at the second "=".
+- `ctxfed sessions watch --every 10m` retried without any pause; options that take a number now refuse anything else.
+- `ctxfed revoke` said "Revoked" for an id that doesn't exist. Words a command doesn't take are refused:
+  `ctxfed export me.json` printed the whole store instead of writing the file.
+- `ctxfed doctor` told people connected to a server to run a command that would have moved them to a local store.
 
 ## [0.1.1] - 2026-12-17
 

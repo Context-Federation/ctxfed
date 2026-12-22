@@ -52,6 +52,7 @@ async function keyFrom(flags: Record<string, string | true>, prefix: string, wha
 async function main() {
   const { pos, flags } = parseArgs(process.argv.slice(2));
   const [cmd, ...rest] = pos;
+  if (!cmd && !flags.help) { const wrong = usageError(pos, flags); if (wrong) throw new Error(wrong); }
   // Help and version come before anything else, so asking never runs a command or opens the store.
   if (flags.help || cmd === "help" || (!cmd && !flags.version)) {
     const about = cmd === "help" ? rest : pos;
@@ -194,7 +195,8 @@ async function main() {
       const r = await cf.callTool({ ...connection, client: "cli" }, "remember", { bulk: [item], ...(flags["dry-run"] ? { dry_run: true } : {}) });
       console.log(r.content[0].text);
       for (const w of (r.structuredContent as { warnings?: { message: string }[] }).warnings ?? []) console.log(w.message);
-      if (r.isError || (r.structuredContent as { ok?: boolean }).ok === false) process.exitCode = 1;
+      const did = r.structuredContent as { ok?: boolean; bulk?: { matched: number }[] };
+      if (r.isError || did.ok === false || did.bulk?.[0]?.matched === 0) process.exitCode = 1;
       return;
     }
     case "rules-file": {
@@ -356,7 +358,7 @@ async function main() {
       if (sub === "enable" || sub === "disable") { if (!rest[1]) throw new Error(`Usage: ctxfed sessions ${sub} <${lib.SOURCES.join("|")}>`); lib.setSource(rest[1], sub === "enable", flags.archives ? true : undefined); return; }
       if (sub === "exclude") { if (!rest[1]) throw new Error("Usage: ctxfed sessions exclude <folder>"); lib.exclude(rest[1]); return; }
       if (sub === "sync") { await lib.sync({ dryRun: !!flags["dry-run"], only: typeof flags.tool === "string" ? flags.tool as never : undefined, session: typeof flags.session === "string" ? flags.session : undefined, quiet: !!flags.quiet }); return; }
-      if (sub === "watch") { await lib.watch(Math.max(1, Number(flags.every ?? 10))); return; }
+      if (sub === "watch") { await lib.watch(Math.min(Math.max(1, Number(flags.every ?? 10)), 10_080)); return; }
       if (sub === "resume") { if (!rest[1]) throw new Error("Usage: ctxfed sessions resume <ses_id> [--run]"); await lib.resume(rest[1], { run: !!flags.run, cwd: typeof flags.cwd === "string" ? flags.cwd : undefined }); return; }
       if (sub === "handoff") { if (!rest[1]) throw new Error("Usage: ctxfed sessions handoff <ses_id>"); await lib.printHandoff(rest[1]); return; }
       throw new Error("Unknown sessions command. See ctxfed help.");
@@ -371,9 +373,18 @@ async function main() {
     case "connections":
     case "revoke": {
       const { CFOAuthProvider } = await import("./hosted/oauth.js");
-      const p = new CFOAuthProvider(hostedCf(db), new URL("http://localhost/mcp"));
-      if (cmd === "revoke") { p.revokeConnection(rest[0]); console.log(`✓ Revoked ${rest[0]}`); return; }
-      for (const c of p.listConnections(rest[0])) console.log(`${c.id}  ${c.client_name}  granted: ${c.granted.join(", ")}  saves to: ${c.default_write_space}  since ${c.created_at.slice(0, 10)}`);
+      if (!rest[0]) throw new Error(cmd === "revoke" ? "Say which: ctxfed revoke <connection-id> (ctxfed connections <user> lists them)" : "Whose? ctxfed connections <user>");
+      const cf = hostedCf(db);
+      const p = new CFOAuthProvider(cf, new URL("http://localhost/mcp"));
+      if (cmd === "revoke") {
+        // Someone cutting off a lost laptop must not be told it worked when the id was mistyped.
+        if (!cf.store.db.prepare("SELECT 1 FROM oauth_connections WHERE id = ? AND revoked_at IS NULL").get(rest[0])) throw new Error(`Nothing revoked: no active connection ${rest[0]}. ctxfed connections <user> lists them.`);
+        p.revokeConnection(rest[0]); console.log(`✓ Revoked ${rest[0]}`); return;
+      }
+      if (!cf.store.user(rest[0])) throw new Error(`No user "${rest[0]}"`);
+      const list = p.listConnections(rest[0]);
+      if (!list.length) console.log(`${rest[0]} has no connected AI tools.`);
+      for (const c of list) console.log(`${c.id}  ${c.client_name}  granted: ${c.granted.join(", ")}  saves to: ${c.default_write_space}  since ${c.created_at.slice(0, 10)}`);
       return;
     }
     default:

@@ -80,6 +80,32 @@ describe("mistakes are named, and nothing done is not a success", () => {
     expect(readdirSync(m.home)).toEqual([]);
   });
 
+  it("doesn't let a slip run something else", () => {
+    expect(wrong("export me.json")).toBe('ctxfed export doesn\'t take "me.json". Usage: ctxfed export [--out <file>]');   // it printed the whole store
+    expect(wrong("brief acme")).toContain("--focus <ref>");
+    expect(wrong("skills --dry-run")).toContain("Unknown option --dry-run for ctxfed skills list");
+    for (const ok of ["search a b c", "dossier acme launch", "serve stdio", "sources add linear --team ENG --space ~", "space add-member acme sarah editor", "knowledge delete a b", "skills confirm x 1", "connect claude-code --name Sarah"]) expect(wrong(ok), ok).toBeUndefined();
+    // Not a number was "no pause at all": watch asked the server again a thousand times a second.
+    for (const bad of ["sessions watch --every 10m", "sessions watch --every -5", "dossier x --budget lots", "hosted serve --port http"]) expect(wrong(bad), bad).toContain("needs a number");
+    expect(wrong("sources add github a/b --space ~ --every manual")).toBeUndefined();
+    expect(machine().run(["--versoin"])).toMatchObject({ code: 1, out: "", err: expect.stringContaining("--versoin") });
+  });
+
+  it("says a connection is revoked only when it was", () => {
+    const m = machine();
+    m.run(["user", "add", "sarah", "--name", "Sarah Chen", "--db", join(m.dir, "cf.db")]);
+    const db = new DatabaseSync(join(m.dir, "cf.db"));
+    m.run(["connections", "sarah", "--db", join(m.dir, "cf.db")]);
+    db.prepare("INSERT INTO oauth_connections (id, json, created_at) VALUES (?, ?, ?)").run("con_1", "{}", "2026-01-01T00:00:00Z"); db.close();
+    const run = (...a: string[]) => m.run([...a, "--db", join(m.dir, "cf.db")]);
+    expect(run("revoke")).toMatchObject({ code: 1, err: expect.stringContaining("Say which") });
+    expect(run("revoke", "con_2")).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Nothing revoked") });
+    expect(run("revoke", "con_1")).toMatchObject({ code: 0, out: "✓ Revoked con_1\n" });
+    expect(run("revoke", "con_1").code).toBe(1);
+    expect(run("connections", "nobody")).toMatchObject({ code: 1, err: expect.stringContaining('No user "nobody"') });
+    expect(run("connections", "sarah")).toMatchObject({ code: 0, out: "sarah has no connected AI tools.\n" });
+  });
+
   it("keeps values whole", () => {
     expect(parseArgs(["brief", "--focus=space:a=b"]).flags).toEqual({ focus: "space:a=b" });
     expect(parseArgs(["sources", "add", "twenty", "https://crm.example.com", "--objects", "company,note", "--space", "~"]))
@@ -126,6 +152,13 @@ describe("the database's own upkeep stays out of the way", () => {
     expect(r.err).toContain(`core schema 3 to ${CORE_MIGRATIONS.length}`);
     expect(r.err).toContain(`${old}.pre-core-4.bak`);
     expect(m.run(["brief", "--db", old]).err).toBe("");
+    const lines: string[] = [], two = new DatabaseSync(":memory:"), log = (l: string) => lines.push(l);
+    migrate(two, "core", CORE_MIGRATIONS, { log });
+    const own = (id: number) => ({ id, name: "x", up: (d: DatabaseSync) => d.exec(`CREATE TABLE cloud_${id} (id)`) });
+    migrate(two, "cloud", [own(1)], { log });
+    expect(lines).toEqual([]);                                                    // a second namespace's first tables are new too
+    migrate(two, "cloud", [own(1), own(2)], { log });
+    expect(lines).toEqual(["Updated the database (cloud schema 1 to 2)"]);
   });
 });
 
@@ -189,6 +222,17 @@ describe("doctor", () => {
     const m = machine("- Not checked (folder not trusted)");
     m.run(["connect", "claude-code"]);
     expect(m.run(["doctor"])).toMatchObject({ code: 0, out: expect.stringContaining("All good") });
+  });
+
+  it("never sends someone on a server to a store on this computer", () => {
+    const m = machine("✗ Failed to connect\n  URL: https://cf.example.com/mcp");
+    const cf = join(m.home, ".context-federation"); mkdirSync(cf); mkdirSync(join(m.home, ".claude"));
+    writeFileSync(join(cf, "remote.json"), JSON.stringify({ url: "https://cf.example.com", key: "cfk_x" }));
+    const hook = [{ hooks: [{ type: "command", command: "/usr/bin/node /gone/cli.js hook session-start --remote" }] }];
+    writeFileSync(m.settings, JSON.stringify({ hooks: { SessionStart: hook, UserPromptSubmit: hook } }));
+    const out = m.run(["doctor"]).out;
+    expect(out.match(/Run: .*/g)!.length).toBe(3);                                // the server, the hooks and the first thing to fix
+    for (const l of out.match(/Run: .*/g)!) expect(l).toBe("Run: ctxfed connect claude-code --hosted https://cf.example.com");
   });
 
   it("ends with the one thing to fix first, and notices hooks whose program is gone", () => {

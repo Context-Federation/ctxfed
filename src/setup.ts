@@ -170,11 +170,17 @@ export function setName(db: string, name: string) {
   console.log(`✓ Your name in the brief: ${name}`);
 }
 
+/** How to connect again the way it is now: without --hosted, someone on a server would be moved to an empty store on this computer. */
+export function connectAgain(current: string): string {
+  const url = /--remote\b|^\s*URL:\s*https?:/m.test(current) ? readRemoteConfig()?.url ?? /https?:\/\/[^\s/]+/.exec(current)?.[0] ?? "<your server>" : undefined;
+  return `ctxfed connect claude-code${url ? ` --hosted ${url}` : ""}`;
+}
+
 /** What `claude mcp get` says about our server. Only a missing or failing server is a failure: right after connecting, "Not checked" (a folder Claude Code hasn't been opened in) and "Needs authentication" are normal. */
 export function serverCheck(out: string): Check {
   const label = `MCP server "${SERVER_KEY}"`;
   const status = (out.split("\n").find((l) => /status/i.test(l)) ?? out).trim();
-  if (/fail|error|disconnected|not connected/i.test(status)) return { ok: false, label, detail: `${status}. Run: ctxfed connect claude-code` };
+  if (/fail|error|disconnected|not connected/i.test(status)) return { ok: false, label, detail: `${status}. Run: ${connectAgain(out)}` };
   if (/authenticat|sign.?in/i.test(status)) return { ok: "warn", label, detail: "registered. Start Claude Code and run /mcp to sign in" };
   if (/connected/i.test(status)) return { ok: true, label, detail: "connected" };
   return { ok: "warn", label, detail: "registered. Open Claude Code in this folder once to finish the check" };
@@ -186,12 +192,13 @@ type Check = { ok: boolean | "warn"; label: string; detail?: string };
 export function hooksCheck(s: Settings): Check {
   const label = `Hooks in ${settingsPath()}`;
   const ours = ["SessionStart", "UserPromptSubmit"].map((ev) => (s.hooks?.[ev] ?? []).flatMap((e) => e.hooks ?? []).find((h) => h.command?.includes(HOOK_TAG) && /cli\.js/.test(h.command))?.command);
-  if (ours.some((c) => !c)) return { ok: false, label, detail: "not there. Run: ctxfed connect claude-code" };
+  const again = connectAgain(ours.join(" "));
+  if (ours.some((c) => !c)) return { ok: false, label, detail: `not there. Run: ${again}` };
   for (const c of ours as string[]) {
     const file = c.slice(0, c.indexOf(HOOK_TAG)).match(/"([^"]*cli\.js)"$|(\S*cli\.js)$/);
     const path = (file?.[1] ?? file?.[2] ?? "").replace(/\\(.)/g, "$1");
-    if (path && !existsSync(path)) return { ok: false, label, detail: `they run ${path}, which is gone. Run: ctxfed connect claude-code` };
-    if (isTemporaryInstall(path)) return { ok: "warn", label, detail: "they run a temporary npx copy. Run: npm install -g ctxfed && ctxfed connect claude-code" };
+    if (path && !existsSync(path)) return { ok: false, label, detail: `they run ${path}, which is gone. Run: ${again}` };
+    if (isTemporaryInstall(path)) return { ok: "warn", label, detail: `they run a temporary npx copy. Run: npm install -g ctxfed && ${again}` };
   }
   return { ok: true, label };
 }
@@ -219,13 +226,15 @@ export async function doctor(db: string): Promise<boolean> {
   try { cli = cliPath(); checks.push({ ok: true, label: `CLI ${cli}` }); }
   catch (e) { checks.push({ ok: false, label: "Built CLI", detail: String((e as Error).message) }); }
 
+  let remote = false;
+  try { remote = JSON.stringify(readSettings().hooks ?? {}).includes(`${HOOK_TAG}session-start --remote`); } catch { /* reported below */ }
   if (!hasClaude()) checks.push({ ok: "warn", label: "claude CLI not on PATH", detail: "can't check the MCP registration" });
   else {
     try {
       const out = execFileSync("claude", ["mcp", "get", SERVER_KEY], { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "ignore"] });
       checks.push(serverCheck(out));
     } catch {
-      checks.push({ ok: false, label: `MCP server "${SERVER_KEY}"`, detail: "not registered. Run: ctxfed connect claude-code" });
+      checks.push({ ok: false, label: `MCP server "${SERVER_KEY}"`, detail: `not registered. Run: ${connectAgain(remote ? "--remote" : "")}` });
     }
   }
 

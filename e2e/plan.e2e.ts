@@ -122,7 +122,7 @@ test("a seat and a space are taken away apart, and fewer seats is one tap furthe
     await expect(sheet(page)).toContainText("You pay nothing now."); await expect(sheet(page)).toContainText("$4.67 goes towards your next payments.");
     await expect(sheet(page)).toContainText("$40 a month for 4 seats");
     await sheet(page).getByRole("button", { name: "Change to 4 seats" }).click();
-    await expect(page.getByText("2 of 4 seats used")).toBeVisible();
+    await expect(page.getByText("2 of 4 seats used")).toBeVisible(); await expect(sheet(page)).toHaveCount(0);      // closing, it hands the focus back
     // Out of the spaces too, when asked for.
     await row(page, "rob@example.com").getByRole("button", { name: /^Change/ }).click();
     await page.getByRole("button", { name: "Take out of your spaces…" }).click(); await ask.getByRole("button", { name: "Take them out" }).click();

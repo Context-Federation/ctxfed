@@ -211,10 +211,14 @@ export function lookAtMove(cf: CF, user: string, ids: string[], opts: { offer?: 
 }
 
 /** What moving each of these to its space would mean, for the answers to moves that already wait (§8.1). Its `seen` binds
- *  an answer to what the page showed. */
-export function moveOutcomes(cf: CF, user: string, moves: { ids: string[]; to: string }[]): { dest: Destination; items: MoveItem[] }[] {
-  const view = new View(cf, user);
-  return moves.map(({ ids, to }) => { const records = view.read(ids); return { dest: view.destination(view.access.byPath(to)!, records).dest, items: records.map(describe) }; });
+ *  an answer to what the page showed, and here also to who stops seeing them: an AI tool asked, not the person. */
+export function moveOutcomes(cf: CF, user: string, moves: { ids: string[]; to: string }[], tools: Tool[] = []): { dest: Destination; items: MoveItem[] }[] {
+  const view = new View(cf, user, tools);
+  return moves.map(({ ids, to }) => {
+    const records = view.read(ids), { dest } = view.destination(view.access.byPath(to)!, records);
+    const now = [...new Set(records.map((r) => r.space))].sort().map((s) => [s, [...view.audience(s)].sort()]);
+    return { dest: { ...dest, seen: sha([dest.seen, now]) }, items: records.map(describe) };
+  });
 }
 
 /** One way back: what to send to POST /bulk to undo a move. `restore`: rules that were in force before it. */
@@ -263,15 +267,31 @@ export async function moveNow(cf: CF, conn: Connection, b: { ids: string[]; move
     // Taking a move back also puts the person's own rules back in force: they were before, and it is their click again.
     if (to.kind === "personal") for (const id of new Set(b.restore)) if (ids.has(id) && (cf.store.get(id) as Memory).kind === "rule") cf.confirmMemory(user, id);
 
-    const view = new View(cf, user), origins = new Map<string, AnyRecord[]>();
-    for (const { id } of moved) { const s = was.get(id)!.space; origins.set(s, [...(origins.get(s) ?? []), cf.store.get(id)!]); }
-    const undo = [...origins].flatMap(([space, recs]): Undo[] => {
-      const from = view.access.byId.get(space)!, all = view.destination(from, recs), back = recs.filter((x) => !all.stuck.has(x.id));
-      return back.length ? [{ ids: back.map((x) => x.id), move_to: all.dest.path, seen: all.stuck.size ? view.destination(from, back).dest.seen : all.dest.seen,
-                              restore: back.filter((x) => isConfirmedRule(was.get(x.id)!) && (x as Memory).state === "proposed").map((x) => x.id) }] : [];
-    });
-    return { to: dest.path, moved: moved.length, memories: moved.filter(isMemory).length, names: moved.filter(isEntity).map((e) => e.label),
-             wait: moved.filter((x) => isMemory(x) && x.kind === "rule" && to.kind === "shared" && x.state === "proposed").length,
-             owners: dest.rules.owners, yours: dest.rules.yours, stay: dest.stay, stays: dest.stays, undo };
+    return whatMoved(cf, user, [...was.values()], dest);
   });
+}
+
+/** What happened to these records (as they were before) and the way back, for the message after a move. */
+function whatMoved(cf: CF, user: string, before: AnyRecord[], dest: Destination): Extract<MoveResult, { moved: number }> {
+  const view = new View(cf, user), to = view.access.byPath(dest.path)!, was = new Map(before.filter((r) => r.space !== to.id).map((r) => [r.id, r]));
+  const moved = [...was.keys()].map((id) => cf.store.get(id)).filter((x): x is AnyRecord => x?.space === to.id), origins = new Map<string, AnyRecord[]>();
+  for (const x of moved) { const s = was.get(x.id)!.space; origins.set(s, [...(origins.get(s) ?? []), x]); }
+  const undo = [...origins].flatMap(([space, recs]): Undo[] => {
+    const from = view.access.byId.get(space)!, all = view.destination(from, recs), back = recs.filter((x) => !all.stuck.has(x.id));
+    return back.length ? [{ ids: back.map((x) => x.id), move_to: all.dest.path, seen: all.stuck.size ? view.destination(from, back).dest.seen : all.dest.seen,
+                            restore: back.filter((x) => isConfirmedRule(was.get(x.id)!) && (x as Memory).state === "proposed").map((x) => x.id) }] : [];
+  });
+  return { to: dest.path, moved: moved.length, memories: moved.filter(isMemory).length, names: moved.filter(isEntity).map((e) => e.label),
+           wait: moved.filter((x) => isMemory(x) && x.kind === "rule" && to.kind === "shared" && x.state === "proposed").length,
+           owners: dest.rules.owners, yours: dest.rules.yours, stay: dest.stay, stays: dest.stays, undo };
+}
+
+/** Confirms a waiting move, or those of a group except the ones the person unticked, which stay: only what the page listed
+ *  (`shown`, by the ids of the moves and their records). Undefined when nothing moved. */
+export function confirmMoves(cf: CF, user: string, id: string, shown: { move: string; id: string }[], except: string[], to: string): MoveResult | undefined {
+  const kept = shown.filter((x) => except.includes(x.move) || except.includes(x.id)), going = shown.filter((x) => !kept.includes(x));
+  const view = new View(cf, user), before = view.read(going.map((x) => x.id)), { dest } = view.destination(view.access.byPath(to)!, before);
+  if (!cf.confirm(user, id, kept.map((x) => x.move), shown.map((x) => x.move))) return undefined;
+  const stays = view.read(kept.map((x) => x.id)).map((r) => ({ id: r.id, text: text(r), why: "" }));
+  return whatMoved(cf, user, before, { ...dest, stay: stays.length, stays: stays.slice(0, STAYS) });
 }

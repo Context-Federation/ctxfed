@@ -8,6 +8,7 @@ import { checkConnect, connectClaudeCode, doctor, remoteHook, setName } from "./
 import type { Memory, Role } from "./types.js";
 import { CF } from "./cf.js";
 import { Store } from "./store.js";
+import { isCurrent } from "./util.js";
 
 /** The version in package.json: what npm installed. */
 const version = () => (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -112,7 +113,7 @@ async function main() {
     case "review": {
       const { cf, connection } = openLocal(db);
       const ctx = cf.ctx(connection);
-      const proposed = cf.store.memories(ctx.access.readable).filter((m: Memory) => m.state === "proposed" && !m.valid_to);
+      const proposed = cf.store.memories(ctx.access.readable).filter((m: Memory) => m.state === "proposed" && isCurrent(m));
       const moves = cf.store.pendingMoves();
       if (!proposed.length && !moves.length) { console.log("Nothing waiting for review."); return; }
       for (const m of proposed) console.log(`${m.id}  ${m.kind.padEnd(10)} ${ctx.access.path(m.space).padEnd(14)} ${m.text}`);

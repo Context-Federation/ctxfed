@@ -389,14 +389,15 @@ export class CF {
    * into a shared space by someone who doesn't own it arrives as a proposal for its owners. Rules need an owner (§8.1): a confirmed rule in a shared space reaches
    * every member's AI tools, so an editor can propose one but not confirm it.
    * A review group id (rvg_…, from a bulk move, §5.4.4.1) confirms every move in it this person may confirm, except
-   * the move or record ids in `except`, which are rejected (kept where they are). True when at least one moved.
+   * the move or record ids in `except`, which are rejected (kept where they are). `only`: the moves the person was shown;
+   * any other one in the group keeps waiting. True when at least one moved.
    */
-  confirm(byUser: string, id: string, except: string[] = []): boolean {
+  confirm(byUser: string, id: string, except: string[] = [], only?: string[]): boolean {
     const conn: Connection = { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" };
     const access = new Access(this.store, conn);
     const policy = new Policy(this.store, access, { user: byUser, person: true });
     if (id.startsWith("rvg_")) {
-      const allowed = this.store.pendingMoves().filter((m) => m.review_group === id && policy.mayConfirmMove(this.store.get(m.record), m.to_space));
+      const allowed = this.store.pendingMoves().filter((m) => m.review_group === id && (!only || only.includes(m.id)) && policy.mayConfirmMove(this.store.get(m.record), m.to_space));
       if (!allowed.length) return false;
       let moved = 0;
       this.store.tx(() => {
@@ -461,9 +462,8 @@ export class CF {
   }
 
   /** Who may decide on a proposed memory: an editor or owner of its space (an owner for rules, §8.1), who can also read
-   *  every document it cites (Knowledge Library §9.2, widening). */
-  mayDecide(byUser: string, m: Memory): boolean {
-    const access = new Access(this.store, { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" });
+   *  every document it cites (Knowledge Library §9.2, widening). `access`: a view of the spaces to use again for many. */
+  mayDecide(byUser: string, m: Memory, access = new Access(this.store, { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" })): boolean {
     const role = access.role(byUser, m.space) ?? "";
     if (m.kind === "rule" ? role !== "owner" : !["editor", "owner"].includes(role)) return false;
     return CF.citedDocuments(m).every((d) => { const doc = this.knowledge.document(d); return !doc || !!access.role(byUser, doc.space); });
@@ -506,11 +506,12 @@ export class CF {
 
   /**
    * Confirms or rejects every proposal citing a document that this person may decide on (Knowledge Library §9.5),
-   * except the memory ids in `except`, which are left waiting. Confirming skips rules (they are confirmed one by one).
-   * Returns how many were decided.
+   * except the memory ids in `except`, which are left waiting; with `only`, none but those. Confirming skips rules (they
+   * are confirmed one by one). Returns how many were decided.
    */
-  decideDocument(byUser: string, docId: string, action: "confirm" | "reject", except: string[] = []): number {
-    const waiting = this.proposalsCiting(docId).filter((m) => !except.includes(m.id) && (action === "reject" || m.kind !== "rule"));
+  decideDocument(byUser: string, docId: string, action: "confirm" | "reject", except: string[] = [], only?: string[]): number {
+    const waiting = this.proposalsCiting(docId).filter((m) => !except.includes(m.id) && (!only || only.includes(m.id)) && (action === "reject" || m.kind !== "rule"))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at));
     let n = 0;
     for (const m of waiting) if (action === "confirm" ? this.confirmMemory(byUser, m.id) : this.reject(byUser, m.id)) n++;
     return n;

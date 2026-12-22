@@ -3,6 +3,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { CORE_MIGRATIONS, migrate } from "./migrations.js";
 import type { AnyRecord, Entity, Link, Memory, RecordType, Role, Space, User } from "./types.js";
+import { clock } from "./util.js";
 
 export class Store {
   readonly db: DatabaseSync;
@@ -78,6 +79,9 @@ export class Store {
                 ON CONFLICT (id) DO UPDATE SET space = excluded.space, json = excluded.json WHERE type = excluded.type`)
       .run(r.id, type, r.space, JSON.stringify(r));
     if (!done.changes) throw new Error(`Record ${r.id} is not a ${type}`);
+    // What ended is not moved later by a request from before: nobody would see it on the card that asks (spec §8.1).
+    const until = (r as Memory).valid_to;
+    if (until && new Date(until) <= clock.now()) this.dropMovesOf(r.id);
   }
   get(id: string): AnyRecord | undefined {
     const r = this.db.prepare("SELECT json FROM records WHERE id = ?").get(id) as { json: string } | undefined;
@@ -85,6 +89,7 @@ export class Store {
   }
   delete(id: string) {
     this.db.prepare("DELETE FROM records WHERE id = ?").run(id);
+    this.dropMovesOf(id);
   }
   /** All records of a type in the given spaces. */
   list<T extends AnyRecord>(type: RecordType, spaces: Iterable<string>): T[] {
@@ -124,5 +129,8 @@ export class Store {
   }
   deletePendingMove(id: string) {
     this.db.prepare("DELETE FROM pending_moves WHERE id = ?").run(id);
+  }
+  private dropMovesOf(record: string) {
+    this.db.prepare("DELETE FROM pending_moves WHERE record = ?").run(record);
   }
 }

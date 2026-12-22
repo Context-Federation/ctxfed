@@ -22,6 +22,9 @@ export function recordType(id: string): RecordType {
 /** `widens`: more people would see it. `takes`: others would no longer see it. */
 export type MovePlan = { refuse: string } | { refuse?: undefined; ask: boolean; widens: boolean; takes: boolean };
 
+/** The end date a memory had of its own before an accepted one ended it, for taking that back. */
+const WAS_UNTIL = "dev.contextfederation/was_until";
+
 export class Policy {
   private readonly users: string[];
   private guarding?: Map<string, Memory[]>;
@@ -147,20 +150,24 @@ export class Policy {
       && (!isConfirmedRule(o) || o.space === m.space || !this.shared(o.space)));
   }
 
-  /** A person puts a waiting memory in force: what it replaces ends now (§8.1), and it takes its slot (§4.3.2). */
+  /**
+   * Everything that ends when a person accepts this memory: what it replaces (§8.1), and what holds its slot now, such as
+   * the status it follows (§4.3.2). `there`: the memories of its space, when the caller has them already.
+   */
+  ends(m: Memory, there?: Memory[]): Memory[] {
+    const old = this.replaces(m);
+    if (m.kind !== "status" && m.kind !== "handoff" && !(m.kind === "fact" && m.key)) return old;
+    const same = (x: string[]) => JSON.stringify([...x].sort());
+    return [...old, ...(there ?? this.store.memories([m.space])).filter((o) => o.id !== m.id && !old.some((x) => x.id === o.id) && isCurrent(o) && o.state === "confirmed"
+      && o.kind === m.kind && o.about[0] === m.about[0] && (o.key ?? null) === (m.key ?? null) && same(o.scope) === same(m.scope))];
+  }
+
+  /** A person puts a waiting memory in force: it ends what it replaces, and takes its slot. */
   confirm(m: Memory): void {
-    const now = nowIso(), end = (o: Memory) => this.store.put("memory", { ...o, valid_to: now, updated_at: now });
+    const now = nowIso(), old = this.ends(m);
     this.store.put("memory", { ...m, state: "confirmed", updated_at: now,
       provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: now, user: this.who.user } } });
-    const old = this.replaces(m);
-    old.forEach(end);
-    if (m.kind !== "status" && m.kind !== "handoff" && !(m.kind === "fact" && m.key)) return;
-    const same = (x: string[]) => JSON.stringify([...x].sort());
-    for (const o of this.store.memories([m.space])) {
-      if (o.id === m.id || old.some((x) => x.id === o.id) || !isCurrent(o) || o.state !== "confirmed" || o.kind !== m.kind || o.about[0] !== m.about[0] ||
-          (o.key ?? null) !== (m.key ?? null) || same(o.scope) !== same(m.scope)) continue;
-      end(o);
-    }
+    for (const o of old) this.store.put("memory", { ...o, valid_to: now, updated_at: now, ...(o.valid_to ? { extensions: { ...o.extensions, [WAS_UNTIL]: o.valid_to } } : {}) });
   }
 
   /**
@@ -178,14 +185,17 @@ export class Policy {
     if (ended.some((o) => !this.edits(o.space) || this.retireRecordRefusal(o))) return false;
     const now = nowIso();
     this.store.put("memory", { ...m, state: "proposed", updated_at: now, provenance: { ...m.provenance, confirmed_by: null } });
-    for (const o of ended) this.store.put("memory", { ...o, valid_to: null, updated_at: now });
+    for (const o of ended) {
+      const { [WAS_UNTIL]: until, ...extensions } = o.extensions;
+      this.store.put("memory", { ...o, valid_to: typeof until === "string" ? until : null, updated_at: now, extensions });
+    }
     return true;
   }
 
-  /** Whether this person may confirm a waiting move of `rec` to the space `to`. */
+  /** Whether this person may confirm a waiting move of `rec` to the space `to`. Not of something that ended meanwhile. */
   mayConfirmMove(rec: AnyRecord | undefined, to: string): boolean {
     const dest = this.access.byId.get(to);
-    if (!rec || !dest || !/^(ent|mem|lnk)_/.test(rec.id)) return false;
+    if (!rec || !dest || !/^(ent|mem|lnk)_/.test(rec.id) || !isCurrent(rec)) return false;
     return this.edits(rec.space) && this.edits(to) && this.planMove(rec, dest).refuse === undefined;
   }
 }

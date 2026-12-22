@@ -179,21 +179,23 @@ describe("the review (§9.5)", () => {
       { kind: "fact", text: "Expense API docs live in the README.", about: ["expense-api"], space: "acme", source: cite() },
     ]);
     const review = (await (await fetch(`${base}/api/v1/review`, { headers: { cookie } })).json()) as { proposed: { id: string; citation?: unknown; seen: string }[] };
-    const seen = review.proposed.map((x) => x.seen), first = review.proposed.find((x) => x.id === r.created[0].id)!.seen;
+    const shown = r.created.map(({ id }) => ({ id, seen: review.proposed.find((x) => x.id === id)!.seen })), first = shown[0].seen;
     expect(review.proposed.find((x) => x.id === r.created[0].id)?.citation).toBeTruthy();
     const bad = await post(`/review/${r.created[0].id}`, { action: "confirm", text: "key AKIAIOSFODNN7EXAMPLE", seen: first });
     expect(bad.status).toBe(400);
     expect((await post(`/review/${r.created[0].id}`, { action: "confirm", text: "The platform team reviews deploys.", seen: first })).status).toBe(200);
     expect((cf.store.get(r.created[0].id) as Memory)).toMatchObject({ text: "The platform team reviews deploys.", state: "confirmed" });
-    // Nothing the page didn't show is decided with the rest.
-    expect((await post(`/review/documents/${doc}`, { action: "confirm", seen: [] })).status).toBe(409);
-    expect((cf.store.get(r.created[1].id) as Memory).state).toBe("proposed");
-    const all = await post(`/review/documents/${doc}`, { action: "confirm", except: [r.created[2].id], seen });
-    expect(((await all.json()) as { count: number }).count).toBeGreaterThanOrEqual(1);
-    expect((cf.store.get(r.created[1].id) as Memory).state).toBe("confirmed");
-    expect((cf.store.get(r.created[2].id) as Memory).state).toBe("proposed");
-    expect((await post(`/review/documents/${doc}`, { action: "reject", seen })).status).toBe(200);
-    expect((await post(`/review/documents/${doc}`, { action: "reject", seen })).status).toBe(404);
+    // Exactly what the page listed is decided: nothing when one of them changed or was answered since.
+    const state = (i: number) => (cf.store.get(r.created[i].id) as Memory | undefined)?.state;
+    expect((await post(`/review/documents/${doc}`, { action: "confirm", items: [{ ...shown[1], seen: "other" }, shown[2]] })).status).toBe(409);
+    expect((await post(`/review/documents/${doc}`, { action: "confirm", items: shown })).status).toBe(409);   // the first is answered
+    expect([state(1), state(2)]).toEqual(["proposed", "proposed"]);
+    expect(await (await post(`/review/documents/${doc}`, { action: "confirm", items: [shown[1]] })).json()).toEqual({ ok: true, count: 1 });
+    expect([state(1), state(2)]).toEqual(["confirmed", "proposed"]);
+    expect((await post(`/review/documents/${doc}`, { action: "reject", items: [shown[2]] })).status).toBe(200);
+    expect(state(2)).toBeUndefined();
+    expect((await post(`/review/documents/${doc}`, { action: "reject", items: [shown[2]] })).status).toBe(404);
+    expect((await post(`/review/documents/${doc}`, { action: "confirm" })).status).toBe(404);
   });
 });
 

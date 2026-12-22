@@ -68,8 +68,9 @@ export function oneEdit(a: string, b: string): boolean {
 }
 
 /** How alike two texts are, 0 to 1: shared words over all words (Jaccard), after folding and stemming. */
-export function similarity(a: string, b: string): number {
-  const x = new Set(tokens(a)), y = new Set(tokens(b));
+export const similarity = (a: string, b: string) => overlap(new Set(tokens(a)), new Set(tokens(b)));
+/** The same for words that were taken apart before: for comparing one text with many. */
+export function overlap(x: Set<string>, y: Set<string>): number {
   if (!x.size || !y.size) return 0;
   let both = 0;
   for (const t of x) if (y.has(t)) both++;

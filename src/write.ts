@@ -407,7 +407,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     if (dup && person && !proposed && (dup.state === "proposed" || (it.supersedes && it.supersedes !== dup.id))) {
       const old = it.supersedes ? replaced(it.supersedes, it.kind, space) : undefined;
       if (dup.state === "proposed") {
-        for (const o of policy.replaces(dup)) report.ended.push({ id: o.id, reason: "superseded" });
+        for (const o of policy.ends(dup)) report.ended.push({ id: o.id, reason: "superseded" });
         policy.confirm(dup);
         if (old) old.memory = store.get(old.memory.id) as Memory;     // may just have ended
       }

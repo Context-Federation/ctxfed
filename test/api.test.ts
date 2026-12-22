@@ -215,7 +215,8 @@ describe("security review", () => {
     expect(ask).toMatchObject({ to: "team", by: null, more: { count: 1, names: ["Rob Diaz"] }, invited: 0 });
     expect(ask.items).toHaveLength(2);
     expect((await api(rob, `/review/${group}`, { method: "POST", body: { action: "confirm", seen: ask.seen } })).status).toBe(404);
-    expect((await api(sarah, `/review/${group}`, { method: "POST", body: { action: "confirm", seen: ask.seen, except: [ask.items[0].move] } })).body).toEqual({ ok: true });
+    expect((await api(sarah, `/review/${group}`, { method: "POST", body: { action: "confirm", seen: ask.seen, except: [ask.items[0].move] } })).body)
+      .toMatchObject({ ok: true, moved: { to: "team", moved: 1, memories: 1, stay: 1, stays: [{ id: ask.items[0].id }], undo: [{ ids: [ask.items[1].id], move_to: "~" }] } });
     const after = (await api(sarah, "/context")).body.memories.filter((m: { id: string }) => ids.includes(m.id)).map((m: { space: string }) => m.space).sort();
     expect(after).toEqual(["team", "~"]);
     const dossier = await api(sarah, `/dossier?topic=${encodeURIComponent("space:team")}`);

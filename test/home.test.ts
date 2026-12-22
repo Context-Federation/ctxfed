@@ -24,14 +24,14 @@ async function world() {
   server.on("request", createHostedApp(cf, { baseUrl: new URL(base) }).app);
   close.push(() => server.close());
   const signed: Record<string, { cookie: string; csrf: string }> = {};
-  const api = async (user: string, path: string, body?: unknown) => {
+  const api = async (user: string, path: string, body?: unknown, method = "POST") => {
     const s = signed[user] ??= await (async () => {
       const r = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ user, password: PW, return: "/" }).toString() });
       const cookie = r.headers.get("set-cookie")!.split(";")[0];
       return { cookie, csrf: ((await (await fetch(`${base}/api/v1/me`, { headers: { cookie } })).json()) as { csrf: string }).csrf };
     })();
     const r = await fetch(`${base}/api/v1${path}`, body === undefined ? { headers: { cookie: s.cookie } }
-      : { method: "POST", headers: { cookie: s.cookie, "x-csrf-token": s.csrf, "content-type": "application/json" }, body: JSON.stringify(body) });
+      : { method, headers: { cookie: s.cookie, "x-csrf-token": s.csrf, "content-type": "application/json" }, body: JSON.stringify(body) });
     return { status: r.status, body: await r.json() as any };
   };
   const tool = async (user: string, memory: Record<string, unknown>) => {
@@ -39,9 +39,10 @@ async function world() {
     const r = (await cf.callTool(conn, "remember", { memories: [memory] })).structuredContent as { created: { id: string }[] };
     return r.created[0].id;
   };
+  const call = (user: string, name: string, args: Record<string, unknown>) => cf.callTool({ user, granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" }, name, args);
   const at = (id: string) => cf.store.get(id) as Memory | undefined;
   const waiting = async (user: string, id: string) => (await api(user, "/review")).body.proposed.find((p: { id: string }) => p.id === id);
-  return { cf, api, tool, at, waiting };
+  return { cf, api, tool, call, at, waiting };
 }
 
 describe("an answer counts for what the page showed (§8.1)", () => {
@@ -76,6 +77,102 @@ describe("an answer counts for what the page showed (§8.1)", () => {
     expect(again.more.names).toEqual(["Nina Berg", "Rob Diaz"]);
     expect((await api("sarah", "/review/mov_1", { action: "confirm", seen: again.seen })).status).toBe(200);
     expect(at(id)!.space).toBe(space);
+  });
+});
+
+describe("a move that waits, when something changed meanwhile (§8.1)", () => {
+  const asked = async () => {
+    const w = await world(), ids: string[] = [];
+    for (const text of ["The launch is in May.", "Ada earns more than Bo.", "Payroll runs on the 25th."]) ids.push(await w.tool("sarah", { kind: "fact", text }));
+    await w.call("sarah", "remember", { bulk: [{ select: { ids }, max: 3, move_to: "novapay" }] });
+    const ask = async () => (await w.api("sarah", "/review")).body.moves[0], space = w.cf.store.spaces().find((s) => s.slug === "novapay")!.id;
+    return { ...w, ids, ask, space };
+  };
+
+  it("never moves a memory that has ended since: not one the tool ended, nor the old version of one edited in the app", async () => {
+    const { api, call, at, ids, ask, space, cf } = await asked();
+    expect((await ask()).items).toHaveLength(3);
+    await call("sarah", "forget", { ref: ids[1], mode: "end" });
+    const edit = await api("sarah", "/context?id=" + ids[2]);
+    expect(edit.body.memories[0]).toMatchObject({ move_to: "novapay", move_ask: (await ask()).id });
+    await call("sarah", "remember", { memories: [{ kind: "fact", text: "Payroll runs on the 28th.", supersedes: ids[2] }] });
+    const now = await ask();
+    expect(now.items.map((x: { id: string }) => x.id)).toEqual([ids[0]]);
+    expect(cf.store.pendingMoves()).toHaveLength(1);
+    expect((await api("sarah", `/review/${now.id}`, { action: "confirm", seen: now.seen })).body).toMatchObject({ ok: true, moved: { moved: 1, stay: 0 } });
+    expect(ids.map((id) => at(id)!.space === space)).toEqual([true, false, false]);
+  });
+
+  it("asks nothing when all of it has ended or is deleted", async () => {
+    const { api, call, ids, ask } = await asked();
+    for (const [i, ref] of ids.entries()) await call("sarah", "forget", { ref, mode: i < 2 ? "end" : "delete" });
+    expect(await ask()).toBeUndefined();
+    expect((await api("sarah", "/me")).body.counts).toMatchObject({ decisions: 0, waiting: { moves: 0 } });
+  });
+
+  it("says who stops seeing it, also on its way to Personal, and asks again when that changes", async () => {
+    const { cf, api, tool, call, at } = await world();
+    const id = await tool("sarah", { kind: "fact", text: "The launch is in May.", space: "novapay" });
+    await call("sarah", "remember", { bulk: [{ select: { ids: [id] }, max: 1, move_to: "~" }] });
+    const ask = async () => (await api("sarah", "/review")).body.moves[0], first = await ask();
+    expect(first).toMatchObject({ to: "~", fewer: { count: 1, names: ["Rob Diaz"] }, more: { count: 0 }, items: [{ from: "novapay" }] });
+    addMember(cf, "novapay", "nina", "reader");
+    expect((await api("sarah", `/review/${first.id}`, { action: "confirm", seen: first.seen })).status).toBe(409);
+    const again = await ask();
+    expect(again.fewer.names).toEqual(["Nina Berg", "Rob Diaz"]);
+    const { moved } = (await api("sarah", `/review/${again.id}`, { action: "confirm", seen: again.seen })).body;
+    expect(moved).toMatchObject({ to: "~", moved: 1, undo: [{ ids: [id], move_to: "novapay" }] });
+    expect((await api("sarah", "/bulk", { ...moved.undo[0], confirm: true })).body).toMatchObject({ moved: 1 });
+    expect(cf.store.spaces().find((s) => s.id === at(id)!.space)!.slug).toBe("novapay");
+  });
+});
+
+describe("what accepting ends, and who asks", () => {
+  it("names the status that ends, and changes nothing when another one took its place since", async () => {
+    const { cf, api, tool, at, waiting } = await world();
+    const about = async (text: string) => tool("rob", { kind: "status", text, space: "novapay", about: ["me"] });
+    const now = await about("Rob is on call."), next = await about("Rob is away.");
+    cf.store.put("memory", { ...at(now)!, state: "confirmed", valid_to: "2099-01-01T00:00:00.000Z" });
+    cf.store.put("memory", { ...at(next)!, state: "proposed", supersedes: null });
+    const shown = await waiting("sarah", next);
+    expect(shown.replaces).toEqual([{ id: now, text: "Rob is on call." }]);
+    cf.store.put("memory", { ...at(now)!, text: "Rob is on call until Friday." });
+    expect((await api("sarah", `/review/${next}`, { action: "confirm", seen: shown.seen })).status).toBe(409);
+    await api("sarah", `/review/${next}`, { action: "confirm", seen: (await waiting("sarah", next)).seen });
+    expect(Date.parse(at(now)!.valid_to!)).toBeLessThanOrEqual(Date.now());
+    // Taking it back gives the old one the end date it had.
+    expect((await api("sarah", `/review/${next}`, { action: "undo" })).status).toBe(200);
+    expect(at(now)).toMatchObject({ valid_to: "2099-01-01T00:00:00.000Z", extensions: {} });
+  });
+
+  it("a suggestion with an end date can be answered until then, and the date is part of what was shown", async () => {
+    const { cf, api, tool, at, waiting } = await world();
+    const id = await tool("rob", { kind: "rule", text: "No deploys in the freeze.", space: "novapay" });
+    cf.store.put("memory", { ...at(id)!, valid_to: "2099-01-01T00:00:00.000Z" });
+    const shown = await waiting("sarah", id);
+    expect(shown.until).toBe("2099-01-01T00:00:00.000Z");
+    cf.store.put("memory", { ...at(id)!, valid_to: "2100-01-01T00:00:00.000Z" });
+    expect((await api("sarah", `/review/${id}`, { action: "confirm", seen: shown.seen })).status).toBe(409);
+    cf.store.put("memory", { ...at(id)!, valid_to: "2020-01-01T00:00:00.000Z" });
+    expect(await waiting("sarah", id)).toBeUndefined();
+    expect((await api("sarah", "/me")).body.counts.decisions).toBe(0);
+  });
+
+  it("says whose AI tool proposed it to a shared space, lists the oldest first, and gives one by its id", async () => {
+    const { cf, api, tool, at } = await world();
+    const a = await tool("rob", { kind: "rule", text: "Two people review payments.", space: "novapay" }), b = await tool("sarah", { kind: "rule", text: "Never deploy on Fridays." });
+    cf.store.put("memory", { ...at(a)!, created_at: "2026-01-02T00:00:00.000Z" }); cf.store.put("memory", { ...at(b)!, created_at: "2026-01-01T00:00:00.000Z" });
+    expect((await api("sarah", "/review")).body.proposed.map((p: { id: string; by: string }) => [p.id, p.by])).toEqual([[b, "claude.ai"], [a, "Rob Diaz, with claude.ai"]]);
+    expect((await api("sarah", `/review?id=${a}`)).body).toMatchObject({ proposed: [{ id: a }], moves: [] });
+    expect((await api("rob", `/review?id=${a}`)).body.proposed).toEqual([]);
+  });
+
+  it("a waiting memory is accepted only where the page says so: saving it like any other is refused", async () => {
+    const { api, tool, at } = await world();
+    const id = await tool("rob", { kind: "rule", text: "Two people review payments.", space: "novapay" });
+    expect((await api("sarah", `/memories/${id}`, { kind: "rule", text: "Two people review payments.", about: [], scope: [] }, "PATCH")).body.error).toBe("waiting");
+    expect((await api("sarah", "/context")).body.memories.map((m: { id: string }) => m.id)).toEqual([id]);
+    expect(at(id)!.state).toBe("proposed");
   });
 });
 
@@ -141,7 +238,10 @@ describe("Home's data", () => {
     const a = await tool("sarah", { kind: "fact", text: "The launch is in May." }), b = await tool("sarah", { kind: "fact", text: "Ada runs payroll." });
     const to = cf.store.spaces().find((s) => s.slug === "novapay")!.id;
     for (const [i, record] of [a, b].entries()) cf.store.addPendingMove({ id: `mov_${i}`, record, to_space: to, by_user: "sarah", created_at: "2026-12-01T00:00:00.000Z", review_group: "rvg_1" });
-    expect((await api("sarah", "/me")).body.counts).toMatchObject({ decisions: 2, waiting: { rules: 1, moves: 2 } });
+    expect((await api("sarah", "/me")).body).toMatchObject({ counts: { decisions: 2, waiting: { rules: 1, moves: 2 } }, documents_in: null });
+    const source = cf.knowledge.uploadSource(to, "sarah");
+    await cf.knowledge.sync(source.id, [{ item_id: "deploy.md", title: "Deploy", mime: "text/markdown", version: "1", text: "# Deploy\n\nHow we deploy." }], { by: "sarah" });
+    expect((await api("sarah", "/me")).body).toMatchObject({ counts: { documents: 1 }, documents_in: "novapay" });
   });
 });
 

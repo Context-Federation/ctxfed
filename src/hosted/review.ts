@@ -9,7 +9,8 @@ import { isConfirmedRule, type AnyRecord, type Connection, type Memory } from ".
 import { spacesForUser } from "./accounts.js";
 import { displayName } from "./signin.js";
 import { resolveCitation } from "../knowledge/tools.js";
-import { similarity } from "../text.js";
+import { overlap, tokens } from "../text.js";
+import { isCurrent } from "../util.js";
 import { NEAR_DUPLICATE } from "../write.js";
 
 /** What the sign-out button calls the signed-in person: their email, or their name. */
@@ -34,14 +35,15 @@ export function clientLabel(cf: CF, client: string): string {
   try { return /^https?:\/\//.test(client) ? new URL(client).host : client; } catch { return client; }
 }
 
-/** Who wrote something, for the person looking: the server's own name for its drafts (Knowledge Library §9.1), somebody
- *  else's name when they wrote it in the web app, else the tool. */
+/** Who wrote something, for the person looking: the server's own name for its drafts (Knowledge Library §9.1), the tool,
+ *  and in a shared space whose tool it was when it isn't theirs: "Rob Diaz, with Claude". */
 export function writerLabel(cf: CF, access: Access, r: Pick<AnyRecord, "provenance" | "space">): string {
   const a = r.provenance.actor;
   if (a.kind === "system") return a.name ?? "this server";
   const by = clientLabel(cf, a.client ?? a.kind);
-  if (by !== "you" || a.user === access.conn.user || access.byId.get(r.space)?.kind !== "shared") return by;
-  return (a.user && cf.store.user(a.user)?.label) || "someone";
+  if (a.user === access.conn.user || access.byId.get(r.space)?.kind !== "shared" || (!a.user && by !== "you")) return by;
+  const name = (a.user && cf.store.user(a.user)?.label) || "someone";
+  return by === "you" || a.kind !== "agent" ? name : `${name}, with ${by}`;
 }
 
 const PASSAGE_CHARS = 1500;
@@ -51,7 +53,7 @@ const PASSAGE_CHARS = 1500;
  * it is now (and whether it changed since), a confirmed memory it may duplicate, and whether confirming it lets more
  * people see what the document says.
  */
-function proposalContext(cf: CF, access: Access, m: Memory) {
+function proposalContext(cf: CF, access: Access, m: Memory, users: string[], alike: (m: Memory) => Memory | undefined) {
   const src = m.provenance.sources.find((x) => x.kind === "document" && typeof x.id === "string") as
     (Memory["provenance"]["sources"][number] & { chunk?: string; hash?: string; quote?: string }) | undefined;
   const out: Record<string, unknown> = {};
@@ -67,13 +69,11 @@ function proposalContext(cf: CF, access: Access, m: Memory) {
       out.citation = { document: { id: doc.id, title: doc.title, url: doc.source.url ?? null, space: access.path(doc.space), source_kind: doc.source.kind },
         anchor: r.chunk?.anchor ?? anchor, passage: text && text.length > PASSAGE_CHARS ? `${text.slice(0, PASSAGE_CHARS)}…` : text,
         heading_path: r.chunk?.heading_path ?? [], status: r.status };
-      const users = cf.store.users().map((u) => u.id);
       const readers = access.audience(doc.space, users);
       out.widening = [...access.audience(m.space, users)].some((u) => !readers.has(u));
     }
   }
-  const near = cf.store.memories([m.space]).find((o) => o.id !== m.id && o.state === "confirmed" && !o.valid_to && o.kind === m.kind &&
-    o.about[0] === m.about[0] && similarity(o.text, m.text) >= NEAR_DUPLICATE);
+  const near = alike(m);
   out.possible_duplicate = near ? { id: near.id, text: near.text } : null;
   out.about = m.about[0] === cf.store.user(access.conn.user)?.me ? null : access.label(m.about[0]);   // about the reader: nothing to say
   return out;
@@ -83,21 +83,21 @@ function proposalContext(cf: CF, access: Access, m: Memory) {
  *  it does. Different when any of it changed since. */
 const seenOf = (m: Memory, shown: unknown[]) => createHash("sha256").update(JSON.stringify([m.id, m.kind, m.text, m.detail ?? null, m.space, m.about, m.scope, m.key ?? null, shown])).digest("base64url");
 
-export function pendingFor(cf: CF, user: string) {
-  const conn = webConnection(cf, user);
-  const access = new Access(cf.store, conn);
-  const policy = new Policy(cf.store, access, { user, person: true });
-  const proposed = cf.store.memories(access.readable)
-    .filter((m: Memory) => m.state === "proposed" && !m.valid_to && cf.mayDecide(user, m))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((m) => {
-      // What accepting it ends: the memory it would replace.
-      const replaces = policy.replaces(m).filter((o) => o.state === "confirmed").map((o) => ({ id: o.id, text: o.text }));
-      const context = proposalContext(cf, access, m);
-      return { id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: m.created_at,
-               replaces, ...context, seen: seenOf(m, [replaces, context.widening ?? null]) };
-    });
-  const moves = cf.store.pendingMoves().flatMap((mv) => {
+/** One person's view of their spaces at one moment, to ask several of the questions below with. */
+export function reviewer(cf: CF, user: string) {
+  const conn = webConnection(cf, user), access = new Access(cf.store, conn), users = cf.store.userIds();
+  return { user, conn, access, users, policy: new Policy(cf.store, access, { user, person: true }, users) };
+}
+type Reviewer = ReturnType<typeof reviewer>;
+
+/** The suggestions this person can accept, the oldest first: a new one never pushes in front of the one being read. */
+export const waitingMemories = (cf: CF, v: Reviewer): Memory[] => cf.store.memories(v.access.readable)
+  .filter((m) => m.state === "proposed" && isCurrent(m) && cf.mayDecide(v.user, m, v.access))
+  .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+
+/** The moves this person can confirm. */
+export function waitingMoves(cf: CF, { user, access, policy }: Reviewer) {
+  return cf.store.pendingMoves().flatMap((mv) => {
     const rec = cf.store.get(mv.record);
     if (!rec || !policy.mayConfirmMove(rec, mv.to_space)) return [];
     const plan = policy.planMove(rec, access.byId.get(mv.to_space)!);
@@ -110,5 +110,22 @@ export function pendingFor(cf: CF, user: string) {
               ...(isConfirmedRule(rec) && access.byId.get(mv.to_space)?.kind === "shared" && access.role(user, mv.to_space) !== "owner" ? { then_owner: true } : {}),
               ...(mv.review_group ? { group: mv.review_group } : {}) }];
   });
-  return { proposed, moves, conn };
+}
+
+/** Everything that waits, with what the page shows next to it. `only`: one suggestion by its id. For how many there are,
+ *  the two above are enough and much quicker. */
+export function pendingFor(cf: CF, user: string, only?: string) {
+  const v = reviewer(cf, user), { access, policy } = v;
+  const inSpace = new Map<string, Memory[]>(), words = new Map<string, Set<string>>();
+  const there = (space: string) => { let ms = inSpace.get(space); if (!ms) inSpace.set(space, ms = cf.store.memories([space])); return ms; };
+  const wordsOf = (m: Memory) => { let w = words.get(m.id); if (!w) words.set(m.id, w = new Set(tokens(m.text))); return w; };
+  const alike = (m: Memory) => there(m.space).find((o) => o.id !== m.id && o.state === "confirmed" && !o.valid_to && o.kind === m.kind && o.about[0] === m.about[0] && overlap(wordsOf(o), wordsOf(m)) >= NEAR_DUPLICATE);
+  const proposed = waitingMemories(cf, v).filter((m) => !only || m.id === only).map((m) => {
+    // What accepting it ends: what it would replace, and what holds its place now.
+    const replaces = policy.ends(m, there(m.space)).map((o) => ({ id: o.id, text: o.text }));
+    const context = proposalContext(cf, access, m, v.users, alike);
+    return { id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: m.created_at, until: m.valid_to ?? null,
+             replaces, ...context, seen: seenOf(m, [m.valid_to ?? null, replaces, context.widening ?? null]) };
+  });
+  return { proposed, moves: only ? [] : waitingMoves(cf, v), conn: v.conn };
 }

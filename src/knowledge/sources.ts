@@ -388,16 +388,23 @@ export class Sources {
       if (e instanceof CFError) return fail(e.code, e.message);
       throw e;
     }
+    const abort = new AbortController();                             // from here on, deleting the owner's account stops it
+    this.running.set(id, abort);
+    try { return await this.read(src, p, owner, abort); } finally { this.running.delete(id); }
+  }
+
+  private async read(src: KnowledgeSource, p: SourceProfile, owner: string, abort: AbortController): Promise<RunReport> {
+    const k = this.cf.knowledge, id = src.id;
+    const fail = (code: string, message: string, state?: KnowledgeSource["state"]) => this.record(src, { code, message }, state);
     let secret: string | undefined;
     if (src.credential) {
       secret = await this.opts.credentials.get(src.credential.id, p.target(src.config));
+      if (abort.signal.reason === OWNER_LEFT) return fail("credential_owner_left", OWNER_LEFT, "paused");
       if (!secret) return fail("source_auth", "The saved credential can't be read any more (the server key changed, or it was removed). Reconnect the source.", "error");
     }
 
     const env = (k.cursor(id) ?? {}) as { p?: unknown; full_at?: string };
     const full = !env.full_at || p.fullEveryDays === 0 || Date.now() - Date.parse(env.full_at) >= p.fullEveryDays * 86_400_000;
-    const abort = new AbortController();
-    this.running.set(id, abort);
     const timer = setTimeout(() => abort.abort(), (this.opts.maxRunMinutes ?? 20) * 60_000);
     timer.unref();
     let committed: unknown, didCommit = false, complete = false;
@@ -420,7 +427,7 @@ export class Sources {
     let report: RunReport;
     try {
       report = await k.sync(id, items(), { by: owner, fullListing: () => full && complete && !incomplete.length, errors: incomplete });
-    } finally { clearTimeout(timer); this.running.delete(id); }
+    } finally { clearTimeout(timer); }
     // The account whose credential this run used was deleted meanwhile: the source stays paused, saying why.
     if (abort.signal.reason === OWNER_LEFT) { k.ownerLeft(id); return report; }
     if (complete && didCommit) k.setCursor(id, { p: committed, full_at: full && !incomplete.length ? report.finished_at : env.full_at });

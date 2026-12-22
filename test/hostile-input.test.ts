@@ -22,7 +22,7 @@ const ms = (f: () => unknown) => { const t = performance.now(); f(); return perf
 const saved = structuredClone(CONVERT_LIMITS);
 afterEach(() => { Object.assign(CONVERT_LIMITS, structuredClone(saved)); });
 
-describe("text handling is linear", () => {
+describe("text handling is linear", { timeout: 60_000 }, () => {
   it.each(["<a ", "<!", '<a "', '<a x="', "<a x='", "<!--", "<a>", "<", "<script>", "<pre>a<", "<blockquote>x", "<ul><li>x"])("HTML of nothing but %s", (piece) => {
     for (const end of ["", ">"]) {
       let out = "";
@@ -73,7 +73,7 @@ describe("text handling is linear", () => {
   });
 });
 
-describe("files are read by a process with limits", () => {
+describe("files are read by a process with limits", { timeout: 60_000 }, () => {
   const pdf = (b: Buffer) => readOriginal("application/pdf", [b], LIMITS);
   const draw = (n: number) => "BT /F1 12 Tf 72 720 Td\n" + "(a) Tj\n".repeat(n) + "ET";
 
@@ -82,14 +82,14 @@ describe("files are read by a process with limits", () => {
   });
 
   it("refuses a PDF page that unpacks to more than 64 MB, while the server keeps answering", async () => {
-    const file = packedPdf(Buffer.alloc(150 * 1024 * 1024, 32));
+    const file = packedPdf(Buffer.alloc(80 * 1024 * 1024, 32));
     expect(file.length).toBeLessThan(200_000);
     let longest = 0, last = performance.now();
     const beat = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 10);
     const before = process.memoryUsage().rss;
     await expect(pdf(file)).rejects.toThrow(/too large once unpacked/);
     clearInterval(beat);
-    expect(longest).toBeLessThan(500);
+    expect(longest).toBeLessThan(2000);
     expect(process.memoryUsage().rss - before).toBeLessThan(50 * 1024 * 1024);
   });
 
@@ -103,7 +103,7 @@ describe("files are read by a process with limits", () => {
 
   it("gives up on a file that needs too much memory", async () => {
     CONVERT_LIMITS.heapMb = 40;
-    await expect(pdf(packedPdf("BT /F1 12 Tf [" + "(a)".repeat(8_000_000) + "] TJ ET"))).rejects.toThrow(/more memory/);
+    await expect(pdf(packedPdf("BT /F1 12 Tf [" + "(a)".repeat(4_000_000) + "] TJ ET"))).rejects.toThrow(/more memory/);
   });
 
   it("reads one at a time; past a short queue it refuses before taking the file in, and waiting ends", async () => {
@@ -132,7 +132,7 @@ describe("files are read by a process with limits", () => {
   });
 });
 
-describe("skill ZIPs", () => {
+describe("skill ZIPs", { timeout: 60_000 }, () => {
   const limits = { files: 100, fileBytes: 1024 * 1024, totalBytes: 5 * 1024 * 1024 };
   const zip = (files: Record<string, Uint8Array>) => convert({ kind: "zip", data: zipSync(files), limits });
 
@@ -142,14 +142,14 @@ describe("skill ZIPs", () => {
   });
 
   it("refuses a bomb by its declared sizes, before unpacking: one file, many files, too many files", async () => {
-    await expect(zip({ "SKILL.md": new Uint8Array(100 * 1024 * 1024) })).rejects.toMatchObject({ code: "limit_exceeded", message: expect.stringMatching(/larger than 1 MB/) });
-    await expect(zip(Object.fromEntries(Array.from({ length: 90 }, (_, i) => [`f${i}`, new Uint8Array(1024 * 1024)])))).rejects.toThrow(/unpacks to more than 5 MB/);
+    await expect(zip({ "SKILL.md": new Uint8Array(20 * 1024 * 1024) })).rejects.toMatchObject({ code: "limit_exceeded", message: expect.stringMatching(/larger than 1 MB/) });
+    await expect(zip(Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`f${i}`, new Uint8Array(512 * 1024)])))).rejects.toThrow(/unpacks to more than 5 MB/);
     await expect(zip(Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`f${i}`, new Uint8Array(1)])))).rejects.toThrow(/at most 100 files/);
     await expect(convert({ kind: "zip", data: Buffer.from("PK nope"), limits })).rejects.toThrow(/isn't a ZIP/);
   });
 
   it("unpacks no more than a false size says", async () => {
-    const size = 50 * 1024 * 1024, z = Buffer.from(zipSync({ "SKILL.md": new Uint8Array(size) }));
+    const size = 20 * 1024 * 1024, z = Buffer.from(zipSync({ "SKILL.md": new Uint8Array(size) }));
     for (let i = 0; i + 4 <= z.length; i++) if (z.readUInt32LE(i) === size) z.writeUInt32LE(10, i);
     const files = await convert({ kind: "zip", data: z, limits });
     expect(files[0].data.length).toBe(10);

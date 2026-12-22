@@ -256,6 +256,23 @@ test("joining a space offers the same, and says whose rules come along", async (
   await page.context().close();
 });
 
+test("a move that hides something from an AI tool leads to letting the tool use that space, and Undo stays", async ({ app, world }) => {
+  await connect(app, world.base);
+  await app.goto(`${world.base}/app/context`);
+  await app.getByText("Prefers Go for backend services.").click();
+  await app.getByRole("dialog", { name: "Edit" }).getByRole("button", { name: "Move…" }).click();
+  await expect(app.locator("[data-move-facts]")).toContainText("Claude will stop seeing it until you let it use novapay.");
+  await app.getByRole("button", { name: "Move this memory to novapay" }).click();
+  const said = app.locator("[data-messages]");
+  await expect(said).toContainText("1 memory is now in novapay. Claude can't see novapay yet.");
+  await said.getByRole("link", { name: "Let it use novapay" }).click();
+  await expect(app.getByRole("button", { name: "Let Claude use novapay" })).toBeInViewport();
+  await app.getByRole("button", { name: "Let Claude use novapay" }).click();
+  await expect(app.getByText("Claude can use novapay now.")).toBeVisible();
+  await expect(said.getByRole("button", { name: "Undo" })).toBeVisible();
+  expect(world.hosted.provider.listConnections("sarah")[0].granted).toContain("novapay");
+});
+
 test("set up a computer once, for its context and its chats", async ({ app, world }) => {
   await app.goto(`${world.base}/claude-code`);                                                 // the address the server and the website use
   await expect(app).toHaveURL(/\/app\/connections#claude-code$/);

@@ -94,8 +94,9 @@ export interface HostedOptions {
   allowInsecureIssuer?: boolean;
 }
 
-class SignupCapped extends Error {
-  constructor(message = "We're letting a limited number of people in each day, and today's places are taken. Please try again tomorrow.") { super(message); }
+/** No account now, and why, in words for the person. */
+class SignupRefused extends Error {
+  constructor(message = "We're letting a limited number of people in each day, and today's places are taken. Please try again tomorrow.", readonly status = 429) { super(message); }
 }
 
 /** A path with ids and other variable parts masked, so logs and counters group by route. */
@@ -320,7 +321,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
       const noAccount = opts.noAccountMessage ?? (`There is no account for ${result.identity.email ?? "this account"} on this server. Ask its admin for an invite.`);
       if ("returnTo" in result.target) {
         let user: string | undefined;
-        try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupCapped)) throw e; res.status(429).type("html").send(webLogin(result.target.returnTo, e.message)); return; }
+        try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupRefused)) throw e; res.status(e.status).type("html").send(webLogin(result.target.returnTo, e.message)); return; }
         if (!user) { res.status(403).type("html").send(webLogin(result.target.returnTo, noAccount)); return; }
         sessions.start(res, user);
         res.redirect(302, result.target.returnTo);
@@ -329,7 +330,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
       const txn = browserTxn(req, result.target.txn);
       if (!txn) { res.status(400).type("html").send(expired); return; }
       let user: string | undefined;
-      try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupCapped)) throw e; res.status(429).type("html").send(login(txn, e.message)); return; }
+      try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupRefused)) throw e; res.status(e.status).type("html").send(login(txn, e.message)); return; }
       if (!user) { res.status(403).type("html").send(login(txn, noAccount)); return; }
       txn.user = user; txn.signed_in = true;
       provider.saveTxn(txn);
@@ -360,19 +361,21 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     const byInvite = allowed || !invites || !id.email || !id.emailVerified ? undefined : invitedSignup(cf, id.email, invites.perOwner);
     if (byInvite === "full") {
       log("WARNING", "sign-up refused: this owner's invitations opened their share of accounts", { event: "signup_invites_full", issuer: id.issuer });
-      throw new SignupCapped("You're invited, but the person who invited you has brought in as many new people as this server allows for now. Ask them to talk to its admin, or try again in a few weeks.");
+      throw new SignupRefused("You're invited, but the person who invited you has brought in as many new people as this server allows for now. Ask them to talk to its admin, or try again in a few weeks.");
     }
+    if (byInvite === "known") throw new SignupRefused("You already have an account here with this address. Sign in the way you did before, and the invitation is waiting there.", 403);
+    if (byInvite === "old") throw new SignupRefused("Your invitation is more than 30 days old, so it no longer opens an account. Ask the person who invited you to invite you again.", 403);
     if (!allowed && !byInvite) { log("INFO", "sign-in refused: no account", { event: "signin_refused", issuer: id.issuer }); return undefined; }
     if ((byPolicy || byInvite) && signupsToday() >= (opts.maxSignupsPerDay ?? 100)) {
       log("WARNING", "sign-up refused: daily cap reached", { event: "signup_capped", issuer: id.issuer });
-      throw new SignupCapped();
+      throw new SignupRefused();
     }
     const user = newUserId();
     addUser(cf, user, id.name ?? id.email ?? user);
     if (byInvite) countInvitedSignup(cf, user, byInvite.by);
     linkIdentity(cf, user, id);
+    count(cf.store.db, "signup", id.issuer);            // before anything that takes time: the next one must see it
     await opts.onSignup?.(user, id);
-    count(cf.store.db, "signup", id.issuer);
     log("INFO", "sign-up", { event: "signup", user, issuer: id.issuer });
     return user;
   }

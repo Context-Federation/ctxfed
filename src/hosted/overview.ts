@@ -13,6 +13,7 @@ import type { SourceView } from "../knowledge/sources.js";
 import { confirmedOf, proposedOf, skillRecords, versions } from "../skills/store.js";
 import { CFError, type Entity, type Link, type Memory, type Role } from "../types.js";
 import { searchHits } from "../search.js";
+import { byPlace, spaceWords } from "../names.js";
 import { fold } from "../text.js";
 import { clock, isCurrent } from "../util.js";
 import { membershipsInside, pendingSpaceInvites, spacesForUser } from "./accounts.js";
@@ -73,7 +74,7 @@ function familyOf(meId: string, links: Link[]): Set<string> {
 
 /**
  * Personal items that look as if they belong in a shared space (Company brain design §2.2, step 2), for its owners:
- * things in their personal space whose name matches the space's name (or its parents'), what is saved about them or
+ * things in their personal space whose name matches the space's name, what is saved about them or
  * linked to them, and what a search on the space's name finds there (`weak`: it only mentions the name). Only a suggestion: nothing moves until the
  * owner picks items and moves them. Left out: items with a move already waiting, the person themselves and memories
  * mainly about them, and their family with everything about them.
@@ -93,16 +94,16 @@ export function moveSuggestions(cf: CF, user: string, path: string) {
   const memories = (cf.store.memories(personal) as Memory[]).filter((m) => isCurrent(m) && !m.about.some((a, i) => family.has(a) && (i === 0 || a !== meId)) && !waiting.has(m.id));
   const byId = new Map<string, Entity>([...entities].map((e) => [e.id, e]));
 
-  // Names to look for: this space's slug and name, and its parents' (a company's sub-space is about the company too).
-  const names = new Set<string>();
-  for (const id of access.chain(space.id)) { const s = access.byId.get(id)!; names.add(fold(s.slug)); names.add(fold(s.name)); }
+  // Names to look for: this space's own. What looks like the space around it is offered there: an inner space is often for
+  // fewer people, and "the whole company" in it would be a mistake.
+  const names = new Set([fold(space.slug), fold(space.name)]);
   const norm = (t: string) => fold(t).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const matches = (e: Entity) => [e.label, ...(e.aliases ?? [])].some((l) => { const w = ` ${norm(l)} `; return [...names].some((n) => n && w.includes(` ${norm(n)} `)); });
 
   const reasons = new Map<string, string>(), weak = new Set<string>();
   const add = (id: string, why: string) => { if (!reasons.has(id)) reasons.set(id, why); };
   const named = entities.filter(matches);
-  for (const e of named) add(e.id, `Named like ${space.name}`);
+  for (const e of named) add(e.id, `Named like ${spaceWords(space)}`);
   const namedIds = new Set(named.map((e) => e.id));
   // One hop: things linked to a matching entity (a project of the company, a person who works there).
   for (const l of links) {
@@ -142,13 +143,14 @@ export function spaceOverview(cf: CF, user: string, path: string) {
   // Everyone with a role on the space, their own or from a parent. Emails, invitations and where else they are: owners only.
   const all = cf.store.members(), direct = new Map(all.filter((m) => m.space === space.id).map((m) => [m.user, m.role]));
   const parent = space.parent && access.readable.has(space.parent) ? space.parent : null;
-  const rank = (r: Role) => ["owner", "editor", "reader"].indexOf(r);
-  const members = !shared ? [] : cf.store.users().map((u) => ({ u, r: direct.get(u.id) ?? access.role(u.id, space.id) })).filter((x) => !!x.r)
-    .map(({ u, r }) => ({ user: u.id, label: u.label, role: r as Role, you: u.id === user, inherited: !direct.has(u.id),
+  const members = !shared ? [] : cf.store.users().map((u) => ({ u, r: access.role(u.id, space.id) })).filter((x) => !!x.r)
+    // `role`: what they can do here, whatever gives it to them. `direct`: what was set here, which can be less.
+    .map(({ u, r }) => ({ user: u.id, label: u.label, role: r as Role, direct: direct.get(u.id) ?? null, you: u.id === user, inherited: !direct.has(u.id),
       // Through the space it is in: removing them here alone doesn't stop them seeing it.
-      through: (own || u.id === user) && space.inherit_members && parent && access.role(u.id, parent) ? access.path(parent) : null,
+      through: (own || u.id === user) && space.inherit_members && parent && access.role(u.id, parent) ? { name: access.called(parent), role: access.role(u.id, parent)! } : null,
       ...(own ? { email: primaryEmail(cf, u.id) ?? null, also_in: membershipsInside(access, space.id, u.id, all) } : {}) }))
-    .sort((a, b) => Number(b.you) - Number(a.you) || rank(a.role) - rank(b.role) || a.label.localeCompare(b.label));
+    // By name, so that nobody changes places when what they can do changes.
+    .sort((a, b) => Number(b.you) - Number(a.you) || a.label.localeCompare(b.label) || a.user.localeCompare(b.user));
   const invites = shared && own ? pendingSpaceInvites(cf, p).map((i) => ({ email: i.email, role: i.role })) : [];
 
   // What it knows: people, projects and things with what is saved about each, the fullest first.
@@ -164,14 +166,17 @@ export function spaceOverview(cf: CF, user: string, path: string) {
   const things = entities.map((e) => ({ id: e.id, label: e.label, type: e.type, memories: aboutIt.get(e.id)?.length ?? 0, stale: stale(e.id), at: e.updated_at }))
     .sort((a, b) => b.memories - a.memories || b.at.localeCompare(a.at) || a.label.localeCompare(b.label)).slice(0, THINGS).map(({ at: _at, ...t }) => t);
 
-  // Where things stand: what the space-focused brief picks (the same data agents get), statuses and next steps first.
+  // Where things stand: what the space-focused brief picks (the same data agents get), statuses and next steps first. The
+  // brief says a project's status and next step in one line, so its next step is added here, right after its status.
   const brief = contextBrief(cf.ctx(conn), { focus: `space:${p}`, max_tokens: 4000 });
   const readableNames = new Map((cf.store.entities(access.readable) as Entity[]).filter((e) => isCurrent(e)).map((e) => [e.id, e.label]));
   const standing = (brief.sections.find((x) => x.name === "focus")?.items ?? []).filter((i) => ["status", "handoff", "decision"].includes(i.kind ?? "")).flatMap((i) => {
     const m = cf.store.get(i.id) as Memory | undefined;
-    if (!m) return [];
+    const next = m?.kind === "status" ? (aboutIt.get(m.about[0]) ?? []).filter((x) => x.kind === "handoff" && x.about[0] === m.about[0]).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] : undefined;
+    return [m, next].filter((x): x is Memory => !!x);
+  }).map((m) => {
     const about = m.about[0] && readableNames.has(m.about[0]) && m.about[0] !== meId ? { id: m.about[0], label: readableNames.get(m.about[0])! } : null;
-    return [{ id: m.id, kind: m.kind, text: m.text, about, by: label(m.provenance.actor.user), updated_at: m.updated_at, stale: m.kind === "status" && m.updated_at < staleBefore }];
+    return { id: m.id, kind: m.kind, text: m.text, about, by: label(m.provenance.actor.user), updated_at: m.updated_at, stale: m.kind === "status" && m.updated_at < staleBefore };
   }).sort((a, b) => Number(a.kind === "decision") - Number(b.kind === "decision"));
 
   const waiting = waitingIn(p, pendingFor(cf, user), skillsForReview(cf, user));
@@ -197,10 +202,12 @@ export function spaceOverview(cf: CF, user: string, path: string) {
         last_run: s.last_run ? { finished_at: s.last_run.finished_at, outcome: s.last_run.outcome, errors: s.last_run.errors.slice(0, 3) } : null })) } };
   }
 
-  const inside = tree.filter((id) => id !== space.id).map((id) => ({ path: access.path(id), name: access.byId.get(id)!.name, description: access.byId.get(id)!.description ?? "" }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+  const inside = tree.filter((id) => id !== space.id).map((id) => { const s = access.byId.get(id)!; return { path: access.path(id), name: spaceWords(s), description: s.description ?? "", restricted: s.kind === "shared" && !s.inherit_members }; })
+    .sort((a, b) => byPlace(a.path, b.path));
   return {
-    space: { path: p, name: space.name, description: space.description ?? "", personal: !shared, restricted: shared && !space.inherit_members, parent: parent ? access.path(parent) : null, created_at: space.created_at },
+    space: { path: p, name: spaceWords(space), description: space.description ?? "", personal: !shared, restricted: shared && !space.inherit_members, parent: parent ? access.path(parent) : null,
+             // The space around it, in words, also when this person isn't in it.
+             outer: space.parent ? (parent ? spaceWords : (s: { slug: string }) => s.slug)(access.byId.get(space.parent)!) : null, created_at: space.created_at },
     you: { role, can_edit: own, can_write: access.writable.has(space.id) },
     members, invites, sub_spaces: inside, standing, things, review: { items: waiting.slice(0, 10), total: waiting.length }, knowledge, skills,
     // Every record they can see in it: what an owner reads before deleting it.

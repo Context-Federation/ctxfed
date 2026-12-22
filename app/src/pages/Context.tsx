@@ -1,6 +1,6 @@
 import { ChevronRight, ListChecks, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem } from "../api";
 import { DockBar, useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
@@ -15,7 +15,10 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const q = params.get("q") ?? "", kind = params.get("kind") ?? "", space = params.get("space") ?? "", about = params.get("about") ?? "";
   const [data, setData] = useState<{ memories: MemoryItem[]; entities: EntityItem[] } | null>(null);
   const [failed, setFailed] = useState("");
-  const { setNotice } = useMessages();
+  const { setNotice, say } = useMessages(), navigate = useNavigate();
+  // Opened from a shared space's page to add something there: that is where it is saved, and where they go back to.
+  const [into, setInto] = useState(params.get("add") && me.spaces.some((s) => s.path === space && s.writable) ? space : "~");
+  const back = () => { setEditing(null); if (!into.startsWith("~")) navigate(`/spaces/${into}`, { replace: true }); else setInto("~"); };
   const [editing, setEditing] = useState<MemoryItem | "new" | null>(params.get("add") ? "new" : null);
   const [search, setSearch] = useState(q);
   // Selecting many items to move or tag at once (spec §5.4.4.1).
@@ -40,7 +43,10 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   // Saving makes a new version: the focus goes to its row, once the list shows it.
   const saved = useRef("");
   useLayoutEffect(() => { const row = saved.current && document.getElementById(`m-${saved.current}`); if (row) { saved.current = ""; row.focus({ preventScroll: true }); } }, [data]);
-  const done = (msg: string, id?: string) => { saved.current = id ?? ""; setNotice(msg); setEditing(null); load(); onChange(); };
+  const done = (msg: string, id?: string, where = "~") => {
+    if (!into.startsWith("~") && editing === "new") { back(); say({ text: msg, link: { to: `/context?space=${encodeURIComponent(where)}`, label: "See it" } }); onChange(); return; }
+    saved.current = id ?? ""; setNotice(msg); setEditing(null); load(); onChange();
+  };
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const n = new Set(cur); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; });
   const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
 
@@ -153,7 +159,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
         all={data.memories.filter((m) => m.writable).map((m) => m.id)} onAll={(ids) => pick(ids, true)} onClear={() => setSelected(new Set())}
         onMove={() => setMoving([...selected])} onDone={(msg) => { setNotice(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
 
-      <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} defaultSpace={params.get("add") && me.spaces.some((s) => s.path === space && s.writable) ? space : "~"} onClose={() => setEditing(null)} onDone={done} onMove={(id) => setMoving([id])} />
+      <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} defaultSpace={into} onClose={editing === "new" ? back : () => setEditing(null)} onDone={done} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => { setEditing(null); stopSelecting(); }} />
     </div>
   );
@@ -202,7 +208,7 @@ function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { ent
   );
 }
 
-function Editor({ me, item, entities, defaultAbout, defaultSpace, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; defaultSpace: string; onClose: () => void; onDone: (msg: string, id?: string) => void; onMove: (id: string) => void }) {
+function Editor({ me, item, entities, defaultAbout, defaultSpace, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; defaultSpace: string; onClose: () => void; onDone: (msg: string, id?: string, where?: string) => void; onMove: (id: string) => void }) {
   const isNew = item === "new";
   const m = isNew ? null : item;
   const [text, setText] = useState("");
@@ -215,11 +221,12 @@ function Editor({ me, item, entities, defaultAbout, defaultSpace, onClose, onDon
   const [aboutIds, setAboutIds] = useState<string[]>([]);
   const [splitting, setSplitting] = useState<{ text: string; about: string }[] | null>(null);
   const [history, setHistory] = useState<{ id: string; text: string; from: string; created_at: string; ended_at: string | null }[] | null>(null);
-  const DRAFT = "cf-draft-new";
+  // Each space keeps its own unfinished words: what was begun for yourself never waits in a panel other people's space opens.
+  const DRAFT = defaultSpace === "~" ? "cf-draft-new" : `cf-draft-new:${defaultSpace}`;
   useEffect(() => {
     let draft: { text?: string; kind?: Kind } = {};
     if (isNew) { try { draft = JSON.parse(localStorage.getItem(DRAFT) ?? "{}"); } catch { /* no draft */ } }
-    setText(m?.text ?? draft.text ?? ""); setKind(m?.kind ?? draft.kind ?? "preference"); setSpace(m?.space ?? defaultSpace); setError(""); setTouched(false);
+    setText(m?.text ?? draft.text ?? ""); setKind(m?.kind ?? draft.kind ?? (defaultSpace === "~" ? "preference" : "fact")); setSpace(m?.space ?? defaultSpace); setError(""); setTouched(false);
     setAboutIds(m ? m.about.map((a) => a.id) : defaultAbout ? [defaultAbout] : []); setSplitting(null); setHistory(null);
   }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new entry survives closing the panel or reloading, until it's added.
@@ -228,10 +235,10 @@ function Editor({ me, item, entities, defaultAbout, defaultSpace, onClose, onDon
 
   const run = async <T,>(f: () => Promise<T>, msg: string | ((r: T) => string)) => {
     setBusy(true); setError("");
-    try { const r = await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { const r = await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id, space); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const save = () => isNew
-    ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. It isn't in force yet: an owner of ${spaceName(space)} confirms rules there first.` : "Added. Your AI tools see it from their next conversation.")
+    ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. It isn't in force yet: an owner of ${spaceName(space)} confirms rules there first.` : others ? `Added to ${others}.` : "Added. Your AI tools see it from their next conversation.")
     : run(() => api.edit(m!.id, { text, kind, about: aboutIds }), (r) => r.state === "proposed" && m!.state === "confirmed"
       ? `Saved as a suggestion. The current rule stays in force until an owner of ${spaceName(m!.space)} confirms yours.` : "Saved. The old version is kept in its history.");
   const readOnly = !!m && !m.writable;
@@ -255,8 +262,8 @@ function Editor({ me, item, entities, defaultAbout, defaultSpace, onClose, onDon
             aria-invalid={touched && empty} aria-describedby="ed-text-help"
             className={`mt-2 w-full rounded-md border bg-sheet px-3 py-2 font-serif text-[17px] leading-snug ${touched && empty ? "border-danger" : "border-rule"}`} />
           <p id="ed-text-help" className={`mt-1 text-[13px] ${touched && empty ? "text-danger" : "text-graphite"}`}>{touched && empty
-            ? "Write what your AI tools should know, e.g. \"Prefers aisle seats on short flights.\""
-            : "Write it so it makes sense on its own, e.g. \"Prefers aisle seats on short flights.\""}</p>
+            ? "Write what your AI tools should know."
+            : `Write it so it makes sense on its own, e.g. "${others ? "Deploys go out on Tuesdays." : "Prefers aisle seats on short flights."}"`}</p>
         </div>
         <About entities={entities} value={aboutIds} onChange={setAboutIds} readOnly={readOnly} />
         {m && !readOnly ? (

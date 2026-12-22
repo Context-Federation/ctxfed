@@ -66,7 +66,7 @@ describe("space overview", () => {
 
     const rob = (await api("rob", overview)).body;
     expect(rob.you).toMatchObject({ role: "editor", can_edit: false, can_write: true });
-    expect(rob.members.map((m: { label: string; role: string }) => `${m.label}:${m.role}`)).toEqual(["Rob Diaz:editor", "Sarah Chen:owner", "Mia Park:reader"]);
+    expect(rob.members.map((m: { label: string; role: string }) => `${m.label}:${m.role}`)).toEqual(["Rob Diaz:editor", "Mia Park:reader", "Sarah Chen:owner"]);     // you first, then by name
     // Addresses, invitations and who is where else are for the people who manage it.
     expect(rob.members.every((m: object) => !("email" in m) && !("also_in" in m))).toBe(true);
     expect(rob.invites).toEqual([]);
@@ -92,6 +92,31 @@ describe("space overview", () => {
     expect(o.things.map((t: { label: string; type: string; memories: number; stale: boolean }) => [t.label, t.type, t.memories, t.stale]).sort()).toEqual([["Checkout", "project", 1, false], ["Payouts", "project", 1, true], ["Stripe", "organization", 1, false]]);
     // Homelab is in Sarah's personal space: Rob sees neither it nor the link to it.
     expect(JSON.stringify(o)).not.toMatch(/Homelab|Acquisition/);
+    close();
+  });
+
+  it("gives a project's next step its own line, right after its status, and says how many of your tools read the space", async () => {
+    const { cf, api, close } = await setup();
+    const payouts = cf.store.entities(cf.store.spaces().map((s) => s.id)).find((e) => e.label === "Payouts")!.id;
+    await cf.callTool(conn("rob", ["novapay"]), "remember", { memories: [{ kind: "handoff", text: "Call the bank on Monday.", about: [payouts], space: "novapay" }] });
+    const o = (await api("rob", overview)).body, texts = o.standing.map((s: { text: string }) => s.text);
+    expect(texts.indexOf("Call the bank on Monday.")).toBe(texts.indexOf("Payouts are blocked on the bank.") + 1);
+    expect(o.standing.filter((s: { kind: string }) => s.kind === "handoff")).toHaveLength(1);
+    expect(o.standing.at(-1).kind).toBe("decision");
+    expect(o.tools).toBe(0);
+    close();
+  });
+
+  it("shows what somebody can really do, and where it comes from, when the space around it gives them more", async () => {
+    const { cf, api, close } = await setup();
+    createSharedSpace(cf, { path: "novapay/family", owner: "sarah" });
+    addMember(cf, "novapay/family", "rob", "reader");
+    const rob = async () => (await api("sarah", "/spaces/novapay%2Ffamily/overview")).body.members.find((m: { user: string }) => m.user === "rob");
+    expect(await rob()).toMatchObject({ role: "editor", direct: "reader", inherited: false, through: { name: "novapay", role: "editor" } });
+    const set = async (role: string) => (await api("sarah", "/spaces/novapay%2Ffamily/members/rob", { method: "PUT", body: { role } })).body.message;
+    expect(await set("reader")).toBe("Rob Diaz can still add and edit in family, through novapay.");
+    expect(await set("owner")).toBe("Rob Diaz is an owner of family now.");
+    expect((await api("sarah", "/spaces/novapay/members/mia", { method: "PUT", body: { role: "editor" } })).body.message).toBe("Mia Park can add and edit in novapay now.");
     close();
   });
 
@@ -204,6 +229,9 @@ describe("spaces inside a space, the list of spaces and moving personal items", 
     expect((await api("rob", "/spaces/novapay/move-suggestions")).status).toBe(403);
     expect((await api("eve", "/spaces/novapay/move-suggestions")).status).toBe(404);
     expect((await api("sarah", "/spaces/~/move-suggestions")).status).toBe(400);
+    // A space inside it is for its own subject: what looks like the space around it is offered there, not here.
+    createSharedSpace(cf, { path: "novapay/garden", owner: "sarah" });
+    expect((await api("sarah", "/spaces/novapay%2Fgarden/move-suggestions")).body.items.map((i: { text: string }) => i.text).sort()).toEqual(["Garden", "The company picnic is in June.", "The garden needs new soil."]);
     // Nothing has moved. Without the person's confirmation, the bulk move waits in Review as one group.
     const ids = r.body.items.map((i: { id: string }) => i.id);
     expect(ids.every((id: string) => cf.store.get(id)!.space === cf.store.user("sarah")!.root_space)).toBe(true);

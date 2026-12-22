@@ -28,12 +28,43 @@ test("a name, two addresses and one button: the space is there, and says what to
   await expect(app.getByText("2 invited, none joined yet. We don't send emails.")).toBeVisible();
   await app.getByRole("button", { name: "Copy invitation" }).click();
   expect(await app.evaluate(() => navigator.clipboard.readText())).toBe(`I've shared Apollo Labs with you on Context Federation. Sign in at ${world.base} with this email address and press Join.`);
-  await expect(app.getByText("2 invited, none joined yet", { exact: true })).toBeVisible();
+  await expect(app.getByText("Copied. Now paste it in a message to them.", { exact: true }).first()).toBeVisible();
+  await expect(app.getByText("Send this to tom@example.com and ada@example.com")).toBeVisible();      // still says to whom
   expect(shared(world)).toEqual(["apollo-labs", "novapay"]);
   expect(invites(world)).toEqual([{ email: "ada@example.com", role: "editor" }, { email: "tom@example.com", role: "editor" }]);
   // It stays until somebody joins, also on another day.
   await app.goto(`${world.base}/app/spaces/apollo-labs`);
   await expect(app.getByText("2 invited, none joined yet", { exact: true })).toBeVisible();
+  await expect(app.getByText("tom@example.com and ada@example.com")).toBeVisible();
+});
+
+test("Back after creating goes to where they came from, and an unfinished form is still there", async ({ app, world }) => {
+  await app.goto(`${world.base}/app/spaces`);
+  await app.getByRole("link", { name: "New space" }).click();
+  await app.getByLabel("Name", { exact: true }).fill("Choir");
+  await app.getByLabel(/Who should be in it/).fill("tom@example.com");
+  await app.reload();
+  await expect(app.getByLabel("Name", { exact: true })).toHaveValue("Choir");
+  await app.getByRole("button", { name: "Create Choir and invite 1 person" }).click();
+  await expect(app.getByText("Choir is ready.")).toBeVisible();
+  await app.goBack();
+  await expect(app).toHaveURL(/\/app\/spaces$/);
+  await app.getByRole("link", { name: "New space" }).click();
+  await expect(app.getByLabel("Name", { exact: true })).toHaveValue("");
+});
+
+test("addresses pasted from a mail app are read, and only the ones that work are counted", async ({ app, world }) => {
+  await app.goto(`${world.base}/app/share`);
+  await app.getByLabel("Name", { exact: true }).fill("Choir");
+  const who = app.getByLabel(/Who should be in it/);
+  await who.fill('"Vega, Ana" <ana@example.com>, Tom <tom@example.com>\nrob@example,com');
+  await app.getByRole("button", { name: "Create Choir and invite 2 people" }).click();
+  await expect(app.getByText('Check "rob@example,com": an email address looks like name@example.com.')).toBeVisible();
+  expect(shared(world)).toEqual(["novapay"]);
+  await who.fill('"Vega, Ana" <ana@example.com>, Tom <tom@example.com>');
+  await app.getByRole("button", { name: "Create Choir and invite 2 people" }).click();
+  await expect(app).toHaveURL(/\/app\/spaces\/choir$/);
+  expect(invites(world)).toEqual([{ email: "ana@example.com", role: "editor" }, { email: "tom@example.com", role: "editor" }]);
 });
 
 test("a taken name keeps what was typed and offers a free one; nothing is made in between", async ({ app, world }) => {
@@ -42,13 +73,23 @@ test("a taken name keeps what was typed and offers a free one; nothing is made i
   await app.getByLabel("Name", { exact: true }).fill("NovaPay");
   await app.getByLabel(/Who should be in it/).fill("tom@example.com");
   await app.getByRole("button", { name: "Create NovaPay and invite 1 person" }).click();
-  const short = app.getByLabel("Short name");
+  const short = app.getByRole("textbox", { name: "Short name" });
   await expect(short).toBeFocused(); await expect(short).toHaveValue("novapay-2");
   await expect(app.getByText("The short name novapay is taken.", { exact: false })).toBeVisible();
   expect(shared(world)).toEqual(["novapay"]); expect(invites(world)).toEqual([]);
   await app.getByRole("button", { name: "Create NovaPay and invite 1 person" }).click();
   await expect(app).toHaveURL(/\/app\/spaces\/novapay-2$/);
+  await expect(app.getByRole("heading", { level: 1 })).toHaveText("NovaPay (novapay-2)");             // two with the same name can be told apart
   expect(invites(world)).toEqual([{ email: "tom@example.com", role: "editor" }]);
+  // The free one went with the first name: another name makes its own.
+  await app.goto(`${world.base}/app/share`);
+  await app.getByLabel("Name", { exact: true }).fill("Nova Pay!"); await app.getByLabel("Name", { exact: true }).fill("NovaPay");
+  await app.getByRole("button", { name: "Create NovaPay" }).click();
+  await expect(short).toHaveValue("novapay-3");
+  await app.getByLabel("Name", { exact: true }).fill("Choir");
+  await expect(app.getByText("Short name: choir")).toBeVisible();
+  await app.getByRole("button", { name: "Create Choir" }).click();
+  await expect(app).toHaveURL(/\/app\/spaces\/choir$/);
 });
 
 test("a wrong address stops all of it and is named; areas are off until ticked", async ({ app, world }) => {
@@ -57,7 +98,7 @@ test("a wrong address stops all of it and is named; areas are off until ticked",
   const who = app.getByLabel(/Who should be in it/);
   await who.fill("ana@example.com\nnot-an-email");
   await app.getByRole("button", { name: /^Create Queri/ }).click();
-  await expect(app.getByText("Check not-an-email: an email address looks like name@example.com.")).toBeVisible();
+  await expect(app.getByText('Check "not-an-email": an email address looks like name@example.com.')).toBeVisible();
   await expect(who).toBeFocused();
   expect(shared(world)).toEqual(["novapay"]);
   await who.fill("ana@example.com");

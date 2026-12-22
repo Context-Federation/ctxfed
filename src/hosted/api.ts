@@ -9,6 +9,7 @@ import type { CF } from "../cf.js";
 import { CFError, type Connection, type Entity, type Memory } from "../types.js";
 import { isCurrent } from "../util.js";
 import { spacesForUser } from "./accounts.js";
+import { grantsFor } from "./grants.js";
 import { mountSettingsApi, type SettingsApiOptions } from "./api-settings.js";
 import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
@@ -116,7 +117,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
         return { connected: conns.length, setup_done: conns.filter((c) => !!c.last_read_at || c.untracked).length, saved_from_tools: fromTools,
                  devices: opts.library ? opts.library.devices(user).length : null };
       })(),
-      spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, name: s.name, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
+      spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, name: s.path.startsWith("~") ? s.name : access.called(access.byPath(s.path)!.id), writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
       features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false,
     });
   });
@@ -406,7 +407,9 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   // One space at a glance (the space overview page) and its description (owners).
   router.get("/spaces/:path/overview", (req, res) => {
     try {
-      res.json(spaceOverview(cf, me(res), String(req.params.path)));
+      const o = spaceOverview(cf, me(res), String(req.params.path)), g = grantsFor(cf, me(res));
+      // Whether any of their AI tools gets this space: the page says what those read.
+      res.json({ ...o, tools: toolsOf(me(res)).filter((t) => g.canRead(t.granted, o.space.path)).length });
     } catch (e) {
       if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : 400, e.message, e.code);
       throw e;

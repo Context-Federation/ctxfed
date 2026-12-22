@@ -4,6 +4,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from "react-route
 import { api, ApiError, kindName, type Me, type MoveSuggestion, type SpaceOverview } from "../api";
 import { ActionMenu } from "../components/ActionMenu";
 import { CopyInvitation } from "../components/Invitation";
+import { giveBack, useGivesBack } from "../components/focus";
 import { LetTools } from "../components/LetTools";
 import { Markdown } from "../components/Markdown";
 import { useChanges, useMessages } from "../components/Messages";
@@ -16,6 +17,8 @@ import { mainLink, whoIsIn } from "./Spaces";
 
 const enc = encodeURIComponent;
 const NEW_FOR = 14 * 86_400_000, SHOWN = 4;
+/** Two or three of them, or two and how many more. */
+const who = (xs: string[]) => list(xs.length > 3 ? [...xs.slice(0, 2), plural(xs.length - 2, "other")] : xs);
 const box = "rounded-md border border-rule bg-sheet";
 const linkCls = "text-iris underline underline-offset-2";
 const tapLink = `inline-flex min-h-11 min-w-11 items-center ${linkCls} sm:min-h-8`;
@@ -29,7 +32,7 @@ function Ago({ iso }: { iso: string }) {
 
 const Block = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => (
   <section id={id} aria-labelledby={`${id}-h`} className="mt-8 scroll-mt-6"><h2 id={`${id}-h`} className="text-[17px] font-semibold">{title}</h2><div className="mt-2">{children}</div></section>);
-const Old = () => <span className="shrink-0 rounded-full bg-k-decision/10 px-2 py-0.5 text-[12px] font-medium text-k-decision">Needs an update</span>;
+const Old = () => <span className="shrink-0 rounded-full bg-k-decision/15 px-2 py-0.5 text-[12px] font-medium text-ink">Needs an update</span>;
 
 /** A row that opens into a list on this page. */
 const Fold = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => (
@@ -85,14 +88,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
     el?.scrollIntoView();
   }, [loaded, hash]);
 
-  if (error && !d) return (
-    <div className="max-w-[60ch]">
-      <h1 className="text-[28px] font-semibold tracking-tight">{error.status === 404 ? "Space not found" : "We couldn't load this space"}</h1>
-      <p className="mt-2 break-words text-graphite">{error.status === 404 ? `There's no space called ${path} that you can see. It may have been deleted, or you may have left it.` : error.message}</p>
-      <div className="mt-6 flex flex-wrap items-center gap-4">
-        {error.status !== 404 ? <Button variant="primary" onClick={() => { setError(null); void load(); }}>Try again</Button> : null}
-        <Link to="/spaces" className={error.status === 404 ? mainLink : tapLink}>Go to Spaces</Link></div>
-    </div>);
+  if (error && !d) return <Failed error={error} path={path} retry={() => { setError(null); void load(); }} />;
   if (!d) return <div aria-busy aria-label="Loading the space"><div className="h-9 w-56 rounded bg-sheet" /><div className="mt-3 h-12 rounded-md bg-sheet" /><div className="mt-8 h-40 rounded-md bg-sheet" /></div>;
 
   const { space, you } = d, name = space.name, own = you.can_edit, k = d.knowledge;
@@ -105,8 +101,8 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
   const left = moves?.total ?? 0, moved = movedIn.some((id) => !moves?.items.some((i) => i.id === id));
   const step = { invite: waitingFor.length ? !sent && created : isNew && !others.length, move: isNew && !moved && left > 0 };
   const inviteRow = waitingFor.length
-    ? <StepRow key="invite" data-step="invite" title={created && !sent ? `Send this to ${list(waitingFor.length > 3 ? [...waitingFor.slice(0, 2).map((i) => i.email), `${waitingFor.length - 2} others`] : waitingFor.map((i) => i.email))}` : `${waitingFor.length} invited, none joined yet`}
-        note={created && !sent ? `${waitingFor.length} invited, none joined yet. We don't send emails.` : undefined}><CopyInvitation name={name} primary={step.invite} onCopied={() => setSent(true)} /></StepRow>
+    ? <StepRow key="invite" data-step="invite" title={created ? `Send this to ${who(waitingFor.map((i) => i.email))}` : `${waitingFor.length} invited, none joined yet`}
+        note={sent ? "Copied. Now paste it in a message to them." : created ? `${waitingFor.length} invited, none joined yet. We don't send emails.` : who(waitingFor.map((i) => i.email))}><CopyInvitation name={name} primary={step.invite} onCopied={() => setSent(true)} /></StepRow>
     : step.invite ? <StepRow key="invite" data-step="invite" title="Invite people"><Button variant={step.move ? "quiet" : "primary"} onClick={() => { setPeople(true); focusInvite(); }}>Invite</Button></StepRow> : null;
   const moveRow = isNew && (left || moved)
     ? <StepRow key="move" data-step="move" done={moved} title={moved ? "You moved things in" : "Move in what you already know"}>
@@ -121,30 +117,30 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
   return (
     <div>
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-[13px] text-graphite"><Link to="/spaces" className={tapLink}>Spaces</Link>
-        {space.parent ? <><span aria-hidden>/</span><Link to={`/spaces/${space.parent}`} className={`${tapLink} min-w-0 break-words`}>{space.parent}</Link></> : null}</nav>
-      <div className="flex items-start justify-between gap-3">
-        <h1 className="min-w-0 break-words text-[28px] font-semibold leading-tight tracking-tight">{name}</h1>
-        <div className="flex shrink-0 gap-2">
+        {space.parent ? <><span aria-hidden>/</span><Link to={`/spaces/${space.parent}`} className={`${tapLink} min-w-0 break-words`}>{space.outer}</Link></> : null}</nav>
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+        <h1 className="min-w-0 max-w-full break-words text-[28px] font-semibold leading-tight tracking-tight">{name}</h1>
+        <div className="relative ml-auto flex shrink-0 gap-2">
           <ActionMenu label="Add" icon={<Plus size={16} aria-hidden />} items={[
             you.can_write && { label: "A memory", to: `/context?space=${enc(path)}&add=1` },
             you.can_write && (k.available ? { label: "Documents", to: `/knowledge?space=${enc(path)}` } : { label: "Documents", note: plan, ...(me.features.includes("plan") ? { to: "/billing" } : { run: () => setNotice(k.message) }) }),
             you.can_write && (own ? { label: "Move things here", run: () => setPicking(true) } : { label: "Move things here", to: "/context?space=~" })]} />
           <ActionMenu label="More" items={[
-            own && { label: space.description ? "Edit description" : "Add a description", run: () => setDescribing(true) },
+            own && { label: space.description ? "Edit description" : "Add a description", run: (b) => { more.current = b; setDescribing(true); } },
             { label: "Map", to: `/map?space=${enc(path)}` }, { label: "History", to: `/timeline?space=${enc(path)}` },
             own && { label: "New space inside", to: `/share?in=${enc(path)}` },
             canLeave && { label: "Leave…", run: (b) => { more.current = b; setAsking("leave"); } },
             own && !self?.inherited && { label: "Delete…", danger: true, run: (b) => { more.current = b; setAsking("delete"); } }]} />
         </div>
       </div>
-      {describing ? <Describe d={d} onDone={(m) => { setDescribing(false); if (m) { setNotice(m); void changed(); } }} /> : space.description ? <p className="mt-1 max-w-[65ch] break-words text-graphite">{space.description}</p> : null}
-      {name.toLowerCase() !== slug ? <p className="mt-1 break-words text-[13px] text-graphite">Your AI tools call it {space.path}.</p> : null}
+      {describing ? <Describe d={d} onDone={(m) => { setDescribing(false); giveBack(more.current); if (m) { setNotice(m); void changed(); } }} /> : space.description ? <p className="mt-1 max-w-[65ch] break-words text-graphite">{space.description}</p> : null}
+      {name.toLowerCase() !== slug && !name.endsWith(`(${space.path})`) ? <p className="mt-1 break-words text-[13px] text-graphite">Your AI tools call it {space.path}.</p> : null}
 
       <div id="people" className="mt-3 flex items-center gap-2">
         <button type="button" onClick={() => setPeople(true)} className={`group flex min-h-12 min-w-0 flex-1 items-center justify-between gap-3 px-4 py-2 text-left ${box} hover:border-graphite`}>
           <span className="min-w-0"><span className="sr-only">People: </span><span className="block break-words text-[15px]">{whoIsIn(others.map((m) => m.label).sort((a, b) => a.localeCompare(b)), others.length, d.invites.length)}</span>
-            {self?.through && self.inherited && own ? <span className="block text-[13px] text-graphite">You manage this through {self.through}</span> : !own ? <span className="block text-[13px] text-graphite">{you.role === "editor" ? "You can read, add and edit" : "You can read"}</span> : null}
-            {space.restricted ? <span className="flex items-center gap-1 text-[13px] text-graphite"><Lock size={13} aria-hidden />Not everyone in {space.path.slice(0, space.path.lastIndexOf("/"))} sees it</span> : null}</span>
+            {self?.through && self.inherited && own ? <span className="block text-[13px] text-graphite">You manage this through {self.through.name}</span> : !own ? <span className="block text-[13px] text-graphite">{you.role === "editor" ? "You can read, add and edit" : "You can read"}</span> : null}
+            {space.restricted ? <span className="flex items-center gap-1 text-[13px] text-graphite"><Lock size={13} aria-hidden />Not everyone in {space.outer} sees it</span> : null}</span>
           <ChevronRight size={18} aria-hidden className="shrink-0 text-graphite group-hover:text-ink" /></button>
         {own && inviteRow === null ? <Button className="min-h-12 shrink-0 sm:min-h-12" onClick={() => { setPeople(true); focusInvite(); }}>Invite</Button> : null}
       </div>
@@ -156,7 +152,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
       {created ? <h2 className="mt-6 text-[17px] font-semibold">{name} is ready.</h2> : null}
       <div className={`${created ? "mt-2" : "mt-3"} divide-y divide-rule ${box} empty:hidden`} data-first-steps>
         {waitingFor.length ? <>{inviteRow}{moveRow}</> : <>{moveRow}{inviteRow}</>}
-        <LetTools id="let-tools" space={path} name={name} always={isNew || joined} focus={joined} main={(isNew || joined) && !step.invite && !step.move} onDone={onChange} /></div>
+        <LetTools id="let-tools" space={path} name={name} always={isNew || joined} focus={joined} main={(isNew || joined) && !step.invite && !step.move} onDone={() => void changed()} /></div>
 
       {d.standing.length ? <Block id="standing" title="Where things stand"><Standing d={d} /></Block> : null}
 
@@ -176,23 +172,36 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
             <Link to={`/knowledge?space=${enc(s.space)}`} aria-label={`Look at ${s.name}`} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-end underline underline-offset-2">Look</Link></li>))}</ul> : null}
         {d.skills.length ? <Fold id="skills" title={`Skills (${d.skills.length})`}>{d.skills.map((s) => <li key={s.id}><Link to={`/skills/${s.id}`} className="flex min-h-11 flex-wrap items-center gap-x-2 px-4 text-[15px] text-iris hover:bg-paper/60">{s.name}
           {s.confirmed ? null : <span className="text-[13px] text-graphite">not accepted yet</span>}</Link></li>)}</Fold> : null}
-        {d.sub_spaces.length ? <Fold id="inside" title={`Spaces inside (${d.sub_spaces.length})`}>{d.sub_spaces.map((s) => <li key={s.path}><Link to={`/spaces/${s.path}`} className="block min-h-11 px-4 py-2 hover:bg-paper/60"><span className="block break-words text-[15px] text-iris">{s.path.slice(path.length + 1).includes("/") ? s.path.slice(path.length + 1) : s.name}</span>
+        {d.sub_spaces.length ? <Fold id="inside" title={`Spaces inside (${d.sub_spaces.length})`}>{d.sub_spaces.map((s) => <li key={s.path}><Link to={`/spaces/${s.path}`} className="block min-h-11 py-2 pr-4 hover:bg-paper/60" style={{ paddingLeft: `${1 + 1.25 * d.sub_spaces.filter((x) => s.path.startsWith(`${x.path}/`)).length}rem` }}>
+          <span className="flex items-center gap-1.5 text-[15px] text-iris"><span className="min-w-0 break-words">{s.name}</span>{s.restricted ? <><Lock size={14} aria-hidden className="shrink-0 text-graphite" /><span className="sr-only">(only some members)</span></> : null}</span>
           {s.description ? <span className="block break-words text-[13px] text-graphite">{s.description}</span> : null}</Link></li>)}</Fold> : null}
       </div>
-      <Brief path={path} name={name} />
+      <Brief path={path} name={name} tools={d.tools} />
 
       <PeopleSheet d={d} open={people} onClose={() => setPeople(false)} onChange={changed} />
       <MoveIn name={name} items={moves?.items ?? []} total={moves?.total ?? 0} open={picking} onClose={() => setPicking(false)} onPick={(ids) => { setPicking(false); setMoving(ids); }} />
       <MoveSheet ids={moving} to={path} onClose={() => setMoving(null)} onMoved={() => setMovedIn((x) => [...x, ...(moving ?? [])])} />
       <Confirm open={asking === "leave"} onOpenChange={(v) => { if (!v) setAsking(null); }} from={more.current} title={`Leave ${name}?`} action="Leave" onConfirm={() => void gone(() => api.del(`/spaces/${enc(path)}/members/me`))}
-        body={<p>{self?.through ? `You still see it through ${self.through}.` : `Your AI tools stop seeing ${name}. What you saved there stays for the others. An owner can invite you again.`}</p>} />
+        body={<p>{self?.through ? `You still see it through ${self.through.name}.` : `Your AI tools stop seeing ${name}. What you saved there stays for the others. An owner can invite you again.`}</p>} />
       <TypedConfirm open={asking === "delete"} onOpenChange={(v) => { if (!v) setAsking(null); }} from={more.current} word={path} title={`Delete ${name}?`} action="Delete" onConfirm={() => void gone(() => api.del(`/spaces/${enc(path)}?confirm=${enc(path)}`))}
         body={<ul className="list-disc space-y-1 pl-5">
-          <li>Deletes {name}{" "}and the spaces inside it, with everything in them{d.counts.records ? ` (${plural(d.counts.records, "item")}, plus anything in spaces inside it that you can't see)` : ""}.</li>
-          {others.length ? <li>{list(others.length > 3 ? [...others.slice(0, 2).map((m) => m.label), plural(others.length - 2, "other")] : others.map((m) => m.label))} {others.length === 1 ? "loses" : "lose"} it right away.</li> : null}
+          <li>Deletes {name}{" "}with everything in it{d.counts.memories ? ` (${plural(d.counts.memories, "memory", "memories")} you can see)` : ""}, and every space inside it, also one you can't see.</li>
+          {others.length ? <li>{who(others.map((m) => m.label))} {others.length === 1 ? "loses" : "lose"} it right away.</li> : null}
           <li>This can't be undone. To keep a copy, download everything in Settings first.</li></ul>} />
     </div>
   );
+}
+
+/** Instead of the space. When it goes away, the page that comes takes the focus. */
+function Failed({ error, path, retry }: { error: ApiError; path: string; retry: () => void }) {
+  const box = useGivesBack<HTMLDivElement>(), gone = error.status === 404;
+  return (
+    <div ref={box} className="max-w-[60ch]">
+      <h1 className="text-[28px] font-semibold tracking-tight">{gone ? "Space not found" : "We couldn't load this space"}</h1>
+      <p className="mt-2 break-words text-graphite">{gone ? `There's no space called ${path} that you can see. It may have been deleted, or you may have left it.` : error.message}</p>
+      <div className="mt-6 flex flex-wrap items-center gap-4">{gone ? null : <Button variant="primary" onClick={retry}>Try again</Button>}
+        <Link to="/spaces" className={gone ? mainLink : tapLink}>Go to Spaces</Link></div>
+    </div>);
 }
 
 /** The invite field, once the sheet is there. */
@@ -207,19 +216,19 @@ function Standing({ d }: { d: SpaceOverview }) {
         <div className="flex flex-wrap items-center justify-between gap-x-3"><KindMark kind={s.kind} label={kindName(s.kind)} />{s.stale ? <Old /> : null}</div>
         <p className="mt-0.5 break-words font-serif text-[17px] leading-snug">{s.text}</p>
         <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[13px] text-graphite"><span>{s.about ? `${s.about.label}, ` : ""}{s.by}, <Ago iso={s.updated_at} /></span>
-          {s.stale && s.about && d.you.can_write ? <Link to={`/context?about=${enc(s.about.id)}`} aria-label={`Update ${s.about.label}`} className={`${tapLink} -my-3 sm:-my-1.5`}>Update</Link> : null}</p></li>))}
+          {s.stale && s.about && d.you.can_write ? <Link to={`/context?about=${enc(s.about.id)}`} className={`${tapLink} -my-3 sm:-my-1.5`}>See {s.about.label}</Link> : null}</p></li>))}
       {shown.length < d.standing.length ? <li><button type="button" onClick={() => setAll(true)} className="flex min-h-12 w-full items-center px-4 text-left text-[15px] text-iris hover:bg-paper/60">Show all {d.standing.length}</button></li> : null}</ul>);
 }
 
 /** What this person's AI tools get when a conversation is about the space, read when it is opened. */
-function Brief({ path, name }: { path: string; name: string }) {
+function Brief({ path, name, tools }: { path: string; name: string; tools: number }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState("");
   const load = () => { setError(""); void api.brief(`space:${path}`).then((b) => setText(b.markdown.split("\n").filter((l) => !/^Spaces you can save to:/.test(l.trim()) && !/^_.*_$/.test(l.trim())).join("\n")), (e: Error) => setError(e.message)); };
   return (
     <details id="brief" className="mt-4 scroll-mt-6" onToggle={(e) => { if (e.currentTarget.open) load(); }}>
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 text-[15px] text-iris [&::-webkit-details-marker]:hidden"><ChevronRight size={16} aria-hidden className="shrink-0 transition-transform [[open]>summary>&]:rotate-90 motion-reduce:transition-none" /><span className="min-w-0 break-words">What AI tools read about {name}</span></summary>
-      <div className={`mt-1 px-5 py-5 font-serif text-[17px] leading-[1.6] ${box}`}>{error ? <div className="font-sans"><LoadError message={error} retry={load} /></div> : text === null ? <p aria-busy className="font-sans text-sm text-graphite">Loading…</p> : <><p className="mb-3 font-sans text-[13px] text-graphite">Your own AI tools get this. Nobody else sees it.</p><Markdown text={text} /></>}</div>
+      <div className={`mt-1 px-5 py-5 font-serif text-[17px] leading-[1.6] ${box}`}>{error ? <div className="font-sans"><LoadError message={error} retry={load} /></div> : text === null ? <p aria-busy className="font-sans text-sm text-graphite">Loading…</p> : <><p className="mb-3 font-sans text-[13px] text-graphite">{tools ? `What your own AI tools read, with your Personal context. Nobody else in ${name} gets this.` : `None of your AI tools can use ${name} yet. This is what they would read.`}</p><Markdown text={text} /></>}</div>
     </details>);
 }
 

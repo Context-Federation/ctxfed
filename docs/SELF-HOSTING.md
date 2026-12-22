@@ -45,8 +45,8 @@ Caddy gets a Let's Encrypt certificate on the first request. Open `https://<your
 ### Inviting people
 
 Admin → Invites: add the email they'll sign in with, then send them your server's address. Anyone who owns a shared space can
-also invite people to it: that lets them open an account too, up to 20 per owner in 30 days (`CF_SPACE_INVITES=off` stops it, a
-number changes it). Or let people in without invites: `CF_SIGNUP=open` (anyone who can reach the server) or `CF_SIGNUP=domains:example.com`.
+also invite people to it: that lets them open an account too, for 30 days after the invitation and up to 20 per owner in 30 days,
+counting whom those people invite in turn (`CF_SPACE_INVITES=off` stops it, a number changes it). Or let people in without invites: `CF_SIGNUP=open` (anyone who can reach the server) or `CF_SIGNUP=domains:example.com`.
 
 ### Connecting AI tools
 

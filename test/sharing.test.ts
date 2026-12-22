@@ -3,9 +3,11 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
+import { readEmails } from "../app/src/components/emails.js";
 import { slugify } from "../app/src/components/slug.js";
 import { CF } from "../src/cf.js";
-import { addMember, addUser, pendingSpaceInvites, setPassword, shortName } from "../src/hosted/accounts.js";
+import { addMember, addUser, createSharedSpace, pendingSpaceInvites, setPassword } from "../src/hosted/accounts.js";
+import { byPlace, shortName, spaceWords } from "../src/names.js";
 import { createHostedApp, type HostedOptions } from "../src/hosted/server.js";
 
 const PW = "correct horse battery staple";
@@ -54,8 +56,8 @@ describe("a new shared space in one request", () => {
       expect(state()).toBe(before);
       return r.body;
     };
-    await no({ name: "Choir", invite: ["ana@example.com", "not-an-address"] }, /Check not-an-address/);
-    await no({ name: "Choir", invite: ["sarah@example.com"] }, /your own address/);
+    await no({ name: "Choir", invite: ["ana@example.com", "not-an-address"] }, /Check "not-an-address": an email address looks like/);
+    await no({ name: "Choir", invite: ["Ana Vega <ana@example.com>"] }, /Check "ana vega <ana@example.com>"/);
     await no({ name: "Choir", areas: [{ name: "Board" }, { name: "board" }] }, /Two spaces inside it are called board/);
     await no({ name: "Choir", areas: [{ name: "" }] }, /name/);
     await no({ name: "東京" }, /short name too/);
@@ -88,7 +90,85 @@ describe("a new shared space in one request", () => {
   });
 
   it("the app shows the same short name as the server makes", () => {
-    for (const s of ["Apollo Labs", "Călin & Söhne GmbH", "  --x--  ", "東京", "A".repeat(39) + " b", "Queri Ltd."]) expect(slugify(s)).toBe(shortName(s));
+    for (const s of ["Apollo Labs", "Călin & Söhne GmbH", "  --x--  ", "東京", "A".repeat(39) + " b", "Queri Ltd.", "Søren & Łukasz", "Straße"]) expect(slugify(s)).toBe(shortName(s));
     expect(slugify("Apollo Labs")).toBe("apollo-labs");
+  });
+});
+
+describe("addresses as people paste them", () => {
+  it("takes the address out of a line from a mail app, and quotes a wrong line whole", () => {
+    expect(readEmails('Ana Vega <Ana@Example.com>\n"Diaz, Rob" <rob@example.com>, tom@example.com; eve@example.com\n\nmailto:kai@example.com\nana@example.com'))
+      .toEqual({ to: ["ana@example.com", "rob@example.com", "tom@example.com", "eve@example.com", "kai@example.com"], wrong: [] });
+    expect(readEmails("a@example.com b@example.com").to).toEqual(["a@example.com", "b@example.com"]);
+    expect(readEmails("ana@example,com\nok@example.com")).toEqual({ to: ["ok@example.com"], wrong: ["ana@example,com"] });
+    expect(readEmails("ok@example.com, Tom")).toEqual({ to: ["ok@example.com"], wrong: ["Tom"] });
+    expect(readEmails("Tom Berg").wrong).toEqual(["Tom Berg"]);
+    expect(readEmails("Sarah@example.com, ana@example.com", "sarah@example.com")).toEqual({ to: ["ana@example.com"], wrong: [] });
+  });
+});
+
+describe("names that tell spaces apart", () => {
+  it("shows the short name wherever another space could go by the same name", async () => {
+    const { cf, api, close } = await world();
+    // Rob makes a space that looks like Sarah's and invites her.
+    await api("sarah", "POST", "/spaces", { name: "NovaPay" });
+    await api("rob", "POST", "/spaces", { name: "NovaPay", slug: "novapay-2", invite: ["sarah@example.com"] });
+    const waiting = (await api("sarah", "GET", "/spaces")).body;
+    expect(waiting.invitations).toMatchObject([{ space: "novapay-2", name: "NovaPay (novapay-2)" }]);
+    expect((await api("sarah", "POST", "/invitations/novapay-2", { answer: "accept" })).body.message).toBe("You joined NovaPay (novapay-2).");
+    expect((await api("sarah", "GET", "/spaces")).body.spaces.filter((s: { personal: boolean }) => !s.personal).map((s: { name: string }) => s.name)).toEqual(["NovaPay", "NovaPay (novapay-2)"]);
+    expect((await api("sarah", "GET", "/me")).body.spaces.map((s: { name: string }) => s.name)).toEqual(["Personal", "NovaPay", "NovaPay (novapay-2)"]);
+    expect((await api("sarah", "GET", "/spaces/novapay-2/overview")).body.space.name).toBe("NovaPay (novapay-2)");
+    expect((await api("sarah", "GET", "/connections")).body.spaces.map((s: { name: string }) => s.name)).toEqual(["Personal", "NovaPay", "NovaPay (novapay-2)"]);
+    const id = (await api("sarah", "POST", "/memories", { kind: "fact", text: "The kitchen is done.", space: "~" })).body.id;
+    expect((await api("sarah", "POST", "/move/preview", { ids: [id] })).body.spaces.map((s: { name: string }) => s.name)).toEqual(expect.arrayContaining(["NovaPay", "NovaPay (novapay-2)"]));
+    close();
+    void cf;
+  });
+
+  it("shows letters from another alphabet, brackets and hidden characters for what they are", () => {
+    const say = (name: string, slug = shortName(name)) => spaceWords({ name, slug, kind: "shared" });
+    expect(say("Apollo Labs")).toBe("Apollo Labs"); expect(say("Călin & Söhne")).toBe("Călin & Söhne"); expect(say("Queri Ltd.")).toBe("Queri Ltd.");
+    expect(say("Nov\u0430Pay")).toBe("Nov\u0430Pay (nov-pay)");                 // a Cyrillic a
+    expect(say("東京", "tokyo")).toBe("東京 (tokyo)");
+    expect(say("Family (novapay)", "family-novapay")).toBe("Family (novapay) (family-novapay)");
+    expect(say("Nova\u3164Pay", "novapay-2")).toBe("Nova Pay (novapay-2)");      // a letter nobody sees
+    expect(say("only you", "only-you")).toBe("only you (only-you)");              // made before such names were refused
+    expect(say("A long name that goes on for more than forty characters")).toBe("A long name that goes on for more than forty characters");
+  });
+
+  it("refuses the app's own words, and a name that looks like a place inside another space", async () => {
+    const { api, state, close } = await world();
+    const before = state();
+    for (const name of ["Personal", "Pers\u00ADonal", "Only you", "Your own space", "New shared space", "~", "~/travel", "novapay/engineering", "\u3164", "!!!"]) {
+      const r = await api("sarah", "POST", "/spaces", { name, slug: "fine" });
+      expect([name, r.status, r.body.field]).toEqual([name, 400, "name"]);
+    }
+    expect((await api("sarah", "POST", "/spaces", { name: "Fine", slug: "personal" })).body).toMatchObject({ field: "slug" });
+    expect(state()).toBe(before);
+    close();
+  });
+
+  it("lists a space with the ones inside it, whatever the next one is called", async () => {
+    const { cf, api, close } = await world();
+    for (const path of ["novapay-2", "novapay", "novapay-2/sales", "novapay/engineering", "novapay/board"]) createSharedSpace(cf, { path, owner: "sarah" });
+    const right = ["novapay", "novapay/board", "novapay/engineering", "novapay-2", "novapay-2/sales"];
+    expect((await api("sarah", "GET", "/spaces")).body.spaces.slice(1).map((s: { path: string }) => s.path)).toEqual(right);
+    expect((await api("sarah", "GET", "/connections")).body.spaces.slice(1).map((s: { path: string }) => s.path)).toEqual(right);
+    const id = (await api("sarah", "POST", "/memories", { kind: "fact", text: "The kitchen is done.", space: "~" })).body.id;
+    expect((await api("sarah", "POST", "/move/preview", { ids: [id] })).body.spaces.map((s: { path: string }) => s.path)).toEqual([...right, "~"]);
+    expect(["b", "a/b", "~/x", "a", "~", "a-1"].sort(byPlace)).toEqual(["~", "~/x", "a", "a/b", "a-1", "b"]);
+    close();
+  });
+
+  it("finds a free short name with one look, and leaves out the person's own address", async () => {
+    const { cf, api, close } = await world();
+    for (const path of ["choir", "choir-2", "choir-3"]) createSharedSpace(cf, { path, owner: "rob" });
+    expect((await api("sarah", "POST", "/spaces", { name: "Choir" })).body).toMatchObject({ error: "taken", suggestion: "choir-4" });
+    for (let i = 4; i < 60; i++) createSharedSpace(cf, { path: `choir-${i}`, owner: "rob" });
+    const full = (await api("sarah", "POST", "/spaces", { name: "Choir" })).body;
+    expect(full.error).toBe("taken"); expect(full).not.toHaveProperty("suggestion");
+    expect((await api("sarah", "POST", "/spaces", { name: "Band", invite: ["Sarah@example.com", "ana@example.com"] })).body.invited).toEqual(["ana@example.com"]);
+    close();
   });
 });

@@ -213,8 +213,8 @@ describe("shared spaces in the browser", () => {
 
     expect(await call(sarah, "POST", "/spaces", { name: "family", description: "Home stuff" })).toContain("Created family");
     expect(await call(sarah, "POST", "/spaces", { name: "family" })).toContain("is taken");
-    expect(await call(sarah, "POST", "/spaces/family/invites", { email: "Bob@NovaPay.example", role: "editor" })).toContain("Invited");
-    expect(await call(sarah, "POST", "/spaces/family/invites", { email: "zoe@novapay.example", role: "reader" })).toContain("Invited");
+    expect(await call(sarah, "POST", "/spaces/family/invites", { email: "Bob@NovaPay.example", role: "editor" })).toContain("bob@novapay.example is invited. We don't send emails");
+    expect(await call(sarah, "POST", "/spaces/family/invites", { email: "zoe@novapay.example", role: "reader" })).toContain("zoe@novapay.example is invited");
     expect(await call(sarah, "GET", "/spaces/family/overview")).toContain("bob@novapay.example");
 
     expect(await call(sarah, "POST", "/spaces", { name: "Announcements", slug: "family/announcements" })).toContain("Use lowercase letters");
@@ -293,7 +293,9 @@ describe("an invitation to a space as the way in", () => {
     h.close();
   });
 
-  it("stops at a number of accounts per owner, says why, and counts again when one is deleted", async () => {
+  const userOf = (h: { cf: CF }, sub: string) => (h.cf.store.db.prepare("SELECT user FROM identities WHERE subject = ?").get(sub) as { user: string }).user;
+
+  it("stops at a number of accounts per owner and says why; deleting one doesn't make room for the next", async () => {
     const h = await choir({ invitesOpenAccounts: { perOwner: 1 } });
     for (const n of ["one", "two", "three"]) h.invite(`${n}@x.example`);
     expect((await h.arrive(person("one"))).status).toBe(200);
@@ -303,8 +305,54 @@ describe("an invitation to a space as the way in", () => {
     // Someone else's invitation still works.
     addMember(h.cf, "choir", "mia", "owner"); h.invite("three@x.example", "mia");
     expect((await h.arrive(person("three"))).status).toBe(200);
-    deleteUser(h.cf, (h.cf.store.db.prepare("SELECT user FROM identities WHERE subject = 'one'").get() as { user: string }).user);
-    expect((await h.arrive(person("two"))).status).toBe(200);
+    const one = userOf(h, "one"); deleteUser(h.cf, one);
+    expect((await h.arrive(person("two"))).status).toBe(429);
+    expect(JSON.stringify(h.cf.store.db.prepare("SELECT * FROM invited_signups").all())).not.toContain(one);
+    h.close();
+  });
+
+  it("counts whom new people invite in turn towards the same owner, so a chain of invitations ends too", async () => {
+    const h = await choir({ invitesOpenAccounts: { perOwner: 2 } });
+    h.invite("a@x.example"); expect((await h.arrive(person("a"))).status).toBe(200);
+    const a = userOf(h, "a"); createSharedSpace(h.cf, { path: "from-a", owner: a });
+    inviteToSpace(h.cf, "from-a", "b@x.example", "owner", a); expect((await h.arrive(person("b"))).status).toBe(200);
+    const b = userOf(h, "b"); createSharedSpace(h.cf, { path: "from-b", owner: b });
+    inviteToSpace(h.cf, "from-b", "c@x.example", "owner", b); expect((await h.arrive(person("c"))).status).toBe(429);
+    // Also when the ones in between have gone.
+    deleteUser(h.cf, a);
+    expect((await h.arrive(person("c"))).status).toBe(429);
+    h.close();
+  });
+
+  it("opens nothing for an old invitation, and no second account for someone who has one", async () => {
+    const h = await choir();
+    h.invite("tom@x.example");
+    h.cf.store.db.prepare("UPDATE space_invites SET created_at = '2024-05-01T00:00:00.000Z'").run();
+    const old = await h.arrive(person("tom"));
+    expect(old.status).toBe(403); expect(await old.text()).toContain("more than 30 days old");
+    h.invite("tom@x.example");
+    expect((await h.arrive(person("tom"))).status).toBe(200);
+    // The same address with another way of signing in.
+    h.invite("tom@x.example");
+    const users = h.cf.store.users().length, twice = await h.arrive(person("tom-again", "tom@x.example"));
+    expect(twice.status).toBe(403); expect(await twice.text()).toContain("You already have an account here with this address");
+    expect(h.cf.store.users()).toHaveLength(users);
+    h.close();
+  });
+
+  it("deleting an account takes the invitations waiting for it along, so signing in again doesn't bring it back", async () => {
+    const h = await choir();
+    h.invite("tom@x.example"); await h.arrive(person("tom")); h.invite("tom@x.example");
+    deleteUser(h.cf, userOf(h, "tom"));
+    expect((await h.arrive(person("tom"))).status).toBe(403);
+    h.close();
+  });
+
+  it("holds the day's places also when several people arrive at once", async () => {
+    const h = await choir({ maxSignupsPerDay: 1, onSignup: () => new Promise((r) => setTimeout(r, 50)) });
+    for (const n of ["one", "two", "three"]) h.invite(`${n}@x.example`);
+    const got = (await Promise.all(["one", "two", "three"].map((n) => h.arrive(person(n))))).map((r) => r.status).sort();
+    expect(got).toEqual([200, 429, 429]);
     h.close();
   });
 

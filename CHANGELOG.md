@@ -49,9 +49,12 @@ All notable changes to this project are listed here. The format follows
   company. The space keeps the name as typed (Apollo Labs) beside its short name (`apollo-labs`). `POST /api/v1/spaces` takes
   `slug`, `areas` and `invite`, and makes all of it or nothing; a taken name comes with a free `suggestion`. It replaces the
   company set-up in three steps, whose address leads here.
+- A space whose name could be mistaken for another one is shown with its short name, NovaPay (novapay-2), wherever you choose or
+  join a space; the app's own words (Personal, Only you) can't be a space's name.
 - **Copy invitation**: the text to send someone, with the space's name and where to sign in. The server still sends no email.
 - **An invitation to a shared space can open an account.** Where sign-up is off, a waiting invitation from an owner now lets
-  that verified address in, up to 20 new accounts per owner in 30 days. **This is on after the upgrade**: set
+  that verified address in, up to 20 new accounts per owner in 30 days, counting whom those people invite in turn. An invitation
+  older than 30 days, or for an address that has an account, opens none. **This is on after the upgrade**: set
   `CF_SPACE_INVITES=off` (`invitesOpenAccounts: false`) to keep new accounts to Admin's invites, or a number to change the limit.
 - **Move in one go, with Undo** in the web app: from the edit panel, Context's Select and a space's page. The sheet says
   first who will see it, which rules wait for an owner, which AI tools stop seeing it and what stays; one tap moves.

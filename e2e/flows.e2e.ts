@@ -447,7 +447,7 @@ test.describe("settings pages", () => {
     // From the inner space alone he'd keep seeing it through the outer one, so the dialog says that instead.
     await app.goto(`${world.base}/app/spaces/novapay/engineering#people`);
     await app.getByRole("button", { name: "Remove…" }).click();
-    await expect(app.getByRole("alertdialog", { name: "Remove Rob Diaz from engineering?" })).toContainText("They still see novapay/engineering because they're also in novapay.");
+    await expect(app.getByRole("alertdialog", { name: "Remove Rob Diaz from engineering?" })).toContainText("They still see engineering because they're also in novapay.");
     await app.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
     await app.goto(`${world.base}/app/spaces/novapay#people`);
     await app.getByRole("button", { name: "Remove…" }).click();

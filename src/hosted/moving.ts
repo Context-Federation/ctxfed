@@ -8,6 +8,7 @@ import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { Policy } from "../policy.js";
 import { CFError, isConfirmedRule, type AnyRecord, type Connection, type Entity, type Link, type Memory, type Space } from "../types.js";
+import { byPlace } from "../names.js";
 import { isCurrent } from "../util.js";
 import { pendingSpaceInvites } from "./accounts.js";
 import { webConnection } from "./review.js";
@@ -201,7 +202,7 @@ export function lookAtMove(cf: CF, user: string, ids: string[], opts: { offer?: 
   const offers = opts.offer ? view.offers(records) : [];
   if (offers.length) records = [...records, ...view.read(offers.filter((o) => o.ticked).flatMap((o) => o.ids))];
   const spaces = [...access.writable].map((id) => view.destination(access.byId.get(id)!, records).dest)
-    .sort((a, b) => Number(a.path.startsWith("~")) - Number(b.path.startsWith("~")) || a.path.localeCompare(b.path));
+    .sort((a, b) => Number(a.path.startsWith("~")) - Number(b.path.startsWith("~")) || byPlace(a.path, b.path));
   const memories = records.filter(isMemory).length;
   return { ids: records.map((r) => r.id), memories, others: records.length - memories,
            items: records.map((r) => ({ id: r.id, what: isMemory(r) ? "memory" : isEntity(r) ? "subject" : "link", text: text(r),

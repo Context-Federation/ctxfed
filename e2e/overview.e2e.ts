@@ -1,6 +1,7 @@
 // A space's page: who is in it, what needs you, where things stand and what it knows, and everything an owner does with a
 // space (invite, change what someone can do, cancel, describe, leave, delete) done from there.
 import { addMember, addUser, createSharedSpace, inviteToSpace, setPassword } from "../dist/hosted/accounts.js";
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, PASSWORD, signIn, test, type World } from "./fixtures";
 
 const agent = (user: string, granted: string[]) => ({ user, granted, default_write_space: granted[0], elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" });
@@ -32,7 +33,7 @@ test("opens from Spaces and says who is in it, where things stand and what it kn
   // What isn't there isn't mentioned.
   await expect(app.getByRole("main")).not.toContainText(/Skills|nothing|None/i);
   // An old status leads to the place to write a new one.
-  await standing.getByRole("link", { name: "Update Checkout" }).click();
+  await standing.getByRole("link", { name: "See Checkout" }).click();
   await expect(app).toHaveURL(new RegExp(`/app/context\\?about=${m.about[0]}`));
 });
 
@@ -49,23 +50,78 @@ test("the owner invites someone, copies the invitation, and cancels it, all on t
   const sheet = app.getByRole("dialog", { name: "People in novapay" }), email = sheet.getByLabel("Invite someone by email");
   await expect(email).toBeFocused();
   await email.fill("ana@"); await email.press("Enter");
-  await expect(sheet.getByText("An email address looks like name@example.com.")).toBeVisible();
-  await email.fill("ana@example.com");
+  await expect(sheet.getByText('Check "ana@": an email address looks like name@example.com.')).toBeVisible();
+  await email.fill("Ana Vega <ana@example.com>");
   await sheet.getByLabel("What they can do").selectOption({ label: "Can read" });
   await sheet.getByRole("button", { name: "Invite", exact: true }).click();
-  await expect(sheet.getByText("Invited ana@example.com. They join by signing in with this address and pressing Join.")).toBeVisible();
+  const row = sheet.locator('[data-invited="ana@example.com"]');
+  await expect(row).toContainText("ana@example.com is invited. We don't send emails: copy the invitation and send it to them.");
+  await expect(row.getByRole("button", { name: "Copy invitation for ana@example.com" })).toBeFocused();
   expect(world.cf.store.db.prepare("SELECT email, role FROM space_invites").all()).toEqual([{ email: "ana@example.com", role: "reader" }]);
   await sheet.getByRole("button", { name: "Copy invitation for ana@example.com" }).click();
   expect(await app.evaluate(() => navigator.clipboard.readText())).toBe(`I've shared novapay with you on Context Federation. Sign in at ${world.base} with this email address and press Join.`);
   await sheet.getByRole("button", { name: "Cancel the invitation for ana@example.com" }).click();
+  await expect(sheet.getByText("The invitation for ana@example.com is cancelled.")).toBeInViewport();
   await expect(sheet.getByText("ana@example.com", { exact: true })).toHaveCount(0);
   expect(world.cf.store.db.prepare("SELECT email FROM space_invites").all()).toEqual([]);
   // What someone can do changes in the same place.
   await sheet.getByLabel("What Rob Diaz can do").selectOption({ label: "Can read" });
-  await expect(sheet.getByText("Saved.")).toBeVisible();
+  await expect(sheet.locator("[data-person=rob]")).toContainText("Rob Diaz can read novapay now.");
+  await expect(sheet.getByLabel("What Rob Diaz can do")).toHaveValue("reader");
   expect(world.cf.store.members().find((m) => m.user === "rob" && m.space === id(world, "novapay"))!.role).toBe("reader");
   await app.keyboard.press("Escape");
   await expect(app.getByRole("button", { name: "Invite", exact: true })).toBeVisible();
+});
+
+test("an owner who gives up their own place is asked first; nobody changes places in the list", async ({ app, world }) => {
+  addUser(world.cf, "mia", "Mia Park"); addMember(world.cf, "novapay", "mia", "owner");
+  await app.goto(`${world.base}/app/spaces/novapay#people`);
+  const sheet = app.getByRole("dialog", { name: "People in novapay" }), order = () => sheet.locator("[data-person]").evaluateAll((xs) => xs.map((x) => x.getAttribute("data-person")));
+  await expect(sheet.locator("[data-person=mia]")).toBeVisible();
+  expect(await order()).toEqual(["sarah", "mia", "rob"]);
+  await sheet.getByLabel("What Rob Diaz can do").selectOption({ label: "Owner" });
+  await expect(sheet.locator("[data-person=rob]")).toContainText("Rob Diaz is an owner of novapay now.");
+  expect(await order()).toEqual(["sarah", "mia", "rob"]);
+  const mine = sheet.getByLabel("What Sarah Chen can do"), role = () => world.cf.store.members().find((m) => m.user === "sarah" && m.space === id(world, "novapay"))!.role;
+  await mine.selectOption({ label: "Can read" });
+  const ask = app.getByRole("alertdialog", { name: "Stop being an owner of novapay?" });
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0); await expect(mine).toHaveValue("owner"); await expect(mine).toBeFocused();
+  expect(role()).toBe("owner");
+  await mine.selectOption({ label: "Can read" });
+  await ask.getByRole("button", { name: "Stop being an owner" }).click();
+  await expect(sheet.locator("[data-person=sarah]")).toContainText("You can read novapay now.");
+  await expect(sheet.locator("[data-person=sarah]")).toBeFocused();
+  await expect(sheet.getByRole("combobox")).toHaveCount(0);
+  expect(role()).toBe("reader");
+});
+
+test("the list says what somebody can really do when the space around it gives them more", async ({ app, world }) => {
+  createSharedSpace(world.cf, { path: "novapay/family", owner: "sarah", name: "Family" }); addMember(world.cf, "novapay/family", "rob", "reader");
+  await app.goto(`${world.base}/app/spaces/novapay/family#people`);
+  const rob = app.getByRole("dialog", { name: "People in Family" }).locator("[data-person=rob]");
+  await expect(rob).toContainText("Can add and edit, through novapay");
+  await rob.getByRole("combobox").selectOption({ label: "Owner" });
+  await expect(rob).toContainText("Rob Diaz is an owner of Family now.");
+  await expect(rob).not.toContainText("through novapay");
+});
+
+test("an old status can be read in light and dark, and inner spaces that are only for some say so", async ({ app, world }) => {
+  createSharedSpace(world.cf, { path: "novapay/board", owner: "sarah", name: "Board", restricted: true });
+  await world.cf.callTool(agent("sarah", ["novapay"]), "remember", { space: "novapay", entities: [{ handle: "c", type: "project", label: "Checkout" }],
+    memories: [{ kind: "status", text: "Checkout is in beta.", about: ["c"] }, { kind: "handoff", text: "Ask the bank about refunds.", about: ["c"] }] });
+  const m = world.cf.store.memories([id(world, "novapay")]).find((x) => x.text.startsWith("Checkout is"))!, old = new Date(Date.now() - 60 * 86_400_000).toISOString();
+  world.cf.store.put("memory", { ...m, created_at: old, updated_at: old });
+  await app.goto(`${world.base}/app/spaces/novapay`);
+  const standing = app.getByRole("region", { name: "Where things stand" }).getByRole("listitem");
+  await expect(standing.filter({ hasText: "Ask the bank about refunds." })).toContainText("Next step");
+  await app.getByText("Spaces inside (1)").click();
+  await expect(app.getByRole("link", { name: "Board (only some members)" })).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await app.emulateMedia({ colorScheme });
+    await expect(app.getByText("Needs an update").first()).toBeVisible();
+    expect((await new AxeBuilder({ page: app }).withTags(["wcag2a", "wcag2aa"]).analyze()).violations.map((v) => `${colorScheme} ${v.id}: ${v.nodes[0].html}`)).toEqual([]);
+  }
 });
 
 test("the owner describes the space from the More menu, with the keyboard", async ({ app, world }) => {
@@ -78,6 +134,7 @@ test("the owner describes the space from the More menu, with the keyboard", asyn
   await expect(field).toBeFocused();
   await field.fill("Payments: the team, its projects and runbooks"); await field.press("Enter");
   await expect(app.getByText("Payments: the team, its projects and runbooks")).toBeVisible();
+  await expect(more).toBeFocused();
   expect(world.cf.store.spaces().find((s) => s.slug === "novapay")!.description).toBe("Payments: the team, its projects and runbooks");
 });
 
@@ -153,8 +210,28 @@ test("adding a memory from the space's page saves it there", async ({ app, world
   await sheet.getByRole("textbox").first().fill("The office closes at six.");
   await expect(sheet).toContainText("Everyone in novapay and their AI tools can see this.");
   await sheet.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(sheet).toHaveCount(0);
-  expect(world.cf.store.memories([id(world, "novapay")]).some((m) => m.text === "The office closes at six.")).toBe(true);
+  await expect(app).toHaveURL(/\/app\/spaces\/novapay$/);                                  // back where they started
+  await expect(app.getByRole("status").filter({ hasText: "Added to novapay." })).toBeVisible();
+  expect(world.cf.store.memories([id(world, "novapay")]).some((m) => m.text === "The office closes at six." && m.kind === "fact")).toBe(true);
+});
+
+test("words begun for yourself never wait in a shared space's panel", async ({ app, world }) => {
+  await app.goto(`${world.base}/app/context?add=1`);
+  await app.getByRole("dialog").getByRole("textbox").first().fill("I am looking for another job.");
+  await app.getByRole("button", { name: "Keep as draft" }).click();
+  await app.goto(`${world.base}/app/spaces/novapay`);
+  await menu(app, "Add", "A memory");
+  const text = app.getByRole("dialog").getByRole("textbox").first();
+  await expect(app.getByRole("dialog", { name: "Add to novapay" })).toBeVisible();
+  await expect(text).toHaveValue("");
+  await text.fill("The office closes at six."); await app.waitForTimeout(400);               // longer than the search field waits
+  await text.fill("The office closes at seven.");
+  await app.getByRole("button", { name: "Keep as draft" }).click();
+  await expect(app).toHaveURL(/\/app\/spaces\/novapay$/);
+  await app.goto(`${world.base}/app/context?add=1`);
+  await expect(app.getByRole("dialog").getByRole("textbox").first()).toHaveValue("I am looking for another job.");
+  await app.goto(`${world.base}/app/spaces/novapay`); await menu(app, "Add", "A memory");
+  await expect(text).toHaveValue("The office closes at seven.");
 });
 
 test("a source that stopped working is an error line on the page", async ({ app, world }) => {

@@ -508,7 +508,7 @@ describe("members, over the web API", () => {
     const { api, close } = await serve(cf);
     try {
       expect((await api("sarah", "/spaces/novapay/overview")).body.counts.records).toBe(2);      // the fact and NovaPay itself
-      expect((await api("sarah", "/spaces/novapay?confirm=novapay", { method: "DELETE" })).body.message).toBe("Deleted novapay, with 2 items.");
+      expect((await api("sarah", "/spaces/novapay?confirm=novapay", { method: "DELETE" })).body.message).toBe("Deleted novapay.");
     } finally { close(); }
   });
 

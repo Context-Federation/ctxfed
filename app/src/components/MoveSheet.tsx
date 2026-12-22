@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type ApiError, type Moved, type MoveLook, type MoveSpace, type MoveThing, type MoveUndo, type NotMoved, type People, type Stay } from "../api";
 import { announceChange, useMessages, type Message } from "./Messages";
-import { type Named, type NameError, nameError, shortOf, SpaceName, takenError } from "./SpaceName";
+import { type Named, type NameError, nameError, shortOf, nameRefused, SpaceName } from "./SpaceName";
 import { Button, list, LoadError, Notice, plural, Sheet, spaceName } from "./ui";
 
 /** "Rob Diaz", "Rob Diaz and Mia Park", "Rob Diaz, Mia Park and 3 others". */
@@ -132,8 +132,8 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
       setBusy(true);
       try { const r = await api.post<{ path: string }>("/spaces", { name: name.name, slug: shortOf(name) }); announceChange(); await read(look.ids, false, r.path); document.querySelector<HTMLInputElement>("input[name=move-to]:checked")?.focus(); }
       catch (e) {
-        const taken = takenError((e as ApiError).data, shortOf(name));
-        if (taken) { setName({ ...name, slug: taken.free }); setBadName(taken.error); } else setError((e as Error).message);
+        const no = nameRefused((e as ApiError).data, name);
+        if (no) { setName(no.name); setBadName(no.error); } else setError((e as Error).message);
       } finally { setBusy(false); }
       return;
     }
@@ -229,8 +229,8 @@ function result(r: Moved, s: MoveSpace, say: (m: Message) => void): Message {
   const text = [own ? `Moved. Only you can see ${one ? "it" : "them"} now.` : `${all.charAt(0).toUpperCase()}${all.slice(1)} ${one ? "is" : "are"} now in ${s.name}.`, waits,
     r.stay ? `${staying(r.stay, r.stays)} stayed behind.` : "",
   ].filter(Boolean).join(" ");
-  // The one thing left to do, on the space's page: it offers each tool with one tap.
-  const lose = own ? [] : s.tools_lose;
+  // The one thing left to do, on the space's page: it offers each tool with one tap. There already, it is in view.
+  const lose = own || document.querySelector("#let-tools [data-give]") ? [] : s.tools_lose;
   return { text: lose.length ? <>{text} {list(lose)} can't see {s.name} yet. <Link to={`/spaces/${r.to}#let-tools`} className="relative font-semibold underline underline-offset-4 after:absolute after:-inset-x-1 after:-inset-y-3">Let {lose.length === 1 ? "it" : "them"} use {s.name}</Link></> : text, keep: true, short: own ? "Moved. Only you can see it now.".replace("it", one ? "it" : "them") : `${one ? "Moved" : `${r.moved} moved`} to ${s.name}.`, link: seeThem(r),
     ...(r.undo.length ? { action: { label: "Undo", run: takeBack(r, place(s), s.more.count > 0, say, r.undo, 0) } } : {}) };
 }

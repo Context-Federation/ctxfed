@@ -1,6 +1,7 @@
 // Space paths, roles, grants and readable/writable sets (spec §4.7.2–4.7.3).
 import type { Connection, Role, Space } from "./types.js";
 import type { Store } from "./store.js";
+import { spaceWords } from "./names.js";
 
 const RANK: Record<Role, number> = { reader: 1, editor: 2, owner: 3 };
 
@@ -89,13 +90,14 @@ export class Access {
     return this.openedBy(spaceId).some((id) => grantedIds.includes(id));
   }
 
-  /** Space path as this connection's user sees it: "~/travel", "novapay/engineering". */
-  /** A space in words for a person: "Apollo Labs", or "Apollo Labs/Engineering" for one inside it. A space around it they can't see goes by its short name. */
+  /** A space in words for a person: "Apollo Labs", or "Apollo Labs/Engineering" for one inside it, never the same for two
+   *  spaces (spaceWords). A space around it they can't see goes by its short name. */
   called(spaceId: string): string {
     const s = this.byId.get(spaceId)!;
     if (s.kind !== "shared") return this.path(spaceId);
-    return [...this.chain(spaceId)].reverse().map((id) => { const x = this.byId.get(id)!; return id === spaceId || this.readable.has(id) ? x.name : x.slug; }).join("/");
+    return [...this.chain(spaceId)].reverse().map((id) => { const x = this.byId.get(id)!; return id === spaceId || this.role(this.conn.user, id) ? spaceWords(x) : x.slug; }).join("/");
   }
+  /** Space path as this connection's user sees it: "~/travel", "novapay/engineering". */
   path(spaceId: string): string {
     const parts: string[] = [];
     let s = this.byId.get(spaceId);

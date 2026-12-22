@@ -6,10 +6,11 @@ import { rateLimit } from "express-rate-limit";
 import { exportBundle, type ImportReport, importBundle } from "../bundle.js";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
+import { spaceWords } from "../names.js";
 import { isDiskFull } from "../storage.js";
 import { CFError, type Role } from "../types.js";
-import { answerSpaceInvite, cancelSpaceInvite, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, NameTaken, pendingSpaceInvites, removeFromSpace,
-         setSpaceRole, sharedSpaceByPath, shareSpace, soleOwnerships, spaceMembers, spacesForUser } from "./accounts.js";
+import { answerSpaceInvite, cancelSpaceInvite, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, NameTaken, removeFromSpace,
+         setSpaceRole, sharedSpaceByPath, shareSpace, soleOwnerships, spaceMembers, spacesForUser, WrongField } from "./accounts.js";
 import { createHookKey, listHookKeys, renewHookKey, revokeHookKey, setHookKeySpaces } from "./hookkeys.js";
 import { type Grants, grantsFor, placeList } from "./grants.js";
 import { type CFOAuthProvider, cleanName, clientFamily, type ListedConnection } from "./oauth.js";
@@ -46,6 +47,11 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
   const owner = (user: string, path: string) => {
     const s = sharedSpaceByPath(cf, path);
     return !!s && new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).role(user, s.id) === "owner";
+  };
+  /** A space by its name, for a message to this person. */
+  const words = (user: string, path: string) => {
+    const s = sharedSpaceByPath(cf, path);
+    return s ? new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).called(s.id) : path;
   };
   const mcpUrl = new URL("/mcp", opts.baseUrl).href;
   const importLimit = rateLimit({ windowMs: 10 * 60_000, limit: 6, standardHeaders: "draft-7", legacyHeaders: false,
@@ -95,12 +101,14 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const noMore = await opts.beforeCreateSpace?.(user) ?? null;
     const waiting = needsYou(cf, user), users = cf.store.users(), direct = new Map(cf.store.members().filter((m) => m.user === user).map((m) => [m.space, m.role]));
     const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
+    const byPath = new Map([...access.byId.values()].filter((s) => s.kind === "shared").map((s) => [access.path(s.id), s]));
+    const invited = new Map((cf.store.db.prepare("SELECT space, COUNT(*) AS n FROM space_invites GROUP BY space").all() as { space: string; n: number }[]).map((r) => [r.space, r.n]));
     const spaces = spacesForUser(cf, user).map((s) => {
-      const personal = s.path.startsWith("~"), here = personal ? undefined : sharedSpaceByPath(cf, s.path)!;
+      const personal = s.path.startsWith("~"), here = personal ? undefined : byPath.get(s.path)!;
       const role = here ? access.role(user, here.id)! : "owner";
       const others = here ? users.filter((u) => u.id !== user && access.role(u.id, here.id)).map((u) => u.label).sort((a, b) => a.localeCompare(b)) : [];
       return { path: s.path, name: s.name, description: s.description, personal, restricted: s.restricted, writable: s.writable, role, inherited: !!here && !direct.has(here.id),
-        people: { count: others.length, names: others.slice(0, 3) }, invited: here && role === "owner" ? pendingSpaceInvites(cf, s.path).length : 0, needs_you: waiting(s.path) };
+        people: { count: others.length, names: others.slice(0, 3) }, invited: here && role === "owner" ? invited.get(here.id) ?? 0 : 0, needs_you: waiting(s.path) };
     });
     res.json({ spaces, invitations: invitesForUser(cf, user), no_more: noMore });
   });
@@ -115,7 +123,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const rows = b.areas ?? [], invite = b.invite ?? [];
     if (!Array.isArray(rows) || !rows.every((x) => x && typeof x === "object") || !Array.isArray(invite) || !invite.every((x) => typeof x === "string")) return fail(res, 400, "areas is a list of spaces, invite a list of email addresses.");
     const parent = text(b.parent)?.trim() ?? "", restricted = b.restricted === true;
-    if (parent && !owner(user, parent)) return fail(res, 403, `Only owners of ${parent} can add spaces inside it.`);
+    if (parent && !owner(user, parent)) return fail(res, 403, "Only owners of a space can add spaces inside it.");
     if (!parent && restricted) return fail(res, 400, "Only a space inside another can be restricted.");
     if (!parent) {
       const refusal = await opts.beforeCreateSpace?.(user);
@@ -124,9 +132,10 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     try {
       const r = shareSpace(cf, user, { ...space(b), parent: parent || undefined, areas: rows.map(space), invite });
       const who = r.invited.length ? ` ${r.invited.length === 1 ? "1 person is" : `${r.invited.length} people are`} invited.` : "";
-      ok(res, `Created ${r.name}.${who || (parent ? restricted ? ` Only the people you add see it, not everyone in ${parent}.` : ` Everyone in ${parent} sees it.` : " Only you are in it so far.")}`, r);
+      ok(res, `Created ${r.name}.${who || (parent ? restricted ? ` Only the people you add see it, not everyone in ${words(me(res), parent)}.` : ` Everyone in ${words(me(res), parent)} sees it.` : " Only you are in it so far.")}`, r);
     } catch (e) {
-      if (e instanceof NameTaken) { res.status(400).json({ error: "taken", message: e.message, suggestion: e.suggestion }); return; }
+      if (e instanceof NameTaken) { res.status(400).json({ error: "taken", message: e.message, ...(e.suggestion ? { suggestion: e.suggestion } : {}) }); return; }
+      if (e instanceof WrongField) { res.status(400).json({ error: "invalid_input", field: e.field, message: e.message }); return; }
       fail(res, 400, (e as Error).message);
     }
   });
@@ -134,8 +143,8 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const path = String(req.params.path);
     if (String(req.query.confirm ?? "") !== path) return fail(res, 400, `Type ${path} to confirm.`);
     try {
-      const name = sharedSpaceByPath(cf, path)?.name ?? path, r = deleteSharedSpace(cf, me(res), path);
-      ok(res, `Deleted ${name}${r.spaces.length > 1 ? ` and ${r.spaces.length - 1} sub-space${r.spaces.length === 2 ? "" : "s"}` : ""}, with ${r.records} item${r.records === 1 ? "" : "s"}.`);
+      const name = words(me(res), path), inside = deleteSharedSpace(cf, me(res), path).spaces.length - 1;
+      ok(res, `Deleted ${name}${inside > 0 ? ` and the ${inside === 1 ? "space" : `${inside} spaces`} inside it` : ""}.`);
     } catch (e) { fail(res, 403, (e as Error).message); }
   });
   router.post("/spaces/:path/invites", json, (req, res) => {
@@ -145,14 +154,15 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     if (already) return fail(res, 400, `${already.user === me(res) ? "You're" : `${already.label} is`} in it already.`);
     try {
       inviteToSpace(cf, path, email, String(req.body?.role ?? "editor") as Role, me(res));
-      ok(res, `Invited ${email}. They join by signing in with this address and pressing Join.`);
+      ok(res, `${email} is invited. We don't send emails: copy the invitation and send it to them.`);
     } catch (e) { fail(res, 400, (e as Error).message); }
   });
   router.delete("/spaces/:path/invites/:email", (req, res) => {
     const path = String(req.params.path);
     if (!owner(me(res), path)) return fail(res, 403, "Only owners can change invites.");
-    cancelSpaceInvite(cf, path, String(req.params.email));
-    ok(res, "Invite cancelled.");
+    const email = String(req.params.email).toLowerCase();
+    cancelSpaceInvite(cf, path, email);
+    ok(res, `The invitation for ${email} is cancelled.`);
   });
   router.put("/spaces/:path/members/:user", json, (req, res) => {
     const path = String(req.params.path);
@@ -162,7 +172,14 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     // Changes the role of someone already in the space. New people join through an invite they accept.
     const sp = sharedSpaceByPath(cf, path), target = String(req.params.user);
     if (!sp || !cf.store.members().some((m) => m.space === sp.id && m.user === target)) return fail(res, 404, "They aren't a member of this space. Invite them by email instead.");
-    try { setSpaceRole(cf, path, String(req.params.user), role as Role); ok(res, "Saved."); } catch (e) { fail(res, 400, (e as Error).message); }
+    try {
+      setSpaceRole(cf, path, target, role as Role);
+      // What they can do now: more than was picked, when the space around it gives them more.
+      const now = new Access(cf.store, { user: target, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).role(target, sp.id)!, you = target === me(res), here = spaceWords(sp);
+      const who = you ? "You" : cf.store.user(target)?.label ?? target, more = now === role ? undefined : sp.parent;
+      const can = now === "owner" ? `${you ? "are" : "is"}${more ? " still" : ""} an owner of ${here}` : `can ${more ? "still " : ""}${now === "editor" ? "add and edit in" : "read"} ${here}`;
+      ok(res, more ? `${who} ${can}, through ${words(me(res), path.slice(0, path.lastIndexOf("/")))}.` : `${who} ${can} now.`);
+    } catch (e) { fail(res, 400, (e as Error).message); }
   });
   router.delete("/spaces/:path/members/:user", (req, res) => {
     const path = String(req.params.path);
@@ -171,16 +188,16 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     // ?inside=1: from the spaces inside it too, where they have a membership of their own.
     try {
       const r = removeFromSpace(cf, me(res), path, target, req.query.inside === "1");
-      const called = (p: string) => (p.includes("/") ? p : sharedSpaceByPath(cf, p)?.name ?? p), you = target === me(res), who = cf.store.user(target)?.label ?? target;
-      const left = r.still_in.length ? ` ${you ? "You" : who} still ${you ? "see" : "sees"} ${r.still_in.slice(0, 5).map(called).join(", ")}${r.still_in.length > 5 ? ` and ${r.still_in.length - 5} more` : ""}.` : "";
-      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.map(called).join(", ")}.${left}`, { still_in: r.still_in });
+      const you = target === me(res), who = cf.store.user(target)?.label ?? target;
+      const left = r.still_in.length ? ` ${you ? "You" : who} still ${you ? "see" : "sees"} ${r.still_in.slice(0, 5).map((p) => words(me(res), p)).join(", ")}${r.still_in.length > 5 ? ` and ${r.still_in.length - 5} more` : ""}.` : "";
+      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.map((p) => words(me(res), p)).join(", ")}.${left}`, { still_in: r.still_in });
     } catch (e) { fail(res, 400, (e as Error).message); }
   });
   router.post("/invitations/:path", json, (req, res) => {
     const path = String(req.params.path);
     const accept = req.body?.answer === "accept";
     if (!answerSpaceInvite(cf, me(res), path, accept)) return fail(res, 404, "That invitation is no longer there.");
-    ok(res, accept ? `You joined ${sharedSpaceByPath(cf, path)?.name ?? path}.` : "Invitation declined.");
+    ok(res, accept ? `You joined ${words(me(res), path)}.` : "Invitation declined.");
   });
 
   // ---- Claude Code keys ------------------------------------------------------------------------

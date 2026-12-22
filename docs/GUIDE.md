@@ -72,7 +72,7 @@ and **What AI tools read about** it. A source that stopped working is a line in 
 address opens Context filtered to Personal.
 
 - **People**: tap the row to see everyone and what they can do. Owners invite by email there, change what someone can do
-  (**Can read**, **Can add and edit**, **Owner**), remove people, and copy or cancel a waiting invitation. Nobody else sees
+  (**Can read**, **Can add and edit**, **Owner**; more when the space around it gives them more), remove people, and copy or cancel a waiting invitation. Nobody else sees
   email addresses or invitations.
 - **Add**: a memory, documents, or things you already have in Personal (ticked by you, then the Move sheet says who will
   see them). Never suggested: things already waiting to move, you and memories mainly about you, and your family.
@@ -128,18 +128,40 @@ The policy is in `src/policy.ts`; the rules behind it are in the spec, §4.7.4 a
 
 **New space** (`/app/share`) is one screen: a name, the email addresses of who should be in it, and Create. The name can be
 anything; AI tools and links use a short name made from it (Apollo Labs becomes `apollo-labs`), which you can change before
-you create it, not after. Separate areas inside it (engineering, go-to-market, and leadership for only the people you add) are
+you create it, not after. When a name could be mistaken for another space's, the app shows the short name with it: NovaPay
+(novapay-2). Words the app uses itself (Personal, Only you, Everything) can't be a name. Separate areas inside it (engineering, go-to-market, and leadership for only the people you add) are
 there if you open them, and off. Either all of it is made or nothing is.
 
 The server sends no email: **Copy invitation** gives you the text to send, with the space's name and where to sign in and
 nothing about what is in it. The person signs in with that address and presses Join. While `CF_SIGNUP=off`, a waiting
-invitation from an owner also lets that verified address open an account (`CF_SPACE_INVITES`, below).
+invitation from an owner also lets that verified address open an account, for 30 days after it was written (`CF_SPACE_INVITES`,
+below). Whom those new people invite in turn counts towards the same owner's number.
 
 JSON API: `POST /api/v1/spaces` with `{ "name", "slug"?, "description"?, "areas"?: [{ "name", "slug"?, "description"?, "restricted"? }],
 "invite"?: ["ana@example.com"] }`, all in one transaction. With `"parent": "<path>"` (its owners) it goes inside another space, and
 `"restricted": true` keeps the parent's members out. A taken short name answers 400 with `error: "taken"` and a free
-`suggestion`. A product's `beforeCreateSpace` may refuse a new top-level space; its message is shown when the screen opens.
+`suggestion`; a name, short name or address that can't be used says which with `field`. A product's `beforeCreateSpace` may refuse a new top-level space; its message is shown when the screen opens.
 `POST /api/v1/spaces/<path>/invites` invites one more person.
+
+**Protocol details**
+
+- **Discovery:** `401` with `WWW-Authenticate` pointing at RFC 9728 metadata; one authorization server (this one).
+- **Clients:** Client ID Metadata Documents first, Dynamic Client Registration as a fallback; public clients with
+  PKCE (S256). Client metadata is fetched with an SSRF guard (no private or internal addresses).
+- **Tokens:** opaque, stored hashed, bound to this server's `/mcp` resource, 1 hour; refresh tokens rotate (30 days)
+  with reuse detection. `iss` is returned on redirect (RFC 9207).
+- **What a tool may use:** chosen on the Allow page, changed later under Connections (`PATCH /api/v1/connections/:id`), only by
+  the signed-in person it belongs to, never by the tool. It applies at once to tokens already issued. A space includes the
+  ones inside it, except restricted ones, which are ticked on their own.
+- **Losing a space:** when someone leaves a space or it is deleted, their tools lose it for good. Joining again gives it to
+  no tool by itself, and no other space takes its place. A lost place to save becomes "ask".
+- **Allow only counts when it was meant:** the button works once the page has been visible and in focus for 0.7 seconds
+  (`assets/allow.js`). Without scripts, the person signs in again for that authorization.
+- **Without a connection:** `GET /api/v1/brief?paste=1` is what the steps offer to copy: only the Personal space.
+- **Proof that it works:** Connections shows when each tool last read your context, noted at most once a minute.
+- **Claude Code against a hosted server:** Connections creates a read-only key, then
+  `ctxfed connect claude-code --hosted https://cf.example.com` (it asks for the `cfk_…` key) installs hooks that fetch the brief from
+  it. Only the repository's git remote is sent, never paths or files.
 
 ### Sign-in
 
@@ -159,7 +181,8 @@ CF_PASSWORD_LOGIN=0           # optional: providers only
 
 Who gets in, in order: someone who signed in before (matched on the provider's subject, never on email), then an
 invite (verified email only, used once), then sign-up if `CF_SIGNUP` allows it, then a waiting invitation to a shared space
-(verified email only, within the owner's `CF_SPACE_INVITES`; they still choose whether to join). Authorization code with PKCE,
+(verified email only, no older than 30 days, within the owner's `CF_SPACE_INVITES`, and not for an address that has an account
+already; they still choose whether to join). Authorization code with PKCE,
 `state` tied to a browser cookie, `nonce`; the ID token is checked for issuer, audience and expiry. Only
 provider-verified emails are ever used.
 

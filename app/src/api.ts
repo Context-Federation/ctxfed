@@ -165,7 +165,7 @@ export const kindName = (k: string) => KINDS.find((x) => x.id === k)?.one ?? k;
 export interface Connection { id: string; name: string; site: string; granted: string[]; saves_to: string | null; since: string; family: "claude" | "claude-code" | "chatgpt" | "codex" | "cursor" | "other";
   last_read: string | null; last_save: string | null; untracked: boolean }
 /** A space a tool can be given. `comes_with`: the spaces that bring it along; a restricted one is never brought along. */
-export interface ToolSpace { path: string; description: string; writable: boolean; restricted: boolean; comes_with: string[];
+export interface ToolSpace { path: string; /** In words. */ name: string; description: string; writable: boolean; restricted: boolean; comes_with: string[];
   /** Someone else is in it: they see what is saved there, and may have written rules. */
   others: boolean }
 export interface ConnectionsData { mcpUrl: string; useLine: string; spaces: ToolSpace[]; connections: Connection[] }
@@ -195,12 +195,13 @@ export interface OverviewSource { id: string; name: string; space: string; state
   last_run: { finished_at: string; outcome: "ok" | "partial" | "failed"; errors: { code: string; message: string }[] } | null }
 export interface TimelineEvent { at: string; type: "added" | "changed" | "ended";
   record: { kind: "memory" | "entity" | "link"; id: string; text: string; type: string; space: string; about?: string }; by: string; replaces?: { id: string; text: string } }
-/** Someone in a space. `through`: the space around it that lets them in as well. Email and `also_in` (spaces inside where they have a place of their own): owners only. */
-export interface SpaceMember { user: string; label: string; role: SpaceRole; you: boolean; inherited: boolean; through: string | null; email?: string | null; also_in?: string[] }
+/** Someone in a space. `role`: what they can do, wherever it comes from; `direct`: what was set here, which can be less. `through`: the space around it that lets them in as well. Email and `also_in` (spaces inside where they have a place of their own): owners only. */
+export interface SpaceMember { user: string; label: string; role: SpaceRole; direct: SpaceRole | null; you: boolean; inherited: boolean; through: { name: string; role: SpaceRole } | null; email?: string | null; also_in?: string[] }
+/** `parent`: the path of the space around it, when they can see that; `outer`: what it is called. `tools`: how many of their AI tools read this space. */
 export interface SpaceOverview {
-  space: { path: string; name: string; description: string; personal: boolean; restricted: boolean; parent: string | null; created_at: string };
+  space: { path: string; name: string; description: string; personal: boolean; restricted: boolean; parent: string | null; outer: string | null; created_at: string };
   you: { role: SpaceRole; can_edit: boolean; can_write: boolean };
-  members: SpaceMember[]; invites: { email: string; role: SpaceRole }[]; sub_spaces: { path: string; name: string; description: string }[];
+  members: SpaceMember[]; invites: { email: string; role: SpaceRole }[]; sub_spaces: { path: string; name: string; description: string; restricted: boolean }[]; tools: number;
   standing: { id: string; kind: Kind; text: string; about: { id: string; label: string } | null; by: string; updated_at: string; stale: boolean }[];
   things: { id: string; label: string; type: string; memories: number; stale: boolean }[];
   review: { items: { id: string; what: "proposal" | "move" | "skill"; text: string; kind: string; space: string; at: string; from_document: boolean; version?: number }[]; total: number };

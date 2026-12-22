@@ -2,10 +2,13 @@
 // check for what they picked. The Allow page, a connection's Change sheet and a computer's key all go through here.
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
+import { byPlace, spaceWords } from "../names.js";
 import type { Connection } from "../types.js";
 
 export interface GrantOption {
   path: string;
+  /** Its name in words. */
+  name: string;
   description: string;
   /** The person can save there (editor or owner, or their own space). */
   writable: boolean;
@@ -27,6 +30,8 @@ export interface Grants {
   options: GrantOption[];
   /** What a grant gives now: the outermost spaces it opens. What a card shows is what the tool can read. */
   current: (granted: string[]) => string[];
+  /** Whether a connection with this grant reads that space. */
+  canRead: (granted: string[], path: string) => boolean;
   /** Whether a connection with this grant could save there. "ask" always works: the tool asks where, each time. */
   canSave: (granted: string[], savesTo: string) => boolean;
   /**
@@ -47,14 +52,15 @@ export function grantsFor(cf: CF, user: string): Grants {
     if (!role) continue;
     const by = access.openedBy(s.id), path = access.path(s.id);
     opened.set(path, by.map((id) => access.path(id)));
-    options.push({ path, description: s.description ?? "", writable: role !== "reader", restricted: s.kind === "shared" && !s.inherit_members,
+    options.push({ path, name: spaceWords(s), description: s.description ?? "", writable: role !== "reader", restricted: s.kind === "shared" && !s.inherit_members,
       comes_with: by.slice(1).filter((id) => access.role(user, id)).map((id) => access.path(id)), others: s.kind === "shared" && by.some((id) => peopled.has(id)) });
   }
-  options.sort((a, b) => Number(!a.path.startsWith("~")) - Number(!b.path.startsWith("~")) || a.path.localeCompare(b.path));
+  options.sort((a, b) => byPlace(a.path, b.path));
   const byPath = new Map(options.map((o) => [o.path, o]));
 
   const reads = (granted: string[]) => { const g = new Set(granted); return options.filter((o) => opened.get(o.path)!.some((p) => g.has(p))); };
   const current = (granted: string[]) => { const r = reads(granted), has = new Set(r.map((o) => o.path)); return r.filter((o) => !o.comes_with.some((p) => has.has(p))).map((o) => o.path); };
+  const canRead = (granted: string[], path: string) => granted.some((p) => opened.get(path)?.includes(p));
   const canSave = (granted: string[], savesTo: string) => savesTo === "ask" || reads(granted).some((o) => o.path === savesTo && o.writable);
   const check: Grants["check"] = (spaces, savesTo) => {
     const picked = [...new Set(spaces)];
@@ -68,7 +74,7 @@ export function grantsFor(cf: CF, user: string): Grants {
     return { error: !to ? "Choose where new things are saved." : !to.writable ? `You can only read ${placeName(savesTo)}. For new things, ${instead}.`
       : `New things can't be saved in ${placeName(savesTo)}, because you didn't tick it. Tick it too, or ${instead}.` };
   };
-  return { options, current, canSave, check };
+  return { options, current, canRead, canSave, check };
 }
 
 /**

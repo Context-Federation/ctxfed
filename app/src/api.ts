@@ -138,7 +138,12 @@ export const KINDS: { id: Kind; one: string; many: string; hint: string }[] = [
 ];
 export const kindName = (k: string) => KINDS.find((x) => x.id === k)?.one ?? k;
 
-export interface Connection { id: string; name: string; site: string; granted: string[]; saves_to: string; since: string; family: "claude" | "claude-code" | "chatgpt" | "other"; setup_done: boolean }
+/** A connected AI tool. `saves_to` is null when that place is gone; `untracked`: made before the server kept last_read. */
+export interface Connection { id: string; name: string; site: string; granted: string[]; saves_to: string | null; since: string; family: "claude" | "claude-code" | "chatgpt" | "codex" | "cursor" | "other";
+  last_read: string | null; last_save: string | null; untracked: boolean }
+/** A space a tool can be given. `comes_with`: the spaces that bring it along; a restricted one is never brought along. */
+export interface ToolSpace { path: string; description: string; writable: boolean; restricted: boolean; comes_with: string[] }
+export interface ConnectionsData { mcpUrl: string; useLine: string; spaces: ToolSpace[]; connections: Connection[] }
 export interface SpaceInfo { path: string; description: string; personal: boolean; restricted: boolean; writable: boolean; role: string; inherited: boolean;
   members?: { user: string; label: string; role: string; email: string | null; you: boolean; also_in: string[]; through?: string | null }[]; invites?: { email: string; role: string }[]; items?: number }
 export interface HookKey { id: string; label: string; created_at: string; last_used: string | null; spaces: string[] }

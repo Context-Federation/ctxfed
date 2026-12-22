@@ -257,7 +257,7 @@ test.describe("map and timeline", () => {
 });
 
 test.describe("chats", () => {
-  test("open a session, see the resume command, write a handoff, add a computer, delete", async ({ app }) => {
+  test("open a session, see the resume command, write a handoff, delete, find the computers", async ({ app }) => {
     await nav(app, "Chats");
     await app.getByRole("button", { name: /Fix the login bug in auth.ts/ }).click();
     const sheet = app.getByRole("dialog");
@@ -269,10 +269,9 @@ test.describe("chats", () => {
     await sheet.getByRole("button", { name: "Delete from the library…" }).click();
     await app.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
     await expect(app.getByText(/Deleted, with its transcript/)).toBeVisible();
-    await app.getByLabel("Name it").fill("Home desktop");
-    await app.getByRole("button", { name: "Create a key" }).click();
-    await expect(app.getByLabel("Command").first()).toHaveValue(/sessions login --url /);
-    await expect(app.getByLabel("Key").first()).toHaveValue(/^cfd_/);
+    // Computers are set up in one place, with the AI tools.
+    await app.getByRole("link", { name: "Your computers" }).click();
+    await expect(app.getByRole("listitem", { name: "Work laptop" })).toContainText("Keeps your chats in Personal.");
   });
 });
 
@@ -437,13 +436,6 @@ test.describe("knowledge sources", () => {
 });
 
 test.describe("settings pages", () => {
-  test("connections show how to add a tool", async ({ app }) => {
-    await nav(app, "Connections");
-    await expect(app.getByText("None yet.")).toBeVisible();
-    await app.locator("summary", { hasText: "claude.ai" }).click();
-    await expect(app.getByLabel("Connector address").first()).toBeVisible();
-  });
-
   test("spaces list the shared space and its members", async ({ app }) => {
     await nav(app, "Spaces");
     await expect(app.getByText("novapay").first()).toBeVisible();

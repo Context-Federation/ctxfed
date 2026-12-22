@@ -1,145 +1,212 @@
-import type React from "react";
-import { useEffect, useState } from "react";
-import { api, type Connection, type HookKey, type Me } from "../api";
-import { Button, Confirm, CopyField, inputCls, Notice, Section, spaceName } from "../components/ui";
+import { Laptop, Plug, Plus } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { api, type Connection, type ConnectionsData, type HookKey, type LibDevice, type Me } from "../api";
+import { AddTool, ChatSpace, ComputerSteps, Finish, NOTE_KEEP, type SetUp, setUpComputer, toolFor, TOOLS } from "../components/AddTool";
+import { isShared, placeList, placeName, saveChoices, SavePlace, SpacePicker } from "../components/SpacePicker";
+import { Button, Confirm, Notice, Section, Sheet } from "../components/ui";
 
-const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+/** "just now", "5 minutes ago", "yesterday", "on 3 Nov" */
+export function ago(iso: string, now = Date.now()): string {
+  const min = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (min < 2) return "just now";
+  if (min < 60) return `${min} minutes ago`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return h === 1 ? "1 hour ago" : `${h} hours ago`;
+  const days = Math.floor(h / 24);
+  return days === 1 ? "yesterday" : days < 7 ? `${days} days ago` : `on ${day(iso)}`;
+}
+const HOUR = 3_600_000;
 
+/** One computer: its Claude Code key and its chats key belong together when they carry the same name. */
+interface Computer { label: string; key?: HookKey; device?: LibDevice }
+function computers(keys: HookKey[], devices: LibDevice[]): Computer[] {
+  const free = [...devices];
+  const rows: Computer[] = keys.map((key) => { const i = free.findIndex((d) => d.label === key.label); return { label: key.label, key, device: i < 0 ? undefined : free.splice(i, 1)[0] }; });
+  return [...rows, ...free.map((device) => ({ label: device.label, device }))];
+}
+
+// Which AI tools use this, and does it work? One card for each, and the steps to add another.
 export function Connections({ me, onChange }: { me: Me; onChange: () => void }) {
-  const [data, setData] = useState<{ mcpUrl: string; useLine: string; connections: Connection[] } | null>(null);
-  const [keys, setKeys] = useState<HookKey[] | null>(null);
-  const [notice, setNotice] = useState("");
+  const hash = useLocation().hash.slice(1);
+  const [data, setData] = useState<ConnectionsData | null>(null);
+  const [keys, setKeys] = useState<HookKey[]>([]);
+  const [devices, setDevices] = useState<LibDevice[]>([]);
   const [error, setError] = useState("");
-  const [open, setOpen] = useState<string>(() => location.hash.slice(1) || "");
-  const load = () => Promise.all([api.get<typeof data>("/connections").then(setData), api.get<{ keys: HookKey[] }>("/claude-code/keys").then((k) => setKeys(k.keys))])
-    .catch((e: Error) => setError(e.message));
-  useEffect(() => { void load(); }, []);
-  const act = async (f: () => Promise<{ message?: string }>) => {
-    setError(""); setNotice("");
-    try { const r = await f(); if (r.message) setNotice(r.message); await load(); onChange(); } catch (e) { setError((e as Error).message); }
+  const [gone, setGone] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState("");
+  const library = me.features.includes("library");
+  const load = useCallback(() => Promise.all([
+    api.get<ConnectionsData>("/connections"), api.get<{ keys: HookKey[] }>("/claude-code/keys"),
+    library ? api.get<{ devices: LibDevice[] }>("/devices") : { devices: [] },
+  ]).then(([c, k, d]) => { setData(c); setKeys(k.keys); setDevices(d.devices); setError(""); }, (e: Error) => setError(e.message)), [library]);
+  useEffect(() => { void load(); }, [load]);
+
+  // The page notices by itself when a tool connects or reads: often while a set-up is open, once a minute otherwise.
+  const none = !!data && !data.connections.length && !keys.length && !devices.length;
+  const waiting = adding || none || !!data?.connections.some((c) => !c.last_read && Date.now() - Date.parse(c.since) < HOUR);
+  useEffect(() => {
+    const look = () => { if (document.visibilityState === "visible") void load(); };
+    const t = setInterval(look, waiting ? 5000 : 60_000);
+    document.addEventListener("visibilitychange", look);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", look); };
+  }, [waiting, load]);
+  // Tools connected or proven while the page is open: the menu's badge and Home follow.
+  const seen = data ? data.connections.map((c) => `${c.id}${c.last_read ? 1 : 0}`).join() : null;
+  const last = useRef<string | null>(null);
+  useEffect(() => { if (seen !== null && last.current !== null && last.current !== seen) onChange(); last.current = seen; }, [seen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Links from outside open the right place: #add, #claude, #claude-code, …
+  const ready = !!data;
+  useEffect(() => {
+    if (!ready || !hash) return;
+    const tool = TOOLS.some((t) => t.id === hash);
+    if (tool || hash === "add") setAdding(true);
+    if (tool) setOpen(hash);
+    requestAnimationFrame(() => document.getElementById(hash)?.scrollIntoView());
+  }, [ready, hash]);
+  const add = () => { setAdding(true); requestAnimationFrame(() => { const h = document.getElementById("add"); h?.scrollIntoView(); h?.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true }); }); };
+
+  const top = useRef<HTMLDivElement>(null);
+  const remove = async (paths: string[]) => {
+    setError(""); setGone("");
+    try { let m = ""; for (const p of paths) m = (await api.del<{ message: string }>(p)).message; await load(); setGone(m); onChange(); top.current?.focus(); } catch (e) { setError((e as Error).message); await load(); }
   };
+  const twice = (n: string) => (data?.connections.filter((c) => c.name === n).length ?? 0) > 1;
 
   return (
     <div>
-      <h1 className="text-[28px] font-semibold tracking-tight">Connections</h1>
-      <p className="mt-1 max-w-[65ch] text-graphite">The AI tools that read and save your context, and how to add more.</p>
-      <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[28px] font-semibold tracking-tight">Connections</h1>
+        {data && !none ? <Button variant="primary" onClick={add}><Plus size={16} aria-hidden />Add an AI tool</Button> : null}
+      </div>
+      <div ref={top} tabIndex={-1} className="mt-4 outline-none empty:mt-0" aria-live="polite">{gone ? <Notice>{gone}</Notice> : null}</div>
+      {error ? <div className="mt-4"><Notice tone="error">{error} <button type="button" onClick={() => load()} className="inline-flex min-h-11 items-center font-medium underline sm:min-h-0">Try again</button></Notice></div> : null}
 
       <Section id="tools" title="Your AI tools">
-        {data === null ? <div aria-busy className="h-16 rounded-md bg-sheet" /> : data.connections.length === 0
-          ? <p className="rounded-md border border-rule bg-sheet px-4 py-6 text-sm text-graphite">None yet. Pick an app below: it takes a minute.</p>
-          : <ul className="divide-y divide-rule rounded-md border border-rule bg-sheet">{data.connections.map((c) => (
-            <li key={c.id} className="px-4 py-4"><div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-medium">{c.name}{c.setup_done ? null : <span className="ml-2 rounded-full bg-iris-soft px-2 py-0.5 text-[12px] font-normal text-iris">One step left</span>}</p>
-                <p className="text-[13px] text-graphite">Sees {c.granted.map(spaceName).join(", ")}; saves to {spaceName(c.saves_to)}; since {date(c.since)}{c.site && c.site !== c.name ? `; from ${c.site}` : ""}</p>
-              </div>
-              <Confirm title={`Disconnect ${c.name}?`} action={`Disconnect ${c.name}`} onConfirm={() => act(() => api.del(`/connections/${encodeURIComponent(c.id)}`))}
-                body={<ul className="list-disc space-y-1 pl-5"><li>{c.name} stops reading and saving your context right away.</li><li>What it already saved stays in your context.</li>
-                  <li>To use it again, connect it again; you'll choose its spaces once more.</li><li>If you added the "use Context Federation" line to its settings, remove it there too.</li></ul>}
-                trigger={<Button>Disconnect…</Button>} />
-              </div>
-              {c.setup_done ? null : <SetupStep c={c} useLine={data.useLine} act={act} />}
-            </li>))}</ul>}
+        {!data ? (error ? null : <div aria-busy className="h-28 rounded-lg bg-sheet" />) : none
+          ? <p className="text-sm text-graphite">None yet. Pick one below. This page tells you when it works.</p>
+          : <ul className="space-y-3">
+            {data.connections.map((c) => <ToolCard key={c.id} c={c} data={data} since={twice(c.name)} quiet={adding} reload={load} remove={remove} />)}
+            {computers(keys, devices).map((c) => <ComputerCard key={c.key?.id ?? c.device!.id} c={c} me={me} data={data} reload={load} remove={remove} />)}</ul>}
       </Section>
 
-      <Section id="add" title="Add a tool" description="Every app connects to the same address. You sign in here once, and choose which spaces it can see.">
-        {data ? <div className="divide-y divide-rule rounded-md border border-rule bg-sheet">
-          {[
-            { id: "claude", name: "claude.ai", steps: <>
-              <li>In claude.ai: Settings, Connectors, <em>Add custom connector</em>. Paste this address:<CopyField id="u1" value={data.mcpUrl} label="Connector address" /></li>
-              <li>Sign in here when asked and choose its spaces.</li>
-              <li>So Claude saves here instead of its own memory: Settings, Profile, personal preferences. Paste:<CopyField id="l1" value={data.useLine} label="Line for your settings" multiline /></li></> },
-            { id: "chatgpt", name: "ChatGPT", steps: <>
-              <li>In ChatGPT: Settings, Connectors (developer mode), <em>Create</em>. Paste this address:<CopyField id="u2" value={data.mcpUrl} label="Connector address" /></li>
-              <li>Sign in here when asked and choose its spaces.</li>
-              <li>Settings, Personalization, Custom instructions. Paste:<CopyField id="l2" value={data.useLine} label="Line for your settings" multiline /></li></> },
-            { id: "other", name: "Another app or agent", steps: <>
-              <li>Any app that supports MCP connectors (remote, with sign-in) can use this address:<CopyField id="u3" value={data.mcpUrl} label="Connector address" /></li></> },
-          ].map((a) => (
-            <details key={a.id} open={open === a.id} onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) setOpen(a.id); }} className="group px-4">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between font-medium">{a.name}<span aria-hidden className="text-graphite group-open:rotate-90">›</span></summary>
-              <ol className="list-decimal space-y-4 pb-5 pl-5 text-sm">{a.steps}</ol>
-            </details>))}
-        </div> : null}
-      </Section>
-
-      <Section id="claude-code" title="Claude Code" description="Claude Code can also get your brief at the start of every session, relevant memories with each message, and a reminder to save here. That needs a key and one command on your computer.">
-        <ClaudeCode me={me} keys={keys} act={act} />
-      </Section>
+      {data && (adding || none) ? (
+        <Section id="add" title="Add an AI tool">
+          <AddTool data={data} keys={keys} me={me} open={open} setOpen={(id) => { setOpen(id); setAdding(true); }} reload={load} />
+        </Section>) : null}
     </div>
   );
 }
 
-function ClaudeCode({ me, keys, act }: { me: Me; keys: HookKey[] | null; act: (f: () => Promise<{ message?: string }>) => Promise<void> }) {
-  const [label, setLabel] = useState("");
-  const [spaces, setSpaces] = useState<string[]>(me.spaces.filter((s) => s.personal).map((s) => s.path));
-  const [created, setCreated] = useState<{ key: string; command: string } | null>(null);
+const Card = ({ icon, name, small, status, children, actions }: { icon: ReactNode; name: string; small?: string; status: ReactNode; children?: ReactNode; actions: ReactNode }) => (
+  <li className="rounded-lg border border-rule bg-sheet p-4" aria-label={name}>
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex min-w-0 gap-3"><span aria-hidden className="mt-0.5 shrink-0 text-graphite">{icon}</span>
+        <div className="min-w-0 space-y-1 text-sm"><h3 className="break-words text-[15px] font-medium">{name}{small ? <span className="ml-2 text-[13px] font-normal text-graphite">{small}</span> : null}</h3>{status}</div></div>
+      <div className="flex shrink-0 gap-2 pl-[30px] sm:pl-0">{actions}</div>
+    </div>{children}</li>);
+/** Green when it has read, quiet otherwise. The words say it too. */
+const Seen = ({ ok, children }: { ok: boolean; children: ReactNode }) => (
+  <p data-dynamic className="flex items-start gap-2"><span aria-hidden className={`mt-[7px] h-2 w-2 shrink-0 rounded-full ${ok ? "bg-k-status" : "bg-rule"}`} /><span>{children}</span></p>);
+
+function ToolCard({ c, data, since, quiet, reload, remove }: { c: Connection; data: ConnectionsData; since: boolean; quiet: boolean; reload: () => Promise<void>; remove: (p: string[]) => Promise<void> }) {
+  const [change, setChange] = useState(false);
+  const [said, setSaid] = useState("");
+  const path = `/connections/${encodeURIComponent(c.id)}`;
+  const fresh = Date.now() - Date.parse(c.since) < HOUR;
+  const small = [c.site && c.site !== c.name ? c.site : "", since ? `since ${day(c.since)}` : ""].filter(Boolean).join(", ");
+  return (
+    <Card icon={<Plug size={18} />} name={c.name} small={small} status={<>
+      <Seen ok={!!c.last_read}>{c.last_read ? `Read your context ${ago(c.last_read)}` : c.untracked ? "Connected. The next time it reads your context, you see it here." : "Connected, but hasn't read your context yet"}</Seen>
+      <p className="text-graphite">{c.granted.length ? `Uses ${placeList(c.granted)}` : "Can't use anything any more. Press Change to choose."}</p>
+      {c.granted.length && !c.saves_to ? <p className="text-danger">Has nowhere to save new things. Press Change to choose.</p>
+        : c.saves_to && c.saves_to !== "ask" && isShared(c.saves_to) ? <p className="text-graphite">Saves new things in {placeName(c.saves_to)}, where its members see them</p> : null}
+      <p role="status" className="font-medium empty:hidden">{said}</p>
+    </>} actions={<>
+      <Button onClick={() => setChange(true)} aria-label={`Change what ${c.name} can use`}>Change</Button>
+      <Confirm title={`Disconnect ${c.name}?`} action="Disconnect" onConfirm={() => remove([path])}
+        body={<p>{c.name} can't read or save your context any more. What it saved stays. You can connect it again later.</p>}
+        trigger={<Button aria-label={`Disconnect ${c.name}`}>Disconnect</Button>} /></>}>
+      {/* The steps under "Add an AI tool" already show what's left: not twice on one page. */}
+      {c.last_read || c.untracked || quiet ? null : (
+        <details open={fresh || undefined} className="mt-3 border-t border-rule pt-1">
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-iris">Two steps to make it work</summary>
+          <div className="pt-2"><Finish tool={toolFor(c.family)} name={c.name} c={c} useLine={data.useLine} /></div>
+        </details>)}
+      {change ? <ChangeSheet name={c.name} data={data} spaces={c.granted} saves={c.saves_to} onClose={() => setChange(false)}
+        save={async (spaces, saves_to) => { await api.patch(path, { spaces, saves_to }); await reload(); setSaid("Saved. It counts right away."); }} /> : null}
+    </Card>
+  );
+}
+
+function ComputerCard({ c, me, data, reload, remove }: { c: Computer; me: Me; data: ConnectionsData; reload: () => Promise<void>; remove: (p: string[]) => Promise<void> }) {
+  const [change, setChange] = useState(false), [chats, setChats] = useState(false);
+  const [said, setSaid] = useState("");
+  const { key, device } = c, name = key ? `Claude Code on ${c.label}` : c.label;
+  const paths = [...(key ? [`/claude-code/keys/${encodeURIComponent(key.id)}`] : []), ...(device ? [`/devices/${encodeURIComponent(device.id)}`] : [])];
+  return (
+    <Card icon={<Laptop size={18} />} name={name} status={<>
+      {key ? <><Seen ok={!!key.last_used}>{key.last_used ? `Read your context ${ago(key.last_used)}` : "Hasn't read your context yet"}</Seen>
+        <p className="text-graphite">{key.spaces.length ? `Uses ${placeList(key.spaces)}` : "Can't use anything any more. Press Change to choose."}</p></> : null}
+      {device ? <p data-dynamic className="text-graphite">Keeps your chats in {placeList(device.spaces)}. {device.last_seen ? `Last sent ${ago(device.last_seen)}.` : "Nothing sent yet."}</p>
+        : me.features.includes("library") ? <p className="text-graphite">Doesn't keep your chats. <button type="button" onClick={() => setChats(true)} className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">Keep them</button></p> : null}
+      <p role="status" className="font-medium empty:hidden">{said}</p>
+    </>} actions={<>
+      {key ? <Button onClick={() => setChange(true)} aria-label={`Change what ${name} can use`}>Change</Button> : null}
+      <Confirm title={`Remove ${c.label}?`} action="Remove" onConfirm={() => remove(paths)}
+        body={<ul className="list-disc space-y-1 pl-5">{key ? <li>Claude Code there no longer starts with your context.</li> : null}{device ? <li>It stops sending chats. The ones you have stay.</li> : null}
+          <li>To use it again, set it up again.</li></ul>}
+        trigger={<Button aria-label={`Remove ${c.label}`}>Remove</Button>} /></>}>
+      {change && key ? <ChangeSheet name={name} data={data} spaces={key.spaces} onClose={() => setChange(false)}
+        save={async (spaces) => { await api.patch(paths[0], { spaces }); await reload(); setSaid("Saved. It counts from the next session."); }} /> : null}
+      {chats ? <ChatsSheet label={c.label} data={data} onClose={() => setChats(false)} reload={reload} /> : null}
+    </Card>
+  );
+}
+
+/** What a tool can use, after connecting. Nothing changes until Save, and then at once. `saves` left out: it only reads. */
+function ChangeSheet({ name, data, spaces, saves, onClose, save }: { name: string; data: ConnectionsData; spaces: string[]; saves?: string | null; onClose: () => void; save: (spaces: string[], saves_to?: string) => Promise<void> }) {
+  const [ticked, setTicked] = useState(spaces);
+  const [place, setPlace] = useState(saves ?? "");
   const [error, setError] = useState("");
-  const create = async () => {
-    setError("");
-    try { const r = await api.post<{ key: string; command: string }>("/claude-code/keys", { label, spaces }); setCreated(r); setLabel(""); await act(async () => ({})); }
-    catch (e) { setError((e as Error).message); }
+  const [busy, setBusy] = useState(false);
+  const choices = saves === undefined ? [] : saveChoices(data.spaces, ticked);
+  // A place that is no longer ticked isn't replaced behind the person's back: they choose.
+  const value = !choices.length ? "ask" : choices.length === 1 ? choices[0] : place === "ask" || choices.includes(place) ? place : "";
+  const go = async () => {
+    if (!ticked.length) { setError("Choose at least one space, or disconnect it instead."); return; }
+    if (saves !== undefined && !value) { setError("Choose where new things are saved."); return; }
+    setBusy(true); setError("");
+    try { await save(ticked, saves === undefined ? undefined : value); onClose(); } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   return (
-    <div className="space-y-4">
-      {created ? (
-        <div className="rounded-md border border-iris bg-sheet p-4">
-          <p className="font-medium">Your new key. Copy it now: it won't be shown again.</p>
-          <p className="mt-1 text-sm text-graphite">Run the command on the computer where you use Claude Code (Node 22.13 or later) and paste the key when it asks. Then, in Claude Code, run <code>/mcp</code> to sign in, and start a new session.</p>
-          <CopyField id="cc-cmd" value={created.command} label="Setup command" multiline />
-          <CopyField id="cc-key" value={created.key} label="Key" />
-          <Button className="mt-3" onClick={() => setCreated(null)}>Done</Button>
-        </div>
-      ) : (
-        <form noValidate onSubmit={(e) => { e.preventDefault(); void create(); }} className="rounded-md border border-rule bg-sheet p-4">
-          <label htmlFor="cc-label" className="text-sm font-medium">Name the key after the computer</label>
-          <input id="cc-label" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={60} placeholder="e.g. Work laptop" className={`mt-2 ${inputCls}`} />
-          <fieldset className="mt-4">
-            <legend className="text-sm font-medium">Spaces it can read</legend>
-            {me.spaces.map((s) => (
-              <label key={s.path} className="flex min-h-10 items-center gap-3 text-sm">
-                <input type="checkbox" checked={spaces.includes(s.path)} onChange={(e) => setSpaces(e.target.checked ? [...spaces, s.path] : spaces.filter((x) => x !== s.path))} className="h-4 w-4 accent-[var(--color-iris)]" />
-                {spaceName(s.path)}{s.personal ? "" : <span className="text-graphite"> (shared)</span>}
-              </label>))}
-            <p className="mt-1 text-[13px] text-graphite">Shared spaces can hold rules other members wrote. Tick one only if you want those rules in your Claude Code sessions.</p>
-          </fieldset>
-          {error ? <div className="mt-3"><Notice tone="error">{error}</Notice></div> : null}
-          <Button variant="primary" type="submit" className="mt-4">Create key</Button>
-        </form>
-      )}
-      {keys?.length ? <ul className="divide-y divide-rule rounded-md border border-rule bg-sheet">{keys.map((k) => (
-        <li key={k.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
-          <div><p className="font-medium">{k.label}</p>
-            <p className="text-[13px] text-graphite">Reads {k.spaces.map(spaceName).join(", ")}; created {date(k.created_at)}; {k.last_used ? `last used ${date(k.last_used)}` : "not used yet"}</p></div>
-          <Confirm title={`Revoke "${k.label}"?`} action="Revoke key" onConfirm={() => act(() => api.del(`/claude-code/keys/${encodeURIComponent(k.id)}`))}
-            body={<ul className="list-disc space-y-1 pl-5"><li>Claude Code on that computer stops getting your brief and context, right away.</li>
-              <li>Its MCP connection (signed in with <code>/mcp</code>) is separate: disconnect it above if you want that gone too.</li><li>To set it up again, create a new key.</li></ul>}
-            trigger={<Button>Revoke…</Button>} />
-        </li>))}</ul> : null}
-    </div>
+    <Sheet open onOpenChange={(o) => { if (!o) onClose(); }} title={`What ${name} can use`}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); void go(); }} className="space-y-5">
+        <SpacePicker spaces={data.spaces} value={ticked} onChange={(v) => { setTicked(v); setError(""); }} tool={name} legend="Tick what it can use" />
+        {saves === undefined || !ticked.length ? null : <SavePlace choices={choices} value={value} onChange={(v) => { setPlace(v); setError(""); }} invalid={!!error && !value} />}
+        {error ? <Notice tone="error">{error}</Notice> : null}
+        <div className="flex gap-2"><Button variant="primary" type="submit" disabled={busy}>Save</Button><Button type="button" onClick={onClose}>Cancel</Button></div>
+      </form>
+    </Sheet>
   );
 }
 
-const WHERE: Record<Connection["family"], { where: React.ReactNode; why: string }> = {
-  claude: { where: <>In claude.ai: <em>Settings, Profile</em>, the box for personal preferences.</>, why: "Without it, Claude often uses its own memory instead of yours here." },
-  chatgpt: { where: <>In ChatGPT: <em>Settings, Personalization, Custom instructions</em>.</>, why: "Without it, ChatGPT often uses its own memory instead of yours here." },
-  "claude-code": { where: <>In <code>~/.claude/CLAUDE.md</code> on your computer (create it if it isn't there), or set up the hooks under Claude Code below.</>, why: "So every session starts with your brief." },
-  other: { where: <>In the app's custom instructions or system prompt, wherever it has one.</>, why: "So it reads your context first and saves here." },
-};
-
-function SetupStep({ c, useLine, act }: { c: Connection; useLine: string; act: (f: () => Promise<{ message?: string }>) => Promise<void> }) {
-  const w = WHERE[c.family];
+function ChatsSheet({ label, data, onClose, reload }: { label: string; data: ConnectionsData; onClose: () => void; reload: () => Promise<void> }) {
+  const [space, setSpace] = useState("~");
+  const [made, setMade] = useState<SetUp | null>(null);
+  const [error, setError] = useState("");
+  const places = data.spaces.filter((s) => s.writable).map((s) => s.path);
+  const go = async () => { setError(""); try { setMade(await setUpComputer(label, { chats: space })); await reload(); } catch (e) { setError((e as Error).message); } };
   return (
-    <div className="mt-3 rounded-md border border-iris/30 bg-iris-soft/60 px-4 py-4 text-sm">
-      <p className="font-medium">One more step: tell {c.name} to use your context</p>
-      <p className="mt-1 text-graphite">{w.why} Paste this line:</p>
-      <CopyField id={`setup-${c.id}`} value={useLine} label={`Line for ${c.name}'s settings`} multiline />
-      <p className="mt-2 text-graphite">{w.where}</p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button variant="primary" onClick={() => act(() => api.post(`/connections/${encodeURIComponent(c.id)}/setup`, { done: true }))}>I've added it</Button>
-        <Button variant="plain" className="text-graphite" onClick={() => act(() => api.post(`/connections/${encodeURIComponent(c.id)}/setup`, { done: true }))}>Skip, it's not needed</Button>
-      </div>
-    </div>
+    <Sheet open onOpenChange={(o) => { if (!o) onClose(); }} title={`Keep the chats from ${label}`}>
+      {made ? <><ComputerSteps made={made} /><Button className="mt-5" onClick={onClose}>Done</Button></> : (
+        <div className="space-y-4 text-sm"><p>{NOTE_KEEP}</p>
+          {places.length > 1 ? <ChatSpace value={space} onChange={setSpace} spaces={places} /> : null}
+          {error ? <Notice tone="error">{error}</Notice> : null}
+          <Button variant="primary" onClick={go}>Keep my chats</Button></div>)}
+    </Sheet>
   );
 }

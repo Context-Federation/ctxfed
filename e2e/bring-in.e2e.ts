@@ -129,12 +129,14 @@ test("a full plan says how many too many, and where the plans are", async ({ app
 
 test("a very long word stays on the screen", async ({ app, world }) => {
   const long = `https://example.com/${"a".repeat(100)}`;
-  await world.cf.callTool({ user: "sarah", granted: ["~"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }, "remember", { memories: [{ kind: "fact", text: `The recipe is at ${long}` }] });
-  const wide = () => app.evaluate(() => document.scrollingElement!.scrollWidth - window.innerWidth);
+  await world.cf.callTool({ user: "sarah", granted: ["~"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }, "remember", { memories: [{ kind: "fact", text: `The recipe is at ${long}` }, { kind: "rule", text: `Always look at ${long}` }] });
+  // Against the screen: on a phone the window grows along with a page that is too wide.
+  const wide = async () => (await app.evaluate(() => document.scrollingElement!.scrollWidth)) - app.viewportSize()!.width;
   await app.goto(`${world.base}/app/context`); const row = app.getByRole("button", { name: /The recipe is at/ }); await expect(row).toBeVisible();
   expect(await wide()).toBeLessThanOrEqual(0); expect((await row.boundingBox())!.width).toBeLessThanOrEqual(app.viewportSize()!.width);
   await row.click(); await expect(app.getByRole("dialog")).toBeVisible(); expect(await app.getByRole("dialog").evaluate((d) => [...d.querySelectorAll("*")].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX === "auto").length)).toBe(0);
-  await app.goto(`${world.base}/app/`); await expect(app.getByRole("main")).toContainText("Hello"); expect(await wide()).toBeLessThanOrEqual(0);
+  // Home shows one waiting rule at a time.
+  await app.goto(`${world.base}/app/`); await app.getByRole("button", { name: "Dismiss" }).click(); await app.getByRole("button", { name: "Delete it" }).click(); await expect(app.getByRole("main")).toContainText("Always look at"); expect(await wide()).toBeLessThanOrEqual(0);
 });
 
 test("without a chat library there are two ways, not three", async ({ app, world }) => {

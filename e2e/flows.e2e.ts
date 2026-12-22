@@ -113,7 +113,7 @@ test.describe("bulk and space focus", () => {
     await expect(app.getByText(/2 wait for review/)).toBeVisible();
 
     await nav(app, "Review");
-    await expect(app.getByText("Move 2 items from Only you to novapay")).toBeVisible();
+    await expect(app.getByText("Move 2 items from your own space to novapay")).toBeVisible();
     await app.getByRole("checkbox", { name: "Vegetarian; doesn't eat fish either." }).uncheck();
     await app.getByRole("button", { name: "Move 1" }).click();
     await expect(app.getByText("Moved 1. Kept 1 where it was.")).toBeVisible();
@@ -428,6 +428,12 @@ test.describe("settings pages", () => {
     const dialog = app.getByRole("alertdialog", { name: "Remove Rob Diaz from novapay?" });
     await expect(dialog.getByRole("listitem")).toHaveText(["novapay/engineering"]);
     await expect(dialog.getByLabel("Remove from this too")).toBeChecked();
+    // From the inner space alone he'd keep seeing it through the outer one, so the dialog says that instead.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await app.getByRole("button", { name: "Remove…" }).last().click();
+    await expect(app.getByRole("alertdialog", { name: "Remove Rob Diaz from novapay/engineering?" })).toContainText("They still see novapay/engineering because they're also in novapay.");
+    await app.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await app.getByRole("button", { name: "Remove…" }).first().click();
     await dialog.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(app.getByText("Removed Rob Diaz from novapay, novapay/engineering.")).toBeVisible();
     expect(world.cf.store.members().filter((m) => m.user === "rob")).toEqual([]);

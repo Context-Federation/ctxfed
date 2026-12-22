@@ -98,15 +98,19 @@ export function Review({ onChange }: { onChange: () => void }) {
         {groups.map(([g, ms]) => <MoveGroup key={g} id={g} moves={ms} decide={decide} />)}
         {single.length ? <ul className="mt-2 divide-y divide-rule border-y border-rule">{single.map((m) => (
           <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><span><span className="font-serif text-[17px]">{m.label}</span>
-            <span className="block text-[13px] text-graphite">from {spaceName(m.from)} to {spaceName(m.to)}. {moveEffect(m)}</span></span>
-            <span className="flex gap-2"><Button variant="primary" onClick={() => decide(m.id, "confirm", m.then_owner ? `Moved. The rule applies there once an owner of ${spaceName(m.to)} confirms it.` : "Moved.")}>Move it</Button><Button onClick={() => decide(m.id, "reject", "Kept where it was.")}>Keep it where it is</Button></span></li>))}</ul> : null}</section> : null}
+            <span className="block text-[13px] text-graphite">from {place(m.from)} to {place(m.to)}. {moveEffect(m)}</span></span>
+            <span className="flex gap-2"><Button variant="primary" onClick={() => decide(m.id, "confirm", m.then_owner ? `Moved. The rule applies there once an owner of ${place(m.to)} confirms it.` : "Moved.")}>Move it</Button><Button onClick={() => decide(m.id, "reject", "Kept where it was.")}>Keep it where it is</Button></span></li>))}</ul> : null}</section> : null}
     </div>
   );
 }
 
+/** A space inside a sentence: "from your own space to novapay". */
+const place = (p: string) => (p === "~" ? "your own space" : p.startsWith("~/") ? `your own ${p.slice(2)}` : p);
+
 /** Who starts or stops seeing it, in one sentence. */
-const moveEffect = (m: MoveItem) => (m.widens === false ? `Others in ${spaceName(m.from)} would no longer see it.` : `Everyone in ${spaceName(m.to)} would see it.`)
-  + (m.then_owner ? ` A rule applies there once an owner of ${spaceName(m.to)} confirms it.` : "");
+const moveEffect = (m: Pick<MoveItem, "from" | "to" | "widens" | "takes" | "then_owner">, it = "it") => [m.widens !== false ? `Everyone in ${place(m.to)} would see ${it}.` : "",
+  m.takes ? `Others in ${place(m.from)} would no longer see ${it}.` : "",
+  m.then_owner ? `A rule applies there once an owner of ${place(m.to)} confirms it.` : ""].filter(Boolean).join(" ");
 
 /** Two people, projects or organisations that look like one. When more people see the first, the second's names and
  *  description go there only if the person says so. */
@@ -137,11 +141,13 @@ function MoveGroup({ id, moves, decide }: { id: string; moves: MoveItem[];
   decide: (id: string, action: "confirm" | "reject", msg: string, except?: string[]) => Promise<void> }) {
   const [keep, setKeep] = useState<Set<string>>(new Set(moves.map((m) => m.id)));
   const left = moves.filter((m) => !keep.has(m.id)).map((m) => m.id);
+  // The items can come from several spaces, so say what holds for any of them.
+  const effect = moveEffect({ ...(moves.find((m) => m.takes) ?? moves[0]), widens: moves.some((m) => m.widens !== false), then_owner: moves.some((m) => m.then_owner) }, "them");
   const froms = [...new Set(moves.map((m) => m.from))];
   return (
     <div className="mt-3 rounded-md border border-rule bg-sheet px-5 py-5">
-      <p className="font-medium">Move {moves.length} items from {froms.map(spaceName).join(", ")} to {spaceName(moves[0].to)}</p>
-      <p className="mt-1 text-[13px] text-graphite">Asked for together. {moveEffect(moves.find((m) => m.then_owner) ?? moves[0])} Untick any that should stay where they are.</p>
+      <p className="font-medium">Move {moves.length} items from {froms.map(place).join(", ")} to {place(moves[0].to)}</p>
+      <p className="mt-1 text-[13px] text-graphite">Asked for together. {effect} Untick any that should stay where they are.</p>
       <ul className="mt-3 space-y-1">{moves.map((m) => (
         <li key={m.id}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-1 sm:min-h-0">
           <input type="checkbox" checked={keep.has(m.id)} className="mt-1 h-5 w-5 shrink-0 accent-[var(--color-iris)]"

@@ -160,13 +160,14 @@ function RemoveMember({ s, m, act }: { s: SpaceInfo; m: NonNullable<SpaceInfo["m
     <Confirm title={`Remove ${m.label} from ${s.path}?`} action="Remove"
       onConfirm={() => act(() => api.del(`/spaces/${encodeURIComponent(s.path)}/members/${encodeURIComponent(m.user)}${also.length && inside ? "?inside=1" : ""}`))}
       body={<div className="space-y-3">
-        <p>Their AI tools stop seeing {s.path}. What they saved there stays.</p>
+        {m.through ? <p>They still see {s.path}{" "}because they're also in {m.through}. To stop that, remove them from {m.through}{" "}instead.</p>
+          : <p>Their AI tools stop seeing {s.path}. What they saved there stays.</p>}
         {also.length ? <div>
           <p>They were also added to {also.length === 1 ? "a space" : "spaces"} inside it, and keep seeing {also.length === 1 ? "it" : "them"} unless you remove them there:</p>
           <ul className="mt-1 list-disc pl-5 text-ink">{also.map((p) => <li key={p}>{p}</li>)}</ul>
           <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-3 text-ink"><input type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)}
             className="h-5 w-5 shrink-0 accent-[var(--color-iris)]" />Remove from {also.length === 1 ? "this" : "these"} too</label></div> : null}
-        <p>Restricted spaces you aren't in aren't listed here. Their owners decide who stays.</p>
+        <p>If there are restricted spaces inside it that you aren't in, their owners decide who stays there.</p>
       </div>} trigger={<Button variant="plain" className="text-graphite">Remove…</Button>} />
   );
 }

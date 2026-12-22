@@ -9,7 +9,7 @@ export interface EntityItem { id: string; label: string; type: string; space: st
 export interface MemoryDuplicate { similarity: number; items: { id: string; kind: string; text: string; space: string; about: string; updated_at: string }[] }
 /** `widens`: more people see the first than the second. */
 export interface Duplicate { reason: string; widens: boolean; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
-export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string; widens?: boolean; then_owner?: boolean }
+export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string; widens?: boolean; takes?: boolean; then_owner?: boolean }
 export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number>; reasons?: string[] }; review_group?: string }
 export interface ReviewCitation { document: { id: string; title: string; url: string | null; space: string; source_kind: string } | null; anchor: string | null;
   passage: string | null; heading_path: string[]; status: "current" | "moved" | "changed" | "deleted" }
@@ -140,7 +140,7 @@ export const kindName = (k: string) => KINDS.find((x) => x.id === k)?.one ?? k;
 
 export interface Connection { id: string; name: string; site: string; granted: string[]; saves_to: string; since: string; family: "claude" | "claude-code" | "chatgpt" | "other"; setup_done: boolean }
 export interface SpaceInfo { path: string; description: string; personal: boolean; restricted: boolean; writable: boolean; role: string; inherited: boolean;
-  members?: { user: string; label: string; role: string; email: string | null; you: boolean; also_in: string[] }[]; invites?: { email: string; role: string }[]; items?: number }
+  members?: { user: string; label: string; role: string; email: string | null; you: boolean; also_in: string[]; through?: string | null }[]; invites?: { email: string; role: string }[]; items?: number }
 export interface HookKey { id: string; label: string; created_at: string; last_used: string | null; spaces: string[] }
 export interface PlanInfo { plan: { id: string; label: string; price?: string; commercialUse: boolean }; status: string; usage: { label: string; used: number; max: number | null; unit?: string }[];
   plans?: { id: string; label: string; price: string; features: string[]; current: boolean; purchasable: boolean }[];

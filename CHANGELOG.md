@@ -21,6 +21,9 @@ All notable changes to this project are listed here. The format follows
 - Names of things in other people's private spaces are never shown in Review or among duplicates; item counts and
   delete messages leave out what's in restricted spaces you can't read.
 - `helpful` counts once per memory, person and day. A bulk move leaves skills alone.
+- Whoever owns a space can always delete, merge or move the things in it, also when a rule of another space is limited
+  to them. Rules they don't own aren't ended or changed with it; one left without anything it applies to ends.
+- An owner who saves or rewords a rule that waits to replace another ends the one it replaces, as confirming it does.
 
 ### Changed
 - `remember` answers in words what waits, for whom and where to confirm it, and what a new memory resembles. Errors

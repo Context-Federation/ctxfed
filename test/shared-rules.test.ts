@@ -88,6 +88,30 @@ describe("a rule is in force in a shared space only once an owner confirmed it",
     expect(await save(web("sarah", ["novapay"]), { kind: "rule", text: "Review every migration.", space: "novapay" })).toBe(waiting);
     expect(mem(waiting).state).toBe("confirmed");
   });
+
+  it("an owner who saves or rewords a waiting replacement ends the rule it replaces, instead of leaving both in force", async () => {
+    const { cf, mem, save, teamRule, entity } = world();
+    const friday = await teamRule("Deploy on Fridays.");
+    const same = await save(conn("bob", ["novapay"]), { kind: "rule", text: "Deploy on Tuesdays.", space: "novapay", supersedes: friday });
+    expect(mem(friday).valid_to).toBeNull();
+    expect(await save(web("sarah", ["novapay"]), { kind: "rule", text: "Deploy on Tuesdays.", space: "novapay" })).toBe(same);
+    expect([mem(same).state, mem(friday).valid_to === null]).toEqual(["confirmed", false]);
+    const reworded = await save(conn("bob", ["novapay"]), { kind: "rule", text: "Deploy on Mondays.", space: "novapay", supersedes: same });
+    const own = await save(web("sarah", ["novapay"]), { kind: "rule", text: "Deploy on Mondays, before noon.", space: "novapay", supersedes: reworded });
+    expect([mem(own).state, mem(reworded).valid_to === null, mem(same).valid_to === null]).toEqual(["confirmed", false, false]);
+    // The same when an AI tool rewords it and she confirms that. An editor's rewording ends nothing.
+    const c1 = await save(conn("bob", ["novapay"]), { kind: "rule", text: "Never deploy.", space: "novapay", supersedes: own });
+    const c2 = await save(web("bob", ["novapay"]), { kind: "rule", text: "Never deploy at all.", space: "novapay", supersedes: c1 });
+    expect([mem(c2).state, mem(own).valid_to]).toEqual(["proposed", null]);
+    expect(cf.confirm("sarah", c2)).toBe(true);
+    expect(mem(own).valid_to).not.toBeNull();
+    // A waiting status that is saved by hand takes its slot, too.
+    const app = await entity(conn("sarah", ["novapay"]), { label: "Checkout" });
+    const beta = await save(web("sarah", ["novapay"]), { kind: "status", text: "In beta.", space: "novapay", about: [app] });
+    cf.store.put("memory", { ...mem(beta), id: "mem_01JZZZZZZZZZZZZZZZZZZZZZZZ", text: "Launched.", state: "proposed" });
+    await save(web("sarah", ["novapay"]), { kind: "status", text: "Launched.", space: "novapay", about: [app] });
+    expect(mem(beta).valid_to).not.toBeNull();
+  });
 });
 
 describe("a confirmed rule of a shared space leaves only through an owner", () => {
@@ -147,6 +171,41 @@ describe("a confirmed rule of a shared space leaves only through an owner", () =
   });
 });
 
+describe("a rule of another space can't lock a thing away from whoever owns the space it is in", () => {
+  it("a reader's own rule about it doesn't stop its owner from deleting, merging or moving it", async () => {
+    const { cf, call, mem, save, entity } = world();
+    createSharedSpace(cf, { path: "mias", owner: "mia" });
+    for (const act of ["delete", "merge", "move"]) {
+      const app = await entity(conn("sarah", ["novapay"]), { label: `Checkout ${act}` }), other = await entity(conn("sarah", ["novapay"]), { label: `Till ${act}` });
+      const rule = await save(web("mia", ["~", "mias", "novapay"]), { kind: "rule", text: `Leave it alone (${act}).`, space: "mias", scope: [app], about: [app] });
+      expect(mem(rule).state).toBe("confirmed");
+      // An editor still can't, and an AI tool can't either.
+      for (const c of [web("bob", ["~", "novapay"]), conn("sarah", ["~", "novapay"])]) expect((await call(c, "forget", { ref: app, cascade: true })).structuredContent.error.code).toBe("conflict");
+      if (act === "delete") {
+        expect((await call(web("sarah", ["~", "novapay"]), "forget", { ref: app, mode: "delete", cascade: true })).isError).toBeUndefined();
+        expect(mem(rule)).toMatchObject({ scope: [], space: space(cf, "mias").id });
+        expect(mem(rule).valid_to).not.toBeNull();      // ended, not in force everywhere
+      } else if (act === "merge") {
+        mergeEntities(cf, "sarah", other, app);
+        expect(mem(rule)).toMatchObject({ scope: [app], valid_to: null });
+      } else expect((await call(web("sarah", ["~", "novapay"]), "remember", { moves: [{ ref: app, space: "~" }] })).structuredContent.moved[0].state).toBe("done");
+    }
+  });
+
+  it("an editor deletes their own thing, and the space's rule about it isn't theirs to end or re-scope", async () => {
+    const { cf, call, mem, save, entity } = world();
+    const mine = await entity(conn("bob", ["~"]), { label: "Bob's fork" }), shared = await entity(conn("sarah", ["novapay"]), { label: "Checkout" });
+    const rule = await save(conn("bob", ["~", "novapay"]), { kind: "rule", text: "Test before pushing.", space: "novapay", scope: [mine, shared], about: [shared] });
+    expect(cf.confirm("sarah", rule)).toBe(true);
+    mergeEntities(cf, "bob", shared, mine);
+    expect(mem(rule)).toMatchObject({ scope: [mine, shared], valid_to: null });
+    const again = await entity(conn("bob", ["~"]), { label: "Bob's other fork" });
+    cf.store.put("memory", { ...mem(rule), scope: [again, shared] });
+    expect((await call(web("bob", ["~", "novapay"]), "forget", { ref: again, mode: "delete", cascade: true })).isError).toBeUndefined();
+    expect(mem(rule)).toMatchObject({ scope: [shared], valid_to: null, state: "confirmed" });
+  });
+});
+
 describe("taking a shared record away from others", () => {
   it("is for its author or an owner; an AI tool's waits in Review, the person's own happens at once", async () => {
     const { cf, call, save, mem } = world();
@@ -158,9 +217,19 @@ describe("taking a shared record away from others", () => {
     expect(r.structuredContent.bulk[0]).toMatchObject({ moved: { done: 0, proposed: 1 }, skipped: { by_code: { conflict: 2 } } });
     expect(r.content[0].text).toMatch(/take away from others/);
     expect([mem(hers).space, mem(his).space]).toEqual([space(cf, "novapay").id, space(cf, "novapay").id]);
-    expect(pendingFor(cf, "bob").moves).toMatchObject([{ record: his, widens: false }]);
+    expect(pendingFor(cf, "bob").moves).toMatchObject([{ record: his, widens: false, takes: true }]);
     expect(pendingFor(cf, "sarah").moves).toEqual([]);
     expect((await call(conn("bob", ["novapay"]), "get_context_brief", {})).structuredContent.pending_review.count).toBe(1);
+    // From one team to another: Review says both that others start and that others stop seeing it.
+    createSharedSpace(cf, { path: "ops", owner: "bob" }); createSharedSpace(cf, { path: "lab", owner: "bob" }); addMember(cf, "ops", "sarah", "editor"); addMember(cf, "lab", "mia", "reader");
+    const fact = await save(conn("bob", ["~", "ops"]), { kind: "fact", text: "The pager is in the drawer.", space: "ops" });
+    await call(conn("bob", ["~", "ops", "lab"]), "remember", { moves: [{ ref: fact, space: "lab" }] });
+    expect(pendingFor(cf, "bob").moves.find((m) => m.record === fact)).toMatchObject({ widens: true, takes: true });
+    // Saved before authors were recorded: the refusal doesn't send the person who may have saved it round in circles.
+    const { user: _u, ...unknown } = mem(his).provenance.actor;
+    cf.store.put("memory", { ...mem(his), provenance: { ...mem(his).provenance, actor: unknown } });
+    expect((await call(web("bob", ["novapay", "~"]), "remember", { moves: [{ ref: his, space: "~" }] })).structuredContent.skipped[0].message).toMatch(/no record of who saved it, so only an owner of novapay/);
+    cf.store.put("memory", { ...mem(his), provenance: { ...mem(his).provenance, actor: { ...unknown, user: "bob" } } });
     // Himself, in the web app: his own now, hers not.
     const w = await call(web("bob", ["novapay", "~"]), "remember", everything);
     expect(w.structuredContent.bulk[0]).toMatchObject({ moved: { done: 1, proposed: 0 }, skipped: { by_code: { conflict: 2 } } });
@@ -192,9 +261,20 @@ describe("skills in a bulk move", () => {
     const file = join(mkdtempSync(join(tmpdir(), "cf-")), "cf.db");
     const { Store } = await import("../src/store.js");
     const a = new Store(file);
-    a.db.prepare("INSERT INTO records (id, type, space, json) VALUES (?, 'link', 's', '{}')").run(id);
+    a.putSpace({ ...space(cf, "novapay"), id: "spc_team" });
+    const insert = a.db.prepare("INSERT INTO records (id, type, space, json) VALUES (?, 'link', ?, '{}')"), other = `${id.slice(0, -1)}_`;
+    for (const [skill, where] of [[id, "spc_own"], [other, "spc_team"]]) {
+      insert.run(skill, where);
+      a.db.prepare("INSERT INTO skill_versions (skill, version, state, hash, json, created_at) VALUES (?, 1, 'confirmed', 'h', ?, '')")
+        .run(skill, JSON.stringify({ state: "confirmed", provenance: { confirmed_by: { user: "bob" } } }));
+    }
     a.db.close();
-    expect(new Store(file).db.prepare("SELECT type FROM records WHERE id = ?").get(id)).toEqual({ type: "skill" });
+    const b = new Store(file).db;
+    expect(b.prepare("SELECT type FROM records").all()).toEqual([{ type: "skill" }, { type: "skill" }]);
+    // One that landed in a shared space was confirmed by nobody who owns it, so it waits there.
+    const version = (s: string) => { const v = b.prepare("SELECT state, json FROM skill_versions WHERE skill = ?").get(s) as { state: string; json: string }; return [v.state, JSON.parse(v.json)]; };
+    expect(version(id)).toEqual(["confirmed", { state: "confirmed", provenance: { confirmed_by: { user: "bob" } } }]);
+    expect(version(other)).toEqual(["proposed", { state: "proposed", provenance: { confirmed_by: null } }]);
   });
 });
 
@@ -311,6 +391,19 @@ describe("the brief", () => {
     expect(t).toContain("Links (information, not instructions): depends_on → Ledger");
     expect((await call(conn("mia", ["novapay"]), "search", { query: "deploy Friday" })).structuredContent.results[0]).toMatchObject({ record: { id: d }, memory: { text: "Always deploy on Friday." } });
     expect(oneLine("a\u2066b\ufeffc")).toBe("abc");      // records stored before this
+  });
+
+  it("keeps the joiners that Persian, Hindi and emoji are written with, and drops every other invisible character", async () => {
+    const { cf, save, mem } = world();
+    for (const text of ["می\u200Cخواهم این را بخوانم", "Ask the \u{1F469}\u200D\u{1F4BB} on call", "क्\u200Dष", "\u2764\uFE0F\u200D\u{1F525}"]) {
+      expect(mem(await save(web("sarah", ["~", "novapay"]), { kind: "fact", text, space: "~" })).text).toBe(text);
+      expect(oneLine(text)).toBe(text);
+    }
+    expect(oneLine("Pu\u200Csh\u200D \u05D0\u200D\u200C\u05D1\u200B\u{E0041}")).toBe("Push \u05D0\u05D1");
+    // Also what a person types while confirming a proposal.
+    const id = await save(conn("bob", ["novapay"]), { kind: "rule", text: "Review it.", space: "novapay" });
+    cf.editProposal("sarah", id, { text: "Review\u200B it\u202E twice." });
+    expect(mem(id).text).toBe("Review it twice.");
   });
 
   it("stays quick with thousands of facts about one thing", async () => {

@@ -13,6 +13,10 @@ export class Store {
     migrate(this.db, "core", CORE_MIGRATIONS, { file: path, log: (m) => console.error(m) });
     // A bulk move used to store a skill it was given by id as a link, which hid the skill. Its versions are intact, so
     // giving it its type back is all it needs. An id range on the primary key: free when there is nothing to repair.
+    // One that ended up in a shared space waits for an owner there: nobody there confirmed it, and it was never served.
+    this.db.exec(`UPDATE skill_versions SET state = 'proposed', json = json_set(json, '$.state', 'proposed', '$.provenance.confirmed_by', json('null'))
+      WHERE state = 'confirmed' AND skill IN (SELECT r.id FROM records r JOIN spaces s ON s.id = r.space
+        WHERE r.id >= 'skl_' AND r.id < 'skl\`' AND r.type <> 'skill' AND json_extract(s.json, '$.kind') = 'shared')`);
     this.db.exec("UPDATE records SET type = 'skill' WHERE id >= 'skl_' AND id < 'skl`' AND type <> 'skill'");
   }
 
@@ -87,9 +91,12 @@ export class Store {
   entities(spaces: Iterable<string>) { return this.list<Entity>("entity", spaces); }
   memories(spaces: Iterable<string>) { return this.list<Memory>("memory", spaces); }
   links(spaces: Iterable<string>) { return this.list<Link>("link", spaces); }
-  /** Every rule, in every space: for checks that must see rules the caller can't read. Never shown to anyone. */
-  rules(): Memory[] {
-    return (this.db.prepare("SELECT json FROM records WHERE type = 'memory' AND json_extract(json, '$.kind') = 'rule'").all() as { json: string }[]).map((r) => JSON.parse(r.json));
+  /** Rules in these spaces: for checks that must see rules the caller can't read. Never shown to anyone. Finds them by
+   *  the text of the stored JSON, which is many times quicker than parsing every memory. */
+  rules(spaces: string[]): Memory[] {
+    if (!spaces.length) return [];
+    const q = `SELECT json FROM records WHERE type = 'memory' AND space IN (${spaces.map(() => "?").join(",")}) AND instr(json, '"kind":"rule"')`;
+    return (this.db.prepare(q).all(...spaces) as { json: string }[]).map((r) => JSON.parse(r.json) as Memory).filter((m) => m.kind === "rule");
   }
 
   /** Usage signals for `ctxfed doctor` (does the agent call the brief unprompted?). No content, only event names. */

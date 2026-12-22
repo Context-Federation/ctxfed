@@ -2,7 +2,7 @@
 // moves, merges or splits a record, so a check can't be missing from one of them.
 import type { Access } from "./access.js";
 import type { Store } from "./store.js";
-import type { AnyRecord, Connection, Memory, RecordType, Space } from "./types.js";
+import type { AnyRecord, Connection, Entity, Memory, RecordType, Space } from "./types.js";
 import { CFError, isConfirmedRule, PERSON_CLIENTS } from "./types.js";
 import { isCurrent, nowIso } from "./util.js";
 
@@ -19,7 +19,8 @@ export function recordType(id: string): RecordType {
   return t;
 }
 
-export type MovePlan = { refuse: string } | { refuse?: undefined; ask: boolean; widens: boolean };
+/** `widens`: more people would see it. `takes`: others would no longer see it. */
+export type MovePlan = { refuse: string } | { refuse?: undefined; ask: boolean; widens: boolean; takes: boolean };
 
 export class Policy {
   private readonly users: string[];
@@ -60,12 +61,21 @@ export class Policy {
   guards(entity: string): Memory[] {
     if (!this.guarding) {
       this.guarding = new Map();
-      for (const m of this.store.rules()) {
-        if (!isConfirmedRule(m) || !isCurrent(m) || !this.shared(m.space)) continue;
+      for (const m of this.store.rules([...this.access.byId.values()].filter((s) => s.kind === "shared").map((s) => s.id))) {
+        if (!isConfirmedRule(m) || !isCurrent(m)) continue;
         for (const e of m.scope) this.guarding.set(e, [...(this.guarding.get(e) ?? []), m]);
       }
     }
     return this.guarding.get(entity) ?? [];
+  }
+
+  /**
+   * Whether this person may end, delete, merge away or move an entity although someone else's shared rules are scoped to
+   * it: when the space it is in is theirs. Anyone who can read a thing can scope a rule of their own space to it, and that
+   * must not lock its owner out. Those rules are never ended or re-scoped with it; at most they lose the reference.
+   */
+  ownsEntity(e: Entity): boolean {
+    return this.who.person && this.owns(e.space);
   }
 
   /**
@@ -75,7 +85,7 @@ export class Policy {
   planMove(rec: AnyRecord, to: Space): MovePlan {
     const { access, who } = this;
     recordType(rec.id);
-    if (rec.space === to.id) return { ask: false, widens: false };
+    if (rec.space === to.id) return { ask: false, widens: false, takes: false };
     if (isConfirmedRule(rec) && this.shared(rec.space)) { const r = this.retireRefusal(rec.space); if (r) return { refuse: r }; }
     const before = access.audience(rec.space, this.users), after = access.audience(to.id, this.users);
     const widens = [...after].some((u) => !before.has(u));
@@ -83,18 +93,15 @@ export class Policy {
     if (taken && this.shared(rec.space)) {
       const path = this.name(rec.space);
       const rules = rec.id.startsWith("ent_") ? this.guards(rec.id) : [];
-      if (rules.length && !who.person) return { refuse: `Confirmed rules of ${this.name(rules[0].space)} apply to this, so it can't be moved to where fewer people see it. An owner can do that in the app.` };
-      if (rules.some((m) => !this.owns(m.space))) return { refuse: `Confirmed rules of ${this.name(rules.find((m) => !this.owns(m.space))!.space)} apply to this. Only an owner there can move it to where fewer people see it.` };
+      if (rules.length && !who.person) return { refuse: `Confirmed rules of ${this.name(rules[0].space)} apply to this, so an AI tool can't move it to where fewer people see it. An owner there would have to end or move those rules first.` };
+      const other = this.owns(rec.space) ? undefined : rules.find((m) => !this.owns(m.space));
+      if (other) return { refuse: `Confirmed rules of ${this.name(other.space)} apply to this. Only an owner there can move it to where fewer people see it.` };
       if (rec.provenance.actor.user !== who.user && !this.owns(rec.space))
-        return { refuse: `Others in ${path} would no longer see this. Only the person who saved it or an owner of ${path} can move it out.` };
+        return { refuse: `Others in ${path} would no longer see this. ${rec.provenance.actor.user
+          ? `Only the person who saved it or an owner of ${path} can move it out.`
+          : `There's no record of who saved it, so only an owner of ${path} can move it out.`}` };
     }
-    return { ask: widens || (taken && !who.person), widens };
-  }
-
-  /** Whether the move would let more people see the record (else it asks because it takes it away from others). */
-  widens(rec: AnyRecord, to: Space): boolean {
-    const p = this.planMove(rec, to);
-    return p.refuse === undefined && p.widens;
+    return { ask: widens || (taken && !who.person), widens, takes: taken };
   }
 
   /**
@@ -113,11 +120,46 @@ export class Policy {
     return next;
   }
 
+  private edits = (space: string) => ["editor", "owner"].includes(this.access.role(this.who.user, space) ?? "");
+
+  /**
+   * What a memory replaces: the one it names, and when that one was itself a proposal that never took effect, also what
+   * that was going to replace. Otherwise rewording a waiting replacement would leave the old rule in force beside it.
+   */
+  replaces(m: Memory): Memory[] {
+    const out: Memory[] = [], seen = new Set([m.id]);
+    for (let id = m.supersedes; id && !seen.has(id);) {
+      seen.add(id);
+      const o = this.store.get(id) as Memory | undefined;
+      if (!o || (out.length && o.kind !== m.kind)) break;
+      out.push(o);
+      id = o.state === "proposed" ? o.supersedes : null;
+    }
+    // Confirming a rule in one space never ends a confirmed rule of another shared space.
+    return out.filter((o) => isCurrent(o) && this.edits(o.space) && !this.retireRecordRefusal(o)
+      && (!isConfirmedRule(o) || o.space === m.space || !this.shared(o.space)));
+  }
+
+  /** A person puts a waiting memory in force: what it replaces ends now (§8.1), and it takes its slot (§4.3.2). */
+  confirm(m: Memory): void {
+    const now = nowIso(), end = (o: Memory) => this.store.put("memory", { ...o, valid_to: now, updated_at: now });
+    this.store.put("memory", { ...m, state: "confirmed", updated_at: now,
+      provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: now, user: this.who.user } } });
+    const old = this.replaces(m);
+    old.forEach(end);
+    if (m.kind !== "status" && m.kind !== "handoff" && !(m.kind === "fact" && m.key)) return;
+    const same = (x: string[]) => JSON.stringify([...x].sort());
+    for (const o of this.store.memories([m.space])) {
+      if (o.id === m.id || old.some((x) => x.id === o.id) || !isCurrent(o) || o.state !== "confirmed" || o.kind !== m.kind || o.about[0] !== m.about[0] ||
+          (o.key ?? null) !== (m.key ?? null) || same(o.scope) !== same(m.scope)) continue;
+      end(o);
+    }
+  }
+
   /** Whether this person may confirm a waiting move of `rec` to the space `to`. */
   mayConfirmMove(rec: AnyRecord | undefined, to: string): boolean {
     const dest = this.access.byId.get(to);
     if (!rec || !dest || !/^(ent|mem|lnk)_/.test(rec.id)) return false;
-    const edits = (s: string) => ["editor", "owner"].includes(this.access.role(this.who.user, s) ?? "");
-    return edits(rec.space) && edits(to) && this.planMove(rec, dest).refuse === undefined;
+    return this.edits(rec.space) && this.edits(to) && this.planMove(rec, dest).refuse === undefined;
   }
 }

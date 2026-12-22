@@ -10,8 +10,8 @@ import { Resolver } from "./resolve.js";
 import { hybridSearch, search } from "./search.js";
 import { Store } from "./store.js";
 import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User } from "./types.js";
-import { AUTO_CONFIRM_KINDS, CFError, isConfirmedRule, LIMITS, SPEC_VERSION } from "./types.js";
-import { isCurrent, nowIso, oneLine } from "./util.js";
+import { AUTO_CONFIRM_KINDS, CFError, LIMITS, SPEC_VERSION } from "./types.js";
+import { isCurrent, nowIso, oneLine, stripUnseen } from "./util.js";
 import { forget, preResolveSpaces, remember, rememberText, type RememberIn } from "./write.js";
 import { findSecret } from "./secrets.js";
 import { SKILL_LIMITS } from "./skills/format.js";
@@ -365,7 +365,6 @@ export class CF {
     const conn: Connection = { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" };
     const access = new Access(this.store, conn);
     const policy = new Policy(this.store, access, { user: byUser, person: true });
-    const canConfirm = (spaceId: string) => ["editor", "owner"].includes(access.role(byUser, spaceId) ?? "");
     if (id.startsWith("rvg_")) {
       const allowed = this.store.pendingMoves().filter((m) => m.review_group === id && policy.mayConfirmMove(this.store.get(m.record), m.to_space));
       if (!allowed.length) return false;
@@ -393,25 +392,7 @@ export class CF {
     }
     const m = rec as Memory;
     if (!id.startsWith("mem_") || m.state !== "proposed" || !this.mayDecide(byUser, m)) return false;
-    this.store.tx(() => {
-      this.store.put("memory", { ...m, state: "confirmed", updated_at: nowIso(),
-        provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: nowIso(), user: byUser } } });
-      // A replacement an AI tool proposed (for a confirmed rule, or drafted from a document) takes over now (spec §8.1).
-      // Confirming a rule in one space never ends a confirmed rule of another shared space.
-      const old = m.supersedes ? this.store.get(m.supersedes) as Memory | undefined : undefined;
-      const mayEnd = (o: Memory) => canConfirm(o.space) && !policy.retireRecordRefusal(o)
-        && (!isConfirmedRule(o) || o.space === m.space || access.byId.get(o.space)?.kind === "personal");
-      if (old && isCurrent(old) && mayEnd(old)) this.store.put("memory", { ...old, valid_to: nowIso(), updated_at: nowIso() });
-      // A proposed status, handoff or keyed fact takes its slot only now (spec §4.3.2, Knowledge Library §9.3).
-      if (m.kind === "status" || m.kind === "handoff" || (m.kind === "fact" && m.key)) {
-        const same = (x: string[]) => JSON.stringify([...x].sort());
-        for (const o of this.store.memories([m.space])) {
-          if (o.id === m.id || o.id === old?.id || !isCurrent(o) || o.state !== "confirmed" || o.kind !== m.kind || o.about[0] !== m.about[0] ||
-              (o.key ?? null) !== (m.key ?? null) || same(o.scope) !== same(m.scope)) continue;
-          this.store.put("memory", { ...o, valid_to: nowIso(), updated_at: nowIso() });
-        }
-      }
-    });
+    this.store.tx(() => policy.confirm(m));
     return true;
   }
 
@@ -452,8 +433,8 @@ export class CF {
   editProposal(byUser: string, id: string, edit: { text?: unknown; detail?: unknown }): boolean {
     const m = this.store.get(id) as Memory | undefined;
     if (!m || !id.startsWith("mem_") || m.state !== "proposed" || !isCurrent(m) || !this.mayDecide(byUser, m)) return false;
-    const text = edit.text === undefined ? m.text : typeof edit.text === "string" ? edit.text.trim() : "";
-    const detail = edit.detail === undefined ? m.detail : typeof edit.detail === "string" ? (edit.detail.trim() || null) : null;
+    const text = edit.text === undefined ? m.text : typeof edit.text === "string" ? stripUnseen(edit.text).trim() : "";
+    const detail = edit.detail === undefined ? m.detail : typeof edit.detail === "string" ? (stripUnseen(edit.detail).trim() || null) : null;
     if (!text) throw new CFError("invalid_input", "Write what to remember.");
     if (text.length > LIMITS.max_text_chars) throw new CFError("invalid_input", `Keep it under ${LIMITS.max_text_chars} characters.`);
     if ((detail ?? "").length > LIMITS.max_detail_chars) throw new CFError("invalid_input", `Keep the detail under ${LIMITS.max_detail_chars} characters.`);

@@ -97,7 +97,8 @@ overview) and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with 
   there or moved in, waits in the owners' Review. An owner who writes one in the web app has confirmed it by saving.
 - **Ending, deleting, replacing or moving out** a confirmed rule or skill takes an owner, in the web app. An editor is
   told so and can save a changed version, which waits; the current one stays in force. AI tools never can, and they
-  can't rename or move the project those rules apply to, or drop its other names.
+  can't rename or move the project those rules apply to, or drop its other names. Whoever owns the space the project is
+  in can delete, merge or move it themselves.
 - **Taking anything else out**, so that others stop seeing it, is for the person who saved it or an owner. An AI tool's
   request waits in that person's Review.
 - **Merging** duplicates keeps the one more people see. The other's names and description go there only if you tick it.

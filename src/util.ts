@@ -18,8 +18,9 @@ export const estimateTokens = (s: string) => Math.ceil([...s].length / 4);
 
 // Characters nobody sees: controls other than white space, zero-width and directional marks and overrides, tag characters
 // (the same set as the knowledge library's normaliser). They can hide words from the person confirming a text, or show
-// it in another order than the one an AI tool reads (spec §8.2).
-const UNSEEN = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C\u180E]|\uDB40[\uDC00-\uDC7F]/g;
+// it in another order than the one an AI tool reads (spec §8.2). One zero-width joiner or non-joiner between two letters
+// or emoji stays: Persian, Hindi and emoji such as a woman at a laptop are written with them, and one can't carry a text.
+const UNSEEN = /(?!(?<=(?!\p{ASCII})[\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200C\u200D](?!\p{ASCII})[\p{L}\p{Extended_Pictographic}])[\u0000-\u0008\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C\u180E\u{E0000}-\u{E007F}]/gu;
 export const stripUnseen = (s: string) => s.replace(UNSEEN, "");
 
 /** One line, no forged headings, nothing invisible (§6.1, §8.2). */

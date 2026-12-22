@@ -90,8 +90,11 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
       const personal = s.path.startsWith("~");
       const role = personal ? "owner" : roleOf(s.path) ?? (s.writable ? "editor" : "reader");
       const own = !personal && owner(user, s.path);
+      const here = own ? sharedSpaceByPath(cf, s.path)! : undefined;
       return { path: s.path, description: s.description, personal, restricted: s.restricted, writable: s.writable, role, inherited: !personal && !roleOf(s.path),
-        members: own ? spaceMembers(cf, s.path).map((m) => ({ user: m.user, label: m.label, role: m.role, email: primaryEmail(cf, m.user) ?? null, you: m.user === user, also_in: membershipsInside(access, sharedSpaceByPath(cf, s.path)!.id, m.user, all) })) : undefined,
+        members: own ? spaceMembers(cf, s.path).map((m) => ({ user: m.user, label: m.label, role: m.role, email: primaryEmail(cf, m.user) ?? null, you: m.user === user, also_in: membershipsInside(access, here!.id, m.user, all),
+          // Through the space it is in: removing them here alone doesn't stop them seeing it.
+          through: here!.inherit_members && here!.parent && access.role(m.user, here!.parent) ? access.path(here!.parent) : null })) : undefined,
         invites: own ? pendingSpaceInvites(cf, s.path).map((i) => ({ email: i.email, role: i.role })) : undefined,
         items: own ? itemsIn(s.path) : undefined };
     });

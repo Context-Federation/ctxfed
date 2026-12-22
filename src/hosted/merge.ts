@@ -99,7 +99,8 @@ export function mergeEntities(cf: CF, user: string, keepId: string, dropId: stri
     throw new Error(`Some people who see "${drop.label}" in ${access.path(drop.space)} can't see ${access.path(keep.space)}, so they would lose it. Keep the one in ${access.path(drop.space)} instead.`);
   // A merge moves the rules scoped to the dropped one: for confirmed rules of a shared space that's an owner's decision.
   const policy = new Policy(cf.store, access, { user, person: true }, users);
-  for (const m of policy.guards(drop.id)) { const no = policy.retireRecordRefusal(m); if (no) throw new Error(`Confirmed rules apply to "${drop.label}". ${no}`); }
+  // Whoever owns the space the dropped one is in may let go of it, but the rules they don't own stay as they are.
+  if (!policy.ownsEntity(drop)) for (const m of policy.guards(drop.id)) { const no = policy.retireRecordRefusal(m); if (no) throw new Error(`Confirmed rules apply to "${drop.label}". ${no}`); }
   const wider = [...seeKeep].some((u) => !seeDrop.has(u)), copy = !wider || opts.share === true;
   const now = nowIso();
   let moved = 0;
@@ -107,7 +108,7 @@ export function mergeEntities(cf: CF, user: string, keepId: string, dropId: stri
     const aliases = [...new Set([...keep.aliases, drop.label, ...drop.aliases].filter((x) => norm(x) !== norm(keep.label)))].slice(0, 50);
     if (copy) cf.store.put("entity", { ...keep, aliases, description: keep.description || drop.description, updated_at: now });
     const swap = (ids: string[]) => [...new Set(ids.map((x) => (x === drop.id ? keep.id : x)))];
-    for (const m of cf.store.memories(access.writable).filter((x: Memory) => isCurrent(x) && (x.about.includes(drop.id) || x.scope.includes(drop.id)))) {
+    for (const m of cf.store.memories(access.writable).filter((x: Memory) => isCurrent(x) && (x.about.includes(drop.id) || x.scope.includes(drop.id)) && !policy.retireRecordRefusal(x))) {
       cf.store.put("memory", { ...m, about: swap(m.about), scope: swap(m.scope), updated_at: now }); moved++;
     }
     for (const l of cf.store.links(access.writable).filter((x: Link) => isCurrent(x) && (x.from === drop.id || x.to === drop.id))) {

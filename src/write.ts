@@ -11,7 +11,7 @@ import type { Store } from "./store.js";
 import { count } from "./metrics.js";
 import { searchHits } from "./search.js";
 import { similarity } from "./text.js";
-import { clock, isCurrent, newId, normText, nowIso, stripUnseen } from "./util.js";
+import { clock, isCurrent, newId, normText, nowIso, oneLine, stripUnseen } from "./util.js";
 
 /** Counts how saves go (kinds, duplicates, supersedes, hints), never content. */
 const saving = (db: DatabaseSync, name: string) => { try { count(db, "saving", name); } catch { /* no metrics table */ } };
@@ -315,7 +315,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       if (guards.length) {
         const why = `Confirmed rules of ${access.readable.has(guards[0].space) ? access.path(guards[0].space) : "another shared space"} apply to "${e.label}"`;
         if ((it.label !== undefined && it.label !== e.label) || (it.slug !== undefined && e.slug !== undefined && it.slug !== e.slug))
-          throw new Skip("conflict", `${why}, so an AI tool can't rename it. Add the new name under aliases, or ask an owner to rename it in the app.`);
+          throw new Skip("conflict", `${why}, so an AI tool can't rename it. Add the new name under aliases instead: it's found by either name.`);
         if (it.aliases) {
           const gone = e.aliases.filter((a) => !it.aliases!.includes(a));
           if (gone.length) warn(`${why}, so its other names stay: ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""}. The new ones were added.`);
@@ -406,8 +406,11 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     // A person saving a rule that already waits as a proposal, or replacing another with it, confirms the one that's there.
     if (dup && person && !proposed && (dup.state === "proposed" || (it.supersedes && it.supersedes !== dup.id))) {
       const old = it.supersedes ? replaced(it.supersedes, it.kind, space) : undefined;
-      if (dup.state === "proposed") store.put("memory", { ...dup, state: "confirmed", updated_at: now,
-        provenance: { ...dup.provenance, confirmed_by: { kind: "human", via: "review_ui", at: now, user: ctx.conn.user } } });
+      if (dup.state === "proposed") {
+        for (const o of policy.replaces(dup)) report.ended.push({ id: o.id, reason: "superseded" });
+        policy.confirm(dup);
+        if (old) old.memory = store.get(old.memory.id) as Memory;     // may just have ended
+      }
       if (old && !old.held && old.memory.id !== dup.id && isCurrent(old.memory)) end(old.memory, "superseded");
       if (it.handle) handles.set(it.handle, dup.id);
       report.merged.push({ path, id: dup.id, reason: "duplicate_memory" });
@@ -444,7 +447,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     // resembles so it can supersede instead. Only exact duplicates are merged automatically (§7.3).
     if (!it.supersedes && !slotted) {
       const near = current.find((m) => m.kind === it.kind && m.about[0] === about[0] && similarity(m.text, it.text) >= NEAR_DUPLICATE);
-      if (near) { report.warnings.push({ path, message: `Similar to ${near.id} ("${near.text.slice(0, 80)}"). If this replaces it, save again with supersedes: "${near.id}", or forget one.`, possible_duplicate: near.id }); saving(store.db, "near_duplicate"); }
+      if (near) { report.warnings.push({ path, message: `Similar to ${near.id} ("${oneLine(near.text).slice(0, 80)}"). If this replaces it, save again with supersedes: "${near.id}", or forget one.`, possible_duplicate: near.id }); saving(store.db, "near_duplicate"); }
     }
     const hint = kindHint(it.kind, it.text);
     if (hint) { report.warnings.push({ path, message: hint.message }); saving(store.db, `kind_hint_${hint.id}`); }
@@ -458,6 +461,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       usage: { helpful_count: 0, last_helpful_at: null }, provenance: prov, created_at: now, updated_at: now, extensions: {},
     };
     store.put("memory", m);
+    if (confirmed && person) for (const o of policy.replaces(m)) end(o, "superseded");
     if (it.handle) handles.set(it.handle, m.id);
     report.created.push({ path, handle: it.handle, id: m.id, kind: "memory", state: m.state, space: access.path(space.id) });
   }));
@@ -544,7 +548,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
         // One record that may not move doesn't stop the others; its reason is given once below.
         try { state = moveRecord(rec, to, group); }
         catch (e) { if (!(e instanceof Skip)) throw e; skip(e.code); refused.add(e.message); continue; }
-        if (state === "proposed" && !policy.widens(rec, to)) taking++;
+        const plan = state === "proposed" ? policy.planMove(rec, to) : undefined;
+        if (plan?.refuse === undefined && plan?.widens === false) taking++;
         if (state === "done" && isConfirmedRule(rec) && (store.get(rec.id) as Memory).state === "proposed") arrived = true;
         entry.moved[state]++;
         list(report.moved, { path, id: rec.id, from: access.path(rec.space), to: access.path(to.id), state });
@@ -637,9 +642,13 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
   if (rec.id.startsWith("ent_")) {
     const refMems = store.memories(access.byId.keys()).filter((m) => isCurrent(m) && m.scope.includes(rec.id));
     const refLinks = store.links(access.byId.keys()).filter((l) => isCurrent(l) && (l.from === rec.id || l.to === rec.id));
-    const mems = refMems.filter((m) => access.writable.has(m.space));
+    // The owner of the space it is in may always let go of it. Rules of others that apply to it then aren't theirs to end:
+    // they are treated like records in spaces this caller can't write.
+    const mine = policy.ownsEntity(rec as Entity);
+    const theirs = (m: Memory) => mine && !!policy.retireRecordRefusal(m);
+    const mems = refMems.filter((m) => access.writable.has(m.space) && !theirs(m));
     const links = refLinks.filter((l) => access.writable.has(l.space));
-    foreign.mems = refMems.filter((m) => !access.writable.has(m.space));
+    foreign.mems = refMems.filter((m) => !access.writable.has(m.space) || theirs(m));
     foreign.links = refLinks.filter((l) => !access.writable.has(l.space));
     if ((mems.length || links.length) && !args.cascade)
       throw new CFError("conflict", "This entity has current scoped memories or links; pass cascade: true", {
@@ -648,7 +657,7 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
       });
     // Without the entity its rules apply nowhere, so ending it ends them: the same people decide, also for rules in shared
     // spaces this caller can't change.
-    for (const m of [...mems, ...policy.guards(rec.id)]) {
+    for (const m of [...mems, ...(mine ? [] : policy.guards(rec.id))]) {
       const why = policy.retireRecordRefusal(m);
       if (why) throw new CFError("conflict", `Confirmed rules apply to this. ${why}`);
     }

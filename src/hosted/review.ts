@@ -86,10 +86,12 @@ export function pendingFor(cf: CF, user: string) {
   const moves = cf.store.pendingMoves().flatMap((mv) => {
     const rec = cf.store.get(mv.record);
     if (!rec || !policy.mayConfirmMove(rec, mv.to_space)) return [];
+    const plan = policy.planMove(rec, access.byId.get(mv.to_space)!);
+    if (plan.refuse !== undefined) return [];
     const r = rec as { id: string; text?: string; label?: string };
     const label = r.text ?? r.label ?? r.id;
     return [{ id: mv.id, record: rec.id, label, from: access.path(rec.space), to: access.path(mv.to_space), by: mv.by_user,
-              widens: policy.widens(rec, access.byId.get(mv.to_space)!),
+              widens: plan.widens, takes: plan.takes,
               // A rule moved by someone who doesn't own the space arrives there as a proposal for its owners (spec §4.7.4).
               ...(isConfirmedRule(rec) && access.byId.get(mv.to_space)?.kind === "shared" && access.role(user, mv.to_space) !== "owner" ? { then_owner: true } : {}),
               ...(mv.review_group ? { group: mv.review_group } : {}) }];

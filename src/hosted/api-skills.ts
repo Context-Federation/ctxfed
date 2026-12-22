@@ -17,7 +17,7 @@ import { isDiskFull } from "../storage.js";
 import { CFError, type Connection } from "../types.js";
 import { isCurrent } from "../util.js";
 import { spacesForUser } from "./accounts.js";
-import { clientLabel } from "./review.js";
+import { writerLabel } from "./review.js";
 
 const status = (e: CFError) => (isDiskFull(e) ? 507 : ({ not_found: 404, forbidden_space: 403, limit_exceeded: 413, conflict: 409, secret_detected: 422, rate_limited: 429 } as Record<string, number>)[e.code] ?? 400);
 const fail = (res: Response, e: unknown) => {
@@ -98,7 +98,6 @@ export function mountSkillsApi(router: Router, cf: CF, me: (res: Response) => st
   const webConn = (user: string): Connection => ({ user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false,
                                                    trusted_for_rules: false, client: "web" });
   const access = (res: Response) => new Access(cf.store, webConn(me(res)));
-  const who = (actor: { kind: string; client: string }) => (actor.kind === "human" && ["web", "review_ui", "cli"].includes(actor.client) ? "you" : clientLabel(cf, actor.client).replace(/^device:/, ""));
   const label = (id?: string) => (id && cf.store.user(id)?.label) || "someone";
 
   router.get("/skills", (_req, res) => {
@@ -107,7 +106,7 @@ export function mountSkillsApi(router: Router, cf: CF, me: (res: Response) => st
       const vs = versions(cf.store, s.id), c = confirmedOf(vs);
       return { id: s.id, name: s.name, description: s.description, space: a.path(s.space), writable: a.writable.has(s.space), can_confirm: canConfirmSkill(cf.store, user, s),
                confirmed: c ? { version: c.version, by: label(c.provenance.confirmed_by?.user), at: c.provenance.confirmed_by?.at ?? c.created_at } : null,
-               pending: proposedOf(vs).map((v) => ({ version: v.version, at: v.created_at, by: who(v.provenance.actor), warnings: v.warnings.map((w) => w.code) })),
+               pending: proposedOf(vs).map((v) => ({ version: v.version, at: v.created_at, by: writerLabel(cf, a, { space: s.space, provenance: v.provenance }), warnings: v.warnings.map((w) => w.code) })),
                updated_at: s.updated_at };
     }).sort((x, y) => x.name.localeCompare(y.name) || x.space.localeCompare(y.space));
     res.json({ skills });
@@ -127,7 +126,7 @@ export function mountSkillsApi(router: Router, cf: CF, me: (res: Response) => st
     res.json({
       skill: { id: s.id, name: s.name, description: s.description, space: a.path(s.space), writable: a.writable.has(s.space), can_confirm: canConfirmSkill(cf.store, me(res), s) },
       shown: { version: shown.version, state: shown.state }, files,
-      versions: [...vs].reverse().map((v) => ({ version: v.version, state: v.state, hash: v.hash, at: v.created_at, by: who(v.provenance.actor), note: v.note ?? null,
+      versions: [...vs].reverse().map((v) => ({ version: v.version, state: v.state, hash: v.hash, at: v.created_at, by: writerLabel(cf, a, { space: s.space, provenance: v.provenance }), note: v.note ?? null,
         warnings: v.warnings.map((w) => w.code), confirmed_by: v.provenance.confirmed_by ? { by: label(v.provenance.confirmed_by.user), at: v.provenance.confirmed_by.at } : null })),
     });
   });
@@ -137,7 +136,7 @@ export function mountSkillsApi(router: Router, cf: CF, me: (res: Response) => st
     const r = reviewVersion(cf.store, a, String(req.params.id), Number(req.params.version));
     if (!r) { res.status(404).json({ error: "not_found", message: "That version is gone." }); return; }
     const s = skillRecord(cf.store, r.skill.id)!;
-    res.json({ ...r, version: { ...r.version, by: who(r.version.by) }, can_confirm: canConfirmSkill(cf.store, me(res), s) });
+    res.json({ ...r, version: { ...r.version, by: writerLabel(cf, a, { space: s.space, provenance: { actor: r.version.by, sources: [], confirmed_by: null } }) }, can_confirm: canConfirmSkill(cf.store, me(res), s) });
   });
 
   router.post("/skills/:id/versions/:version", json, (req, res) => {
@@ -162,5 +161,5 @@ export function mountSkillsApi(router: Router, cf: CF, me: (res: Response) => st
 /** Skill versions waiting for this person's decision, for Needs you. */
 export function skillsForReview(cf: CF, user: string) {
   const a = new Access(cf.store, { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
-  return pendingSkillsFor(cf.store, a, user).map((p) => ({ ...p, by: p.actor === "human" && ["web", "review_ui", "cli"].includes(p.by) ? "you" : clientLabel(cf, p.by).replace(/^device:/, "") }));
+  return pendingSkillsFor(cf.store, a, user).map(({ provenance, ...p }) => ({ ...p, by: writerLabel(cf, a, { space: a.byPath(p.space)!.id, provenance }) }));
 }

@@ -62,7 +62,7 @@ describe("export and import (§11.1)", () => {
     const all = dest.store.memories(dest.store.spaces().map((s) => s.id));
     expect(all.find((m) => m.text.startsWith("Prefers pnpm"))!.about).toEqual([me]);
     expect(all.find((m) => m.kind === "rule")!.state).toBe("proposed");
-    expect(all.find((m) => m.kind === "rule")!.provenance.actor).toEqual({ kind: "import", client: "import" });
+    expect(all.find((m) => m.kind === "rule")!.provenance.actor).toEqual({ kind: "import", client: "import", user: "sarah.chen" });
     expect(dest.store.links(dest.store.spaces().map((s) => s.id))[0].from).toBe(me);
 
     const again = importBundle(dest, "sarah.chen", bundle);

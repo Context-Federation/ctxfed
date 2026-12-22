@@ -6,6 +6,7 @@ import { Access } from "../access.js";
 import type { Ctx } from "../cf.js";
 import { repoKey } from "../resolve.js";
 import { findSecret } from "../secrets.js";
+import { MAX_QUERY } from "../search.js";
 import type { Store } from "../store.js";
 import type { Connection, Entity, Provenance, Source } from "../types.js";
 import { CFError, PERSON_CLIENTS } from "../types.js";
@@ -309,7 +310,7 @@ export function reviewVersion(store: Store, viewer: Access, skillId: string, ver
 export function pendingSkillsFor(store: Store, access: Access, user: string) {
   return skillRecords(store, access.readable).filter((s) => isCurrent(s) && access.role(user, s.space) === "owner")
     .flatMap((s) => proposedOf(versions(store, s.id)).map((v) => ({ skill: s.id, name: v.frontmatter.name ?? s.name, version: v.version, space: access.path(s.space),
-      by: v.provenance.actor.client, actor: v.provenance.actor.kind, warnings: v.warnings.map((w) => w.code), note: v.note ?? null, at: v.created_at })))
+      by: v.provenance.actor.client, actor: v.provenance.actor.kind, provenance: v.provenance, warnings: v.warnings.map((w) => w.code), note: v.note ?? null, at: v.created_at })))
     .sort((a, b) => b.at.localeCompare(a.at));
 }
 
@@ -345,7 +346,7 @@ export function listSkills(ctx: Ctx, args: { query?: string; spaces?: string[]; 
     const roots = args.spaces.map((p) => access.byPath(String(p))?.id).filter((id): id is string => !!id && access.readable.has(id));
     spaces = spaces.filter((id) => roots.some((r) => access.isDescendantOrSelf(id, r)));
   }
-  const words = (args.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const words = [...new Set((args.query ?? "").slice(0, MAX_QUERY).toLowerCase().split(/\s+/).filter(Boolean))];
   const all = confirmedSkills(store, spaces).filter((x) => words.every((w) => `${x.rec.name} ${x.rec.description}`.toLowerCase().includes(w)));
   const labels = new Map(ctx.resolver.visibleEntities().map((e) => [e.id, e.label]));
   const skills = ranked(ctx, all, focusOf(ctx, args.focus)).slice(0, limit).map(({ rec, v }) => ({

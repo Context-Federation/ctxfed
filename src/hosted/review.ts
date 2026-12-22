@@ -7,6 +7,7 @@ import type { CF } from "../cf.js";
 import { Policy } from "../policy.js";
 import { isConfirmedRule, type AnyRecord, type Connection, type Memory } from "../types.js";
 import { spacesForUser } from "./accounts.js";
+import { cleanName } from "./oauth.js";
 import { displayName } from "./signin.js";
 import { resolveCitation } from "../knowledge/tools.js";
 import { overlap, tokens } from "../text.js";
@@ -24,10 +25,12 @@ export function webConnection(cf: CF, user: string): Connection {
            trusted_for_rules: false, client: "review_ui" };
 }
 
+const IMPORT = /^((paste|web|cli)-)?import$/;
+
 /** A readable name for the tool that wrote something: the name it gave when connecting, else the URL's host. */
 export function clientLabel(cf: CF, client: string): string {
-  if (client === "web" || client === "review_ui") return "you";
-  if (/^(paste|web|cli)-import$/.test(client)) return "what you brought in";
+  if (client === "web" || client === "review_ui" || client === "cli") return "you";
+  if (IMPORT.test(client)) return "what you brought in";
   try {
     const row = cf.store.db.prepare("SELECT json FROM oauth_connections WHERE json_extract(json, '$.client_id') = ? ORDER BY created_at DESC LIMIT 1").get(client) as { json: string } | undefined;
     const name = row && (JSON.parse(row.json) as { client_name?: string }).client_name;
@@ -37,15 +40,22 @@ export function clientLabel(cf: CF, client: string): string {
 }
 
 /** Who wrote something, for the person looking: the server's own name for its drafts (Knowledge Library §9.1), the tool,
- *  and in a shared space whose tool it was when it isn't theirs: "Rob Diaz, with Claude". */
+ *  and in a shared space whose tool it was when it isn't theirs: "Rob Diaz, with Claude". What the person looking didn't
+ *  write, or what nobody knows the writer of, is never called theirs there. */
 export function writerLabel(cf: CF, access: Access, r: Pick<AnyRecord, "provenance" | "space">): string {
   const a = r.provenance.actor;
   if (a.kind === "system") return a.name ?? "this server";
-  const by = clientLabel(cf, a.client ?? a.kind);
-  if (a.user === access.conn.user || access.byId.get(r.space)?.kind !== "shared" || (!a.user && by !== "you")) return by;
+  // A key's name is whatever its owner typed: said as that, never as who wrote it.
+  const client = a.client ?? a.kind, key = /^device:(.*)$/s.exec(client)?.[1], by = key !== undefined ? `your computer (${cleanName(key)})` : clientLabel(cf, client);
+  if (a.user === access.conn.user || access.byId.get(r.space)?.kind !== "shared") return by;
   const name = (a.user && cf.store.user(a.user)?.label) || "someone";
+  if (IMPORT.test(client) || a.kind === "import") return `${name}'s import`;
+  if (!a.user && by !== "you" && key === undefined) return by;
   return by === "you" || a.kind !== "agent" ? name : `${name}, with ${by}`;
 }
+
+/** The day it came to this server: a file says when it was first written, wherever that was. */
+const arrivedAt = (m: Memory): string => { const at = (m.provenance.sources.findLast((s) => s.kind === "bundle") as { at?: unknown } | undefined)?.at; return typeof at === "string" ? at : m.created_at; };
 
 const PASSAGE_CHARS = 1500;
 
@@ -137,7 +147,7 @@ export function pendingFor(cf: CF, user: string, only?: string) {
     // What accepting it ends: what it would replace, and what holds its place now.
     const replaces = policy.ends(m, there(m.space)).map((o) => ({ id: o.id, text: o.text }));
     const context = proposalContext(cf, access, m, v.users, alike), earlier = before(m, replaces);
-    return { id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: m.created_at, until: m.valid_to ?? null,
+    return { id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: arrivedAt(m), until: m.valid_to ?? null,
              replaces, before: earlier, ...context, seen: seenOf(m, [m.valid_to ?? null, replaces, context.widening ?? null, earlier]) };
   });
   return { proposed, moves: only ? [] : waitingMoves(cf, v), conn: v.conn };

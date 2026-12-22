@@ -103,11 +103,11 @@ test.describe("bulk and space focus", () => {
     const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
     await world.cf.callTool(conn, "remember", { bulk: [{ select: { ids: [world.ids.go, world.ids.veg] }, move_to: "novapay" }] });
     await visit(app, "review");
-    await expect(app.getByText("An AI tool wants to move 2 memories to novapay.")).toBeVisible();
+    await expect(app.getByText("An AI tool wants to move 2 memories from Personal to novapay.")).toBeVisible();
     await expect(app.getByText("Rob Diaz will see them.")).toBeVisible();
     await app.getByRole("checkbox", { name: "Vegetarian; doesn't eat fish either." }).uncheck();
     await app.getByRole("button", { name: "Move 1" }).click();
-    await expect(app.getByText("Moved 1 to novapay.")).toBeVisible();
+    await expect(app.getByText(/^1 memory is now in novapay\./)).toBeVisible();
     const spaceOf = (id: string) => world.cf.store.get(id)!.space;
     expect(spaceOf(world.ids.go)).not.toBe(spaceOf(world.ids.veg));
     expect(world.cf.store.pendingMoves()).toHaveLength(0);
@@ -126,12 +126,12 @@ test.describe("needs you", () => {
     await visit(app, "review");
     const state = () => (world.cf.store.get(world.ids.rule) as { state: string }).state;
     await app.getByRole("button", { name: "Accept", exact: true }).click();
-    await expect(app.getByText("Accepted. Your AI tools follow it from their next conversation.")).toBeVisible();
-    await expect(app.getByText("Always answer in British English.")).toHaveCount(0);
+    await expect(app.getByText('Accepted: "Always answer in British English." Your AI tools follow it from their next conversation.')).toBeVisible();
+    await expect(app.getByRole("main").getByText("Always answer in British English.")).toHaveCount(0);
     expect(state()).toBe("confirmed");
     await app.getByRole("button", { name: "Undo" }).click();
     await expect(app.getByText("It waits for you again.")).toBeVisible();
-    await expect(app.getByText("Always answer in British English.")).toBeVisible();
+    await expect(app.getByRole("main").getByText("Always answer in British English.")).toBeVisible();
     expect(state()).toBe("proposed");
   });
 
@@ -155,7 +155,7 @@ test.describe("needs you", () => {
     await group.getByRole("listitem").filter({ hasText: "Releases need a green checklist." }).getByRole("button", { name: "Edit" }).click();
     await group.getByLabel("What your AI tools should know").fill("Releases go out once the release checklist is green.");
     await group.getByRole("button", { name: "Save and accept" }).click();
-    await expect(app.getByText(/^Accepted\./)).toBeVisible();
+    await expect(app.getByText('Accepted for everyone in novapay: "Releases go out once the release checklist is green."')).toBeVisible();
     await group.getByRole("listitem").filter({ hasText: "Rollbacks redeploy" }).getByRole("button", { name: "Dismiss" }).click();
     await expect(app.getByText(/This document won't suggest it again/)).toBeVisible();
     await expect(app.getByRole("article", { name: "Deployment runbook" })).toHaveCount(0);

@@ -2,15 +2,15 @@ import { ChevronRight, FileText, History, Import, ListChecks, MessagesSquare, Ne
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, KINDS, kindName, type EntityItem, type Me, type MemoryItem } from "../api";
-import { day, Editor } from "../components/Editor";
+import { Editor } from "../components/Editor";
 import { sharing } from "../components/Layout";
 import { DockBar, useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
 import { ActionMenu, ContextTabs, type MenuItem } from "../components/Nav";
-import { Button, inputCls, KindMark, LoadError, plural, Sheet, spaceName } from "../components/ui";
+import { Button, day, inputCls, KindMark, LoadError, plural, Sheet, spaceName } from "../components/ui";
 
 const TYPE: Record<string, string> = { you: "You", person: "Person", organization: "Organisation", project: "Project", repo: "Repository",
-  system: "Tool or system", concept: "Topic", event: "Event", document: "Document" };
+  system: "Tool or system", tool: "Tool", place: "Place", concept: "Topic", event: "Event", document: "Document" };
 const memories = (n: number) => plural(n, "memory", "memories");
 const LIMIT = 500;                 // what the server sends at once
 const chip = (on: boolean) => `min-h-11 rounded-full border px-3 py-1 text-[13px] lg:min-h-8 ${on ? "border-ink bg-ink text-paper" : "border-rule bg-sheet text-graphite hover:text-ink"}`;
@@ -49,6 +49,9 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   useLayoutEffect(() => { const row = saved.current && document.getElementById(`m-${saved.current}`); if (row) { saved.current = ""; row.focus({ preventScroll: true }); } }, [data]);
   const done = (msg: string, id?: string) => { saved.current = id ?? ""; setNotice(msg); setEditing(null); load(); onChange(); };
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const n = new Set(cur); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; });
+  // The button that was pressed is gone: the focus goes to the one that took its place.
+  const top = useRef<HTMLDivElement>(null), chips = useRef<HTMLDivElement>(null), was = useRef(false);
+  useEffect(() => { if (was.current !== selecting && (selecting || document.activeElement === document.body)) top.current?.querySelector<HTMLElement>(selecting ? "button" : "[aria-expanded]")?.focus(); was.current = selecting; }, [selecting]);
   const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
 
   // Group by subject: you first, then the people and projects with most memories.
@@ -69,6 +72,14 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   // What narrows the list now. Each goes away with one tap; the kinds are always there on a wide screen.
   const filters = [...(kind ? [{ key: "kind", label: KINDS.find((k) => k.id === kind)?.many ?? kind, narrow: true }] : []), ...(space ? [{ key: "space", label: spaceName(space), narrow: false }] : []),
     ...(old ? [{ key: "old", label: "Needs an update", narrow: false }] : [])];
+  const gone = useRef(-1);
+  const unfilter = (key: string, i: number) => { gone.current = i; set(key, ""); };
+  useEffect(() => {
+    if (gone.current < 0) return;
+    const left = chips.current?.querySelectorAll<HTMLElement>("li button");
+    (left?.[Math.min(gone.current, left.length - 1)] ?? chips.current?.querySelector<HTMLElement>("[data-filter]"))?.focus();
+    gone.current = -1;
+  }, [filters.length]);
   const any = !!(q || about || filters.length);
   // People and projects nothing is saved about yet: last, and only on the plain list.
   const bare = !data || kind || old || about ? [] : data.entities.filter((e) => e.type !== "you" && !e.memories);
@@ -84,24 +95,24 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
     <div>
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-[28px] font-semibold tracking-tight">Context</h1>
-        <div className="flex shrink-0 gap-2">
-          {selecting ? <Button onClick={stopSelecting}>Done</Button> : <>
+        <div ref={top} className="flex shrink-0 gap-2">
+          {selecting ? <Button key="done" onClick={stopSelecting}>Done</Button> : <>
             <Button variant="primary" onClick={() => setEditing("new")}><Plus size={16} aria-hidden />Add</Button><ActionMenu label="More" items={more} /></>}
         </div>
       </div>
       <ContextTabs me={me} on="memories" />
 
-      <div className="mt-4 flex gap-2">
+      <div ref={chips}><div className="mt-4 flex gap-2">
         <label className="relative min-w-0 flex-1"><span className="sr-only">Search</span>
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-graphite" aria-hidden />
           <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" className={`${inputCls} pl-9`} /></label>
-        <Button onClick={() => setFiltering(true)}><SlidersHorizontal size={16} aria-hidden />Filter</Button>
+        <Button data-filter onClick={() => setFiltering(true)}><SlidersHorizontal size={16} aria-hidden />Filter</Button>
       </div>
       <div role="group" aria-label="Kind" className="mt-3 hidden flex-wrap gap-2 lg:flex">
         {[{ id: "", many: "Everything" }, ...KINDS].map((k) => <button key={k.id} onClick={() => set("kind", k.id)} aria-pressed={kind === k.id} className={chip(kind === k.id)}>{k.many}</button>)}
       </div>
-      {filters.length ? <ul aria-label="Filters" className={`mt-3 flex-wrap gap-2 ${filters.some((f) => !f.narrow) ? "flex" : "flex lg:hidden"}`}>{filters.map((f) => (
-        <li key={f.key} className={f.narrow ? "lg:hidden" : ""}><button onClick={() => set(f.key, "")} aria-label={`Remove filter: ${f.label}`} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-ink py-1 pl-3 pr-2.5 text-[13px] text-paper lg:min-h-8">{f.label}<X size={14} aria-hidden /></button></li>))}</ul> : null}
+      {filters.length ? <ul aria-label="Filters" className={`mt-3 flex-wrap gap-2 ${filters.some((f) => !f.narrow) ? "flex" : "flex lg:hidden"}`}>{filters.map((f, i) => (
+        <li key={f.key} className={f.narrow ? "lg:hidden" : ""}><button onClick={() => unfilter(f.key, i)} aria-label={`Remove filter: ${f.label}`} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-ink py-1 pl-3 pr-2.5 text-[13px] text-paper lg:min-h-8">{f.label}<X size={14} aria-hidden /></button></li>))}</ul> : null}</div>
       {about && data ? <p className="mt-4 flex flex-wrap items-center gap-x-3 text-sm text-graphite">Only {focus?.label ?? "one of them"}{focus && shares ? `, in ${spaceName(focus.space)}` : ""}
         <button className="min-h-11 text-iris underline lg:min-h-0" onClick={() => set("about", "")}>Show everything</button></p> : null}
 
@@ -155,7 +166,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                       <ChevronRight size={18} aria-hidden className="row-start-1 col-start-2 self-center text-graphite group-hover:text-iris sm:col-start-3" />
                     </button>)}
                     {m.move_to && !selecting ? <p className="flex flex-wrap items-center gap-x-3 border-t border-dashed border-rule px-4 text-[13px]"><span className="py-2 text-k-rule">An AI tool wants to move this to {spaceName(m.move_to)}.</span>
-                      <Link to="/review" className="inline-flex min-h-11 items-center text-iris underline lg:min-h-9">Decide</Link></p> : null}
+                      <Link to={`/review#${m.move_ask}`} className="inline-flex min-h-11 items-center text-iris underline lg:min-h-9">Decide</Link></p> : null}
                   </li>))}
               </ul>
             </section>);

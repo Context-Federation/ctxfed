@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { api, kindName, type Duplicate, type MemoryDuplicate, type ReviewItem, type SourceChangedItem } from "../api";
+import { useChanges } from "../components/Messages";
 import { Back } from "../components/Nav";
 import { More } from "../components/SpacePicker";
 import { type Act, memories, MoveQuestion, SkillQuestion, Suggestion, useWaiting } from "../components/Waiting";
-import { Button, Confirm, KindMark, LoadError, spaceName } from "../components/ui";
+import { Button, Confirm, KindMark, LoadError, spaceName, Still, useResting } from "../components/ui";
 
-const li = "px-4 py-5 sm:px-5";
+const li = "scroll-mt-6 px-4 py-5 outline-none sm:px-5";
 const box = "mt-3 divide-y divide-rule rounded-lg border border-rule bg-sheet";
 
 /** "Needs you": everything that waits for an answer, and under it, folded, what could be tidied up. Only what there is. */
@@ -14,12 +15,23 @@ export function Review({ onChange }: { onChange: () => void }) {
   const [dups, setDups] = useState<{ suggestions: Duplicate[]; memories: MemoryDuplicate[] } | null>(null);
   const tidy = useCallback(() => api.duplicates().then((d) => setDups({ suggestions: d.suggestions, memories: d.memories ?? [] }), () => setDups({ suggestions: [], memories: [] })), []);
   useEffect(() => { void tidy(); }, [tidy]);
-  const { items, failed, load, act } = useWaiting(true, () => { onChange(); void tidy(); });
+  const { items, failed, load, act, busy } = useWaiting(true, () => { onChange(); void tidy(); });
+  useChanges(() => { void load(); void tidy(); onChange(); });
   const { hash } = useLocation();
   const rules = items?.proposed.filter((p) => p.kind === "rule") ?? [], rest = items?.proposed.filter((p) => p.kind !== "rule") ?? [];
   const loose = rest.filter((p) => !p.citation), changed = items?.source_changed ?? [], skills = items?.skills ?? [], moves = items?.moves ?? [];
   const docs = [...rest.filter((p) => p.citation).reduce((acc, p) => { const k = p.citation!.document?.id ?? ""; return acc.set(k, [...(acc.get(k) ?? []), p]); }, new Map<string, ReviewItem[]>())];
   const extra = dups ? dups.suggestions.length + dups.memories.length + changed.length : 0;
+  // What is on the page, and in what order: when it changes, buttons rest a moment.
+  const sig = JSON.stringify([items?.proposed.map((p) => p.id + p.seen), moves.map((m) => m.id + m.seen), skills.map((s) => s.skill + s.version), changed.map((m) => m.id), dups?.suggestions.map((d) => d.items[0].id + d.items[1].id), dups?.memories.map((d) => d.items[0].id + d.items[1].id)]);
+  // A link to one question, or to what can be tidied up: there, once it is on the page.
+  const went = useRef("");
+  useEffect(() => {
+    if (!hash || went.current === hash || !items || !dups) return;
+    went.current = hash;
+    const el = document.getElementById(decodeURIComponent(hash.slice(1)));
+    el?.scrollIntoView(); (el?.tagName === "DETAILS" ? el.querySelector<HTMLElement>("summary") : el)?.focus({ preventScroll: true });
+  }, [hash, items, dups]);
   const none = items && dups && !items.proposed.length && !moves.length && !skills.length;
 
   return (
@@ -30,14 +42,15 @@ export function Review({ onChange }: { onChange: () => void }) {
       {!items && !failed ? <div aria-busy className="mt-6 h-40 rounded-lg bg-sheet" /> : null}
       {none ? <p className="mt-2 text-graphite">Nothing needs you.</p> : null}
 
-      {rules.length ? <Group title="Rules">{rules.map((p) => <li key={p.id + p.seen} className={li}><Suggestion p={p} act={act} /></li>)}</Group> : null}
-      {moves.length ? <Group title="Moves asked for by AI tools">{moves.map((m) => <li key={m.id + m.seen} className={li}><MoveQuestion m={m} act={act} /></li>)}</Group> : null}
-      {loose.length ? <Group title="Memories">{loose.map((p) => <li key={p.id + p.seen} className={li}><Suggestion p={p} act={act} /></li>)}</Group> : null}
+      <Still sig={sig} busy={busy}>
+      {rules.length ? <Group title="Rules">{rules.map((p) => <li key={p.id + p.seen} id={p.id} tabIndex={-1} className={li}><Suggestion p={p} act={act} /></li>)}</Group> : null}
+      {moves.length ? <Group title="Moves asked for by AI tools">{moves.map((m) => <li key={m.id + m.seen} id={m.id} tabIndex={-1} className={li}><MoveQuestion m={m} act={act} /></li>)}</Group> : null}
+      {loose.length ? <Group title="Memories">{loose.map((p) => <li key={p.id + p.seen} id={p.id} tabIndex={-1} className={li}><Suggestion p={p} act={act} /></li>)}</Group> : null}
       {docs.length ? <section className="mt-8"><h2 className="text-[17px] font-semibold">From your documents</h2>
-        {docs.map(([doc, ps]) => <DocumentGroup key={doc} doc={doc} items={ps} rules={rules.map((r) => r.id)} act={act} />)}</section> : null}
+        {docs.map(([doc, ps]) => <DocumentGroup key={doc} doc={doc} items={ps} act={act} />)}</section> : null}
       {skills.length ? <Group title="Skills">{skills.map((s) => <li key={`${s.skill}-${s.version}`} className={li}><SkillQuestion s={s} /></li>)}</Group> : null}
 
-      {extra && dups ? <details id="tidy" open={hash === "#tidy" || undefined} className="mt-10 border-t border-rule pt-2">
+      {extra && dups ? <details id="tidy" open={hash === "#tidy" || undefined} className="mt-10 scroll-mt-6 border-t border-rule pt-2">
         <More className="text-[15px] font-medium">Tidy up ({extra})</More>
         <ul className={box}>
           {dups.suggestions.map((d) => <MergeRow key={d.items.map((x) => x.id).join()} d={d} act={act} />)}
@@ -45,6 +58,7 @@ export function Review({ onChange }: { onChange: () => void }) {
           {changed.map((m) => <SourceChangedRow key={m.id} m={m} act={act} />)}
         </ul>
       </details> : null}
+      </Still>
     </div>
   );
 }
@@ -53,7 +67,7 @@ const Group = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="mt-8"><h2 className="text-[17px] font-semibold">{title}</h2><ul className={box}>{children}</ul></section>);
 
 /** What one document suggests. All at once is only for memories: rules are answered one by one, above. */
-function DocumentGroup({ doc, items, rules, act }: { doc: string; items: ReviewItem[]; rules: string[]; act: Act }) {
+function DocumentGroup({ doc, items, act }: { doc: string; items: ReviewItem[]; act: Act }) {
   const title = items[0].citation!.document?.title ?? "A deleted document";
   return (
     <article className="mt-3 rounded-lg border border-rule bg-sheet" aria-label={title}>
@@ -62,9 +76,9 @@ function DocumentGroup({ doc, items, rules, act }: { doc: string; items: ReviewI
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => act(() => api.decideDocument(doc, "confirm", items), `Accepted ${memories(items.length)}.`)}>Accept all {items.length}</Button>
           <Confirm title={`Dismiss all ${items.length}?`} action="Dismiss all" body={<p>They're deleted, and this document won't suggest them again.</p>}
-            onConfirm={() => act(() => api.decideDocument(doc, "reject", items, rules), `Dismissed ${memories(items.length)}.`)} trigger={<Button>Dismiss all</Button>} />
+            onConfirm={() => act(() => api.decideDocument(doc, "reject", items), `Dismissed ${memories(items.length)}.`)} trigger={<Button>Dismiss all</Button>} />
         </div></header> : null}
-      <ul className="divide-y divide-rule">{items.map((p) => <li key={p.id + p.seen} className={li}><Suggestion p={p} act={act} /></li>)}</ul>
+      <ul className="divide-y divide-rule">{items.map((p) => <li key={p.id + p.seen} id={p.id} tabIndex={-1} className={li}><Suggestion p={p} act={act} /></li>)}</ul>
     </article>);
 }
 
@@ -74,7 +88,7 @@ const both = (a: string, b: string, act: Act) => <Button className="mt-4" onClic
 /** Two people or projects that look like one. When more people see the first, the second's names and description go there
  *  only if the person says so. */
 function MergeRow({ d, act }: { d: Duplicate; act: Act }) {
-  const [share, setShare] = useState(false);
+  const [share, setShare] = useState(false), rests = useResting();
   const [a, b] = d.items;
   const card = (x: Duplicate["items"][number], other: Duplicate["items"][number], button: boolean) => (
     <div className="min-w-0"><p className="font-serif text-[18px] [overflow-wrap:anywhere]">{x.label}</p>
@@ -84,7 +98,7 @@ function MergeRow({ d, act }: { d: Duplicate; act: Act }) {
     <li className={li}>
       <p className="font-medium">Are these the same?</p>
       <Two>{card(a, b, true)}{card(b, a, !d.widens)}</Two>
-      {d.widens ? <label className="mt-3 flex min-h-11 cursor-pointer items-start gap-3 text-sm"><input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--color-iris)]" />
+      {d.widens ? <label className="mt-3 flex min-h-11 cursor-pointer items-start gap-3 text-sm"><input type="checkbox" aria-disabled={rests} checked={share} onChange={(e) => setShare(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--color-iris)]" />
         <span>Also show the names and description of the second one to everyone in {spaceName(a.space)}</span></label> : null}
       {both(a.id, b.id, act)}
     </li>);

@@ -5,6 +5,8 @@ export interface Me { user: string; label: string; email: string | null; csrf: s
     /** What waits for an answer, one for each question. */
     decisions?: number; documents?: number; chats?: number };
   invitations?: Invitation[];
+  /** The space the Documents tab opens. */
+  documents_in?: string | null;
   /** The newest moment an AI tool read this person's context, and how many are connected. */
   last_read?: { name: string; at: string } | null; tools?: number;
   spaces: { path: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean }
@@ -13,8 +15,8 @@ export interface MemoryItem { id: string; kind: Kind; text: string; detail: stri
   writable: boolean; about: { id: string; label: string; me: boolean }[]; from: string; created_at: string; updated_at: string;
   /** Not in force yet: whether this person can accept it. */
   yours_to_accept?: boolean;
-  /** Where an AI tool asked to move it; this person decides. */
-  move_to?: string }
+  /** Where an AI tool asked to move it, and the question on Needs you; this person decides. */
+  move_to?: string; move_ask?: string }
 /** One line of what AI tools read first. */
 export interface BriefLine { id: string; kind: Kind; text: string; space: string; about: string | null }
 export interface Brief { markdown: string; focus: { id: string; type: string; label: string } | null; sections: Record<"rules" | "you" | "now" | "more", BriefLine[]>; omitted: number }
@@ -23,7 +25,7 @@ export interface MemoryDuplicate { similarity: number; items: { id: string; kind
 /** `widens`: more people see the first than the second. */
 export interface Duplicate { reason: string; widens: boolean; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
 /** Moves an AI tool asked for in one go: one question. `by`: whose tool, when it isn't this person's. `seen` goes back with the answer. */
-export interface MoveAsk { id: string; to: string; by: string | null; more: People; fewer: People; invited: number; rules: MoveSpace["rules"]; one_way: number; seen: string; items: (MoveThing & { move: string; from: string })[] }
+export interface MoveAsk { id: string; to: string; by: string | null; more: People; fewer: People; invited: number; rules: MoveSpace["rules"]; one_way: number; tools_lose: string[]; seen: string; items: (MoveThing & { move: string; from: string })[] }
 /** What moving some things to each space would mean (POST /move/preview, src/hosted/moving.ts); `seen` goes back with the move. */
 export interface People { count: number; names: string[] }
 export interface Stay { id: string; text: string; why: string }
@@ -47,6 +49,8 @@ export interface ReviewItem { id: string; kind: string; text: string; detail?: s
   about?: string | null; citation?: ReviewCitation; possible_duplicate?: { id: string; text: string } | null; widening?: boolean;
   /** What accepting it ends. */
   replaces?: { id: string; text: string }[];
+  /** When it ends by itself. */
+  until?: string | null;
   /** What the page showed, to send back with the answer. */
   seen: string }
 export interface SkillWaiting { skill: string; name: string; version: number; space: string; by: string; warnings: string[]; note: string | null; at: string }
@@ -144,14 +148,16 @@ export const api = {
   end: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
   remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
   review: () => call<{ proposed: ReviewItem[]; moves: MoveAsk[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] }>("/review"),
+  /** One memory that waits for this person, as Needs you shows it. */
+  suggestion: (id: string) => call<{ proposed: ReviewItem[] }>(`/review?id=${encodeURIComponent(id)}`).then((r) => r.proposed[0] ?? null),
   stillTrue: (id: string) => call<{ ok: boolean }>(`/review/source-changed/${encodeURIComponent(id)}`, { method: "POST", body: { action: "still_true" } }),
   /** An answer to something that waits: `seen` says what the page showed. 409 when that changed meanwhile: nothing happened. */
   decide: (x: { id: string; seen: string }, action: "confirm" | "reject" | "as_preference" | "keep_existing", more: { text?: string; detail?: string; existing?: string; except?: string[] } = {}) =>
-    call<{ ok: boolean; id?: string | null }>(`/review/${encodeURIComponent(x.id)}`, { method: "POST", body: { action, seen: x.seen, ...more } }),
+    call<{ ok: boolean; id?: string | null; moved?: Moved }>(`/review/${encodeURIComponent(x.id)}`, { method: "POST", body: { action, seen: x.seen, ...more } }),
   /** Right after accepting: it waits again. */
   undoAccept: (id: string) => call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action: "undo" } }),
-  decideDocument: (doc: string, action: "confirm" | "reject", items: { seen: string }[], except: string[] = []) =>
-    call<{ ok: boolean; count: number }>(`/review/documents/${encodeURIComponent(doc)}`, { method: "POST", body: { action, seen: items.map((x) => x.seen), except } }),
+  decideDocument: (doc: string, action: "confirm" | "reject", items: { id: string; seen: string }[]) =>
+    call<{ ok: boolean; count: number }>(`/review/documents/${encodeURIComponent(doc)}`, { method: "POST", body: { action, items: items.map(({ id, seen }) => ({ id, seen })) } }),
   skills: () => call<{ skills: SkillListItem[] }>("/skills"),
   skill: (id: string) => call<SkillDetail>(`/skills/${encodeURIComponent(id)}`),
   skillVersion: (id: string, v: number) => call<SkillReview>(`/skills/${encodeURIComponent(id)}/versions/${v}`),

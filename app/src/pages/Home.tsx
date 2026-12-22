@@ -4,17 +4,18 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type Brief, type BriefLine, type Connection, type ConnectionsData, type EntityItem, type Invitation, type Me, type MemoryItem } from "../api";
 import { CopyButton, Dot, OpenLink, QUESTION, toolFor, Value, WAIT_MS, Works } from "../components/AddTool";
 import { Editor } from "../components/Editor";
-import { later, setLater, sharing } from "../components/Layout";
+import { focusPage } from "../components/focus";
+import { inviters, later, setLater, sharing } from "../components/Layout";
 import { LetTools } from "../components/LetTools";
 import { useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
 import { Tell } from "../components/Tell";
 import { questions, useWaiting } from "../components/Waiting";
-import { Button, LoadError, spaceName } from "../components/ui";
+import { Button, list, LoadError, spaceName, Still } from "../components/ui";
 import { ago } from "./Connections";
 
 const card = "mt-6 rounded-lg border border-rule bg-sheet p-4 sm:p-5";
-const big = "inline-flex min-h-11 items-center justify-center rounded-md px-4 text-sm font-medium";
+const big = "inline-flex min-h-11 items-center justify-center rounded-md px-4 py-2 text-sm font-medium";
 const SHOWN = 6;                  // lines of a group before "Show all"
 
 /**
@@ -27,10 +28,11 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
   const focus = params.get("focus") ?? "", space = focus.startsWith("space:") ? focus.slice(6) : "";
   const [brief, setBrief] = useState<Brief | null>(null);
   const [failed, setFailed] = useState("");
-  const [open, setOpen] = useState<{ item: MemoryItem | "new"; entities: EntityItem[]; start?: string } | null>(null);
+  const [open, setOpen] = useState<{ item: MemoryItem | "new"; entities: EntityItem[] } | null>(null);
+  const [text, setText] = useState("");         // the field's words, until they are saved
   const [moving, setMoving] = useState<string[] | null>(null);
   const [joined, setJoined] = useState("");
-  const { say, setNotice, setError } = useMessages();
+  const { say, setError } = useMessages();
   const load = useCallback(() => api.brief(focus || undefined).then((b) => { setBrief(b); setFailed(""); }, (e: Error) => setFailed(e.message)), [focus]);
   useEffect(() => { setBrief(null); void load(); }, [load]);
   const changed = () => { onChange(); void load(); };
@@ -41,7 +43,12 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
   const latest = useRef(changed); latest.current = () => { changed(); if (!document.querySelector("#now textarea")) void w.load(); };
   useEffect(() => { const f = () => { if (document.visibilityState === "visible") latest.current(); }; document.addEventListener("visibilitychange", f); return () => document.removeEventListener("visibilitychange", f); }, []);
   const waiting = useMemo(() => questions(w.items, w.act, true), [w.items, w.act]);
-  const invite = (me.invitations ?? []).find((i) => !later(`invite:${i.space}`));
+  // The card that is there stays until it is answered, whatever comes in meanwhile; after Undo the answered one is back.
+  const shown = useRef(""), answered = useRef(new Set<string>());
+  if (shown.current && !waiting.some((x) => x.id === shown.current)) answered.current.add(shown.current);
+  const first = waiting.find((x) => answered.current.has(x.id)) ?? waiting.find((x) => x.id === shown.current) ?? waiting[0];
+  shown.current = first?.id ?? ""; answered.current.delete(shown.current);
+  const invites = inviters(me)[0], more = me.counts.decisions ?? 0;
   const fresh = !me.tools && !me.counts.memories;
 
   /** Opens the same panel as Context, over Home. */
@@ -49,14 +56,19 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
     try { const d = await api.context({ id }); if (!d.memories[0]) { setError("This changed since you opened the page. Here is how it is now."); void load(); return; } setOpen({ item: d.memories[0], entities: d.entities }); }
     catch (e) { setError((e as Error).message); }
   };
-  const add = async (start?: string) => { let entities: EntityItem[] = []; try { entities = (await api.context({ kind: "none" })).entities; } catch { /* only for "about": it can be added later */ } setOpen({ item: "new", entities, start }); };
+  const add = async () => { let entities: EntityItem[] = []; try { entities = (await api.context({ kind: "none" })).entities; } catch { /* only for "about": it can be added later */ } setOpen({ item: "new", entities }); };
 
-  const now = invite ? <Invite key={invite.space} i={invite} onLater={onChange} onJoined={() => { setJoined(invite.space); setNotice(`You are in ${invite.space} now.`); changed(); }} />
-    : waiting.length ? (
+  const joining = !!joined && !!me.tools && me.spaces.some((s) => s.path === joined);
+  const now = joining ? <LetTools space={joined} focus once={(m) => { setJoined(""); if (m) { say(m); onChange(); } else setTimeout(() => focusPage({ lost: true })); }} />
+    : invites ? <Invite key={invites[0].space} all={invites} more={more} onError={onChange} onLater={() => { say({ text: `Put away. You can still join from ${sharing(me) ? "Spaces" : "Settings"}.`, focus: true }); onChange(); }}
+        onJoined={(space) => { setJoined(space); say({ text: `You are in ${space} now.`, focus: !me.tools }); changed(); }} />
+    : w.failed && !w.items ? <div className="mt-6"><LoadError message="We couldn't load what needs you." retry={() => void w.load()} /></div>
+    : more && !w.items ? <div aria-busy className="mt-6 h-60 rounded-lg border border-rule bg-sheet"><span className="sr-only">Loading what needs you</span></div>
+    : first ? (
       <section id="now" aria-labelledby="needs-h" className={card}>
         <div className="flex items-baseline justify-between gap-3"><h2 id="needs-h" className="text-[15px] font-semibold text-k-rule">Needs you{waiting.length > 1 ? `, 1 of ${waiting.length}` : ""}</h2>
           {waiting.length > 1 ? <Link to="/review" className="-my-3 inline-flex min-h-11 items-center text-sm text-iris underline">See all {waiting.length}</Link> : null}</div>
-        <div className="mt-2">{waiting[0].card}</div>
+        <div className="mt-2">{first.card}</div>
       </section>)
     : fresh ? <Start onWrite={() => void add()} />
     : <SetUp me={me} onChange={changed} />;
@@ -67,11 +79,11 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
       <h1 className="text-[28px] font-semibold tracking-tight">Hello, {me.label.split(" ")[0]}</h1>
       <p className="mt-1 text-graphite" data-dynamic>{fresh ? "Tell one AI something, and they all know it." : <>
         <Link to="/connections" className="underline decoration-rule underline-offset-4 hover:decoration-ink">{read ? `${read.name} read your context ${ago(read.at)}.` : "No AI tool has read your context yet."}</Link>
-        {!me.counts.decisions && !me.invitations?.length && read ? " Nothing needs you." : ""}</>}</p>
-      {joined && me.tools && me.spaces.some((s) => s.path === joined) ? <LetTools space={joined} focus /> : now}
+        {!more && !me.invitations?.length && read ? " Nothing needs you." : ""}</>}</p>
+      {joining || invites || first ? <Still sig={joining ? `tools:${joined}` : invites ? `invite:${invites[0].space}` : first!.key} busy={w.busy}>{now}</Still> : now}
 
       {fresh ? null : <>
-        <Tell me={me} onAdd={(t) => void add(t)} onSaved={changed} />
+        <Tell me={me} text={text} setText={setText} onAdd={() => void add()} onSaved={changed} />
 
         <section aria-labelledby="brief-h" className="mt-10">
           <h2 id="brief-h" className="text-[17px] font-semibold">{space ? `What your AI tools read about ${spaceName(space)}` : "What your AI tools read first"}</h2>
@@ -85,7 +97,7 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
             : <Lines brief={brief} spaces={sharing(me)} onOpen={(id) => void edit(id)} />}
         </section></>}
 
-      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} start={open?.start} onClose={() => setOpen(null)}
+      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} words={{ text, set: setText }} onClose={() => setOpen(null)}
         onDone={(msg) => { setOpen(null); say({ text: msg, focus: true }); changed(); }} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => setOpen(null)} />
     </div>
@@ -116,16 +128,20 @@ function Lines({ brief, spaces, onOpen }: { brief: Brief; spaces: boolean; onOpe
 }
 
 const CAN = { reader: "You can read what is there.", editor: "You can read and save.", owner: "You can read, save and invite others." };
-function Invite({ i, onJoined, onLater }: { i: Invitation; onJoined: () => void; onLater: () => void }) {
+/** All that one person invites to, one space at a time. "Not now" is about that person: it puts them all away. */
+function Invite({ all, more, onJoined, onLater, onError }: { all: Invitation[]; more: number; onJoined: (space: string) => void; onLater: () => void; onError: () => void }) {
+  const [i, ...others] = all;
   const [busy, setBusy] = useState(false);
   const { setError } = useMessages();
-  const join = async () => { setBusy(true); try { await api.post(`/invitations/${encodeURIComponent(i.space)}`, { answer: "accept" }); onJoined(); } catch (e) { setError((e as Error).message); setBusy(false); onLater(); } };
+  const join = async () => { setBusy(true); try { await api.post(`/invitations/${encodeURIComponent(i.space)}`, { answer: "accept" }); onJoined(i.space); } catch (e) { setError((e as Error).message); setBusy(false); onError(); } };
   return (
     <section aria-labelledby="inv-h" className={card}>
       <h2 id="inv-h" className="text-[17px] font-semibold [overflow-wrap:anywhere]">{i.invited_by} invites you to {i.space}</h2>
       <p className="mt-1 text-[15px] text-graphite">{CAN[i.role]} Its rules will reach the AI tools you allow.</p>
+      {others.length ? <p className="mt-1 text-sm text-graphite [overflow-wrap:anywhere]">{i.invited_by} also invites you to {list(others.length > 2 ? [others[0].space, `${others.length - 1} more spaces`] : others.map((x) => x.space))}.</p> : null}
       <div className="mt-4 flex flex-wrap gap-2"><Button variant="primary" aria-busy={busy} onClick={() => { if (!busy) void join(); }}>Join {i.space}</Button>
-        <Button onClick={() => { setLater(`invite:${i.space}`); onLater(); }}>Not now</Button></div>
+        <Button onClick={() => { for (const x of all) setLater(`invite:${x.space}`); onLater(); }}>Not now</Button></div>
+      {more ? <p className="-mb-2 mt-1 text-sm"><Link to="/review" className="inline-flex min-h-11 items-center text-iris underline">{more === 1 ? "1 more thing needs you" : `${more} more things need you`}</Link></p> : null}
     </section>);
 }
 

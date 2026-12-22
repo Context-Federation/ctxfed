@@ -22,7 +22,7 @@ export function Knowledge({ me }: { me: Me }) {
   const { id: openId } = useParams();
   const navigate = useNavigate();
   const shares = sharing(me);
-  const space = params.get("space") ?? me.spaces[0]?.path ?? "~";
+  const space = params.get("space") ?? me.documents_in ?? me.spaces[0]?.path ?? "~";
   const [q, setQ] = useState("");
   const [data, setData] = useState<ListData | null>(null);
   const [failed, setFailed] = useState<ApiError | null>(null);
@@ -39,9 +39,17 @@ export function Knowledge({ me }: { me: Me }) {
   const open = (id: string) => navigate(`/knowledge/${id}?space=${encodeURIComponent(space)}`);
   const close = () => navigate(`/knowledge?space=${encodeURIComponent(space)}`);
 
+  // What is there comes first; adding comes first only where there is nothing yet. The same element, so it keeps what is chosen.
+  const full = !!q.trim() || !!data?.usage.documents;
+  const adding = <div key="add" id="add" className="scroll-mt-2">
+    <Sources space={space} onNotice={setNotice} onError={setError} onSynced={load} />
+    {data?.writable ? <AddFiles space={space} maxBytes={data.limits.max_original_bytes} onDone={(m) => { setNotice(m); load(); }} onError={setError} /> : null}
+  </div>;
+
   return (
     <div>
-      <h1 className="text-[28px] font-semibold tracking-tight">Documents</h1>
+      <div className="flex items-center justify-between gap-3"><h1 className="text-[28px] font-semibold tracking-tight">Documents</h1>
+        {full && data?.writable ? <Button onClick={() => { const el = document.getElementById("add"); el?.scrollIntoView(); el?.querySelector<HTMLElement>("input,button")?.focus({ preventScroll: true }); }}>Add documents</Button> : null}</div>
       <ContextTabs me={me} on="documents" />
       <p className="mt-4 max-w-[65ch] text-graphite">Runbooks, READMEs, notes. AI tools search them when your memories don't answer a question.{shares ? ` Everyone in ${space.startsWith("~") ? "a shared space" : spaceName(space)} can read what is in it.` : ""}</p>
 
@@ -55,9 +63,7 @@ export function Knowledge({ me }: { me: Me }) {
         ? <Notice tone="error">{failed.message}{me.features.includes("plan") ? <> <Link to="/billing" className="font-medium underline">See plans</Link></> : null}</Notice>
         : <LoadError message={failed.message} retry={load} />}</div> : null}
 
-      <Sources space={space} onNotice={setNotice} onError={setError} onSynced={load} />
-
-      {data?.writable ? <AddFiles space={space} maxBytes={data.limits.max_original_bytes} onDone={(m) => { setNotice(m); load(); }} onError={setError} /> : null}
+      {full ? null : adding}
 
       {data ? <>
         <p className="mt-6 text-[13px] text-graphite" data-dynamic>{data.usage.documents} document{data.usage.documents === 1 ? "" : "s"} · {mb(data.usage.bytes)}{data.writable ? "" : " · you can read them, not add any"}</p>
@@ -87,6 +93,7 @@ export function Knowledge({ me }: { me: Me }) {
             {data.writable ? <code className="mt-2 block break-all rounded bg-paper px-3 py-2 font-mono text-[13px] text-ink">npx -y ctxfed knowledge import ./docs --space {space}</code> : null}
           </div>}
       </> : !failed ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : null}
+      {full ? adding : null}
 
       {openId ? <DocumentSheet id={openId} onClose={close} onDeleted={(m) => { close(); setNotice(m); load(); }} /> : null}
     </div>

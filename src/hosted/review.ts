@@ -75,7 +75,9 @@ function proposalContext(cf: CF, access: Access, m: Memory, users: string[], ali
   }
   const near = alike(m);
   out.possible_duplicate = near ? { id: near.id, text: near.text } : null;
-  out.about = m.about[0] === cf.store.user(access.conn.user)?.me ? null : access.label(m.about[0]);   // about the reader: nothing to say
+  // About the reader, or about its writer, who is named already: nothing to say.
+  const writer = m.provenance.actor.user;
+  out.about = [access.conn.user, ...(writer ? [writer] : [])].some((u) => cf.store.user(u)?.me === m.about[0]) ? null : access.label(m.about[0]);
   return out;
 }
 

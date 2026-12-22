@@ -25,6 +25,10 @@ All notable changes to this project are listed here. The format follows
   wrote shared information, labels descriptions, decisions and links as information, drops invisible characters, and
   no longer slows down with thousands of memories.
 - Removing a member says which spaces inside they still see and can remove them there too (`?inside=1`).
+- An answer in the review decides only what the page listed. The page names everything that accepting ends, the end date
+  and who stops seeing what is moved; a move that waits is dropped once its memory has ended or was replaced; and a waiting
+  memory can no longer be put in force by saving it like any other. `POST /api/v1/review/documents/:doc` takes `items`
+  (`id` and `seen` of each) in place of `seen` and `except` (spec §8.1).
 - Merging keeps the one more people see and copies the other's names and description there only on request.
 - Deleting something that a colleague's rule was limited to ends that rule instead of making it apply everywhere.
 - Names of things in other people's private spaces are never shown in Review or among duplicates; item counts and

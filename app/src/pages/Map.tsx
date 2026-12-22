@@ -84,6 +84,13 @@ function smoothWheel(wrapper: HTMLElement, cy: Core) {
   return () => { wrapper.removeEventListener("wheel", onWheel, { capture: true }); if (frame) cancelAnimationFrame(frame); };
 }
 
+/** All of it in view, and nothing behind the search field and buttons over the top, or the key at the bottom. */
+function whole(c: Core) {
+  const top = window.innerWidth < 640 ? 124 : 64, under = window.innerWidth < 640 ? 0 : 50, side = window.innerWidth < 640 ? 20 : 50, b = c.elements().boundingBox();
+  const zoom = Math.min(1.5, Math.max(c.minZoom(), Math.min((c.width() - 2 * side) / Math.max(1, b.w), (c.height() - top - under - 2 * side) / Math.max(1, b.h))));
+  return { zoom, pan: { x: c.width() / 2 - zoom * (b.x1 + b.w / 2), y: top + (c.height() - top - under) / 2 - zoom * (b.y1 + b.h / 2) } };
+}
+
 export function MapPage() {
   const wrap = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -135,10 +142,11 @@ export function MapPage() {
         { selector: ".faded", style: { opacity: 0.12 } },
         { selector: "node.group.faded", style: { opacity: 0.5 } },
       ],
-      layout: grouped ? { name: "preset", fit: true, padding: window.innerWidth < 640 ? 70 : 50 } as cytoscape.LayoutOptions
+      layout: grouped ? { name: "preset", fit: false } as cytoscape.LayoutOptions
         : { name: "cose", animate: false, nodeRepulsion: () => 500000, nodeOverlap: 40, idealEdgeLength: () => 130, componentSpacing: 140, gravity: 40, numIter: 2500, padding: 80 } as cytoscape.LayoutOptions,
       minZoom: 0.1, maxZoom: 4, userZoomingEnabled: true, boxSelectionEnabled: false,
     });
+    c.viewport(whole(c));
     const select = (n: cytoscape.NodeSingular) => {
       c.elements().removeClass("faded show"); c.elements().not(n.closedNeighborhood()).addClass("faded"); n.connectedEdges().addClass("show");
       c.$(":selected").unselect(); n.select(); setSel(n.id());
@@ -163,7 +171,7 @@ export function MapPage() {
       if (!c || (e.target as HTMLElement).closest("input, textarea, select")) return;
       if (e.key === "+" || e.key === "=") zoom(1.25);
       else if (e.key === "-") zoom(0.8);
-      else if (e.key === "0") c.animate({ fit: { eles: c.elements(), padding: 80 }, duration: 200, easing: "ease-out" });
+      else if (e.key === "0") c.animate({ ...whole(c), duration: 200, easing: "ease-out" });
       else if (e.key === "Escape") { c.elements().removeClass("faded show"); c.$(":selected").unselect(); setSel(null); }
     };
     window.addEventListener("keydown", onKey);

@@ -2,7 +2,7 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { Check, Copy, X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { giveBack, useGivesBack } from "./focus";
 
@@ -13,8 +13,28 @@ const variants: Record<Variant, string> = {
   danger: "bg-danger text-white hover:bg-danger/90 dark:text-paper",
   plain: "hover:underline px-0",
 };
+const Resting = createContext(false);
+/** Whether the card this is in rests now (below), for what isn't a Button. */
+export const useResting = () => useContext(Resting) || undefined;
+const REST_MS = 700;
+/**
+ * Cards that are answered with one tap. While an answer is on its way, and for a moment after another card took the place
+ * (`sig` says which one is there), buttons and boxes in it do nothing: the second tap of a double tap, or one meant for
+ * what was there before, never answers something nobody has read. Links keep working.
+ */
+export function Still({ sig, busy = false, children }: { sig: string; busy?: boolean; children: ReactNode }) {
+  const [ready, setReady] = useState<string | null>(null);
+  useEffect(() => { const t = setTimeout(() => setReady(sig), REST_MS); return () => clearTimeout(t); }, [sig]);
+  const rests = busy || ready !== sig;
+  // React sends the clicks of a card's own dialogs through here too.
+  return <Resting.Provider value={rests}><div className="contents" onClickCapture={(e) => { if (rests && (e.target as Element).closest("button, label, input")) { e.preventDefault(); e.stopPropagation(); } }}>{children}</div></Resting.Provider>;
+}
+/** A button that reads like a link, for the smaller choice under the main ones. */
+export function TextButton({ className = "", ...p }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" aria-disabled={useResting()} {...p} className={`min-h-11 text-iris underline lg:min-h-9 ${className}`} />;
+}
 export function Button({ variant = "quiet", className = "", ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
-  return <button {...p} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium sm:min-h-9 disabled:opacity-50 ${variants[variant]} ${className}`} />;
+  return <button aria-disabled={useResting()} {...p} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium sm:min-h-9 disabled:opacity-50 ${variants[variant]} ${className}`} />;
 }
 
 /** A panel from the right (bottom on phones) for editing one thing without leaving the list. `footer` stays in view; when it
@@ -88,6 +108,8 @@ export function LoadError({ message, retry, children }: { message: string; retry
 
 /** "1 memory", "3 memories". */
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+/** "3 May", with the year when it isn't this one. */
+export const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 /** "a", "a and b", "a, b and c". */
 export const list = (xs: string[], and = "and") => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${and} ${xs.at(-1)}`);
 

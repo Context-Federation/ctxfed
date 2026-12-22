@@ -7,11 +7,10 @@ interface Draft { id: string; summary: string; labels: { index: number; label: s
 
 /**
  * The one field on Home. Where the server has an assistant for this person (a product decides who), it drafts the
- * changes and they tick what to keep; everywhere else their words open Add. Nothing is saved before they say so.
+ * changes and they tick what to keep; everywhere else their words open Add, and stay here until that is done. Nothing is saved before they say so.
  */
-export function Tell({ me, onAdd, onSaved }: { me: Me; onAdd: (text: string) => void; onSaved: () => void }) {
+export function Tell({ me, text, setText, onAdd, onSaved }: { me: Me; text: string; setText: (t: string) => void; onAdd: () => void; onSaved: () => void }) {
   const [drafts, setDrafts] = useState(false);
-  const [text, setText] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [keep, setKeep] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -23,7 +22,7 @@ export function Tell({ me, onAdd, onSaved }: { me: Me; onAdd: (text: string) => 
   const go = async () => {
     setError("");
     if (!text.trim()) { setError("Write what they should know first."); document.getElementById("tell")?.focus(); return; }
-    if (!drafts) { onAdd(text.trim()); setText(""); return; }
+    if (!drafts) { onAdd(); return; }
     setBusy(true);
     try { const d = await api.post<Draft>("/assistant/plan", { message: text }); setDraft(d); setKeep(new Set(d.labels.map((l) => l.index))); requestAnimationFrame(() => { const b = document.getElementById("tell-draft"); b?.focus({ preventScroll: true }); b?.scrollIntoView({ block: "nearest" }); }); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
@@ -40,9 +39,9 @@ export function Tell({ me, onAdd, onSaved }: { me: Me; onAdd: (text: string) => 
     <div className="mt-8">
       <h2 className="text-[17px] font-semibold"><label htmlFor="tell">Tell your AI tools something new</label></h2>
       <form noValidate onSubmit={(e) => { e.preventDefault(); void go(); }} className={`mt-3 flex gap-2 sm:flex-row sm:items-start ${drafts ? "flex-col" : ""}`}>
-        <textarea id="tell" value={text} onChange={(e) => setText(e.target.value)} rows={drafts ? 2 : 1} maxLength={drafts ? 4000 : 2000} aria-invalid={!!error} aria-describedby="tell-help"
+        <textarea id="tell" value={text} onChange={(e) => { setText(e.target.value); setError(""); }} rows={drafts ? 2 : 1} maxLength={drafts ? 4000 : 2000} aria-invalid={!!error} aria-describedby="tell-help"
           placeholder={drafts ? "e.g. I left the choir. Vlad is my brother; he likes tennis." : "e.g. Allergic to peanuts"} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && (!drafts || e.metaKey || e.ctrlKey)) { e.preventDefault(); void go(); } }}
-          className={`${inputCls} [field-sizing:content] max-h-60 min-w-0 flex-1 resize-none ${error ? "border-danger" : ""}`} />
+          className={`${inputCls} [field-sizing:content] max-h-60 min-w-0 sm:min-h-11 flex-1 resize-none ${error ? "border-danger" : ""}`} />
         <Button type="submit" aria-busy={busy} className="shrink-0 self-start sm:min-h-11">{draft ? "Draft again" : drafts ? busy ? "Drafting…" : "Draft the changes" : "Add"}</Button>
       </form>
       <div id="tell-help" aria-live="polite">{error ? <div className="mt-2"><Notice tone="error">{error}</Notice></div> : null}

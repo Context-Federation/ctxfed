@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Ellipsis } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Me } from "../api";
@@ -52,7 +52,8 @@ export function ActionMenu({ label, items }: { label: string; items: MenuItem[] 
 export const Rows = ({ children }: { children: ReactNode }) => <ul className="divide-y divide-rule rounded-lg border border-rule bg-sheet">{children}</ul>;
 export function Row({ to, href, download, title, children, danger = false }: { to?: string; href?: string; download?: boolean; title: string; children?: ReactNode; danger?: boolean }) {
   const cls = "group flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 hover:bg-paper/60";
+  const Icon = download ? Download : ChevronRight;
   const inside = <><span className="min-w-0"><span className={`block text-[15px] font-medium ${danger ? "text-danger" : ""}`}>{title}</span>{children ? <span className="block text-[13px] text-graphite">{children}</span> : null}</span>
-    <ChevronRight size={18} aria-hidden className="shrink-0 text-graphite group-hover:text-iris" /></>;
+    <Icon size={18} aria-hidden className="shrink-0 text-graphite group-hover:text-iris" /></>;
   return <li>{to ? <Link to={to} className={cls}>{inside}</Link> : <a href={href} download={download} className={cls}>{inside}</a>}</li>;
 }

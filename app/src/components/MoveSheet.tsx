@@ -218,7 +218,7 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
 }
 
 /** What happened, with the way back. */
-function result(r: Moved, s: MoveSpace, say: (m: Message) => void): Message {
+export function result(r: Moved, s: Pick<MoveSpace, "tools_lose" | "more">, say: (m: Message) => void): Message {
   const one = r.moved === 1, all = things(r.memories, r.names), own = r.to.startsWith("~");
   const waits = r.wait ? (r.yours ? `${one ? "It" : r.wait === 1 ? "1 rule" : `${r.wait} rules`} still ${r.wait === 1 ? "waits" : "wait"} until you accept ${r.wait === 1 ? "it" : "them"}.`
     : `${one ? "It is a rule, so it waits" : r.wait === 1 ? "1 is a rule and waits" : `${r.wait} are rules and wait`} for ${r.owners.length && r.owners.length <= 3 ? list(r.owners, "or") : "an owner"} to accept ${r.wait === 1 ? "it" : "them"}.`) : "";

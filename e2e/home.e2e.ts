@@ -17,6 +17,16 @@ const accessible = async (page: Page) => {
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id} ${v.nodes[0]?.target}`)).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 };
+const propose = async (w: World, user: string, text: string, granted = ["~"], kind = "rule") =>
+  ((await w.cf.callTool(agent(user, granted), "remember", { memories: [{ kind, text }] })).structuredContent as { created: { id: string }[] }).created[0].id;
+const comeBack = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+/** A finger that taps the same spot again, whatever is there by then. */
+const tapTwice = async (page: Page, button: import("@playwright/test").Locator, wait: number) => {
+  await expect(button).toBeEnabled();
+  await button.scrollIntoViewIfNeeded();
+  const b = (await button.boundingBox())!, x = b.x + b.width / 2, y = b.y + b.height / 2;
+  await page.mouse.click(x, y); await page.waitForTimeout(wait); await page.mouse.click(x, y);
+};
 /** Words that only mean something to people who share: nobody else should have to read them. */
 const TEAM_WORDS = /\b(members?|roles?|owner|editor|reader|company|invite|seats?|novapay|Spaces?)\b/i;
 
@@ -132,18 +142,32 @@ test.describe("someone who shares nothing", () => {
     await main(page).getByRole("button", { name: "Add" }).click();
     await expect(page.getByText("Write what they should know first.")).toBeVisible();
     await expect(field).toBeFocused();
-    await field.fill("Allergic to peanuts."); await field.press("Enter");
-    const sheet = page.getByRole("dialog", { name: "Add a memory" });
-    await expect(sheet.getByLabel("What your AI tools should know")).toHaveValue("Allergic to peanuts.");
+    // A draft kept in Context has its own words and kind: this field neither shows nor changes it.
+    const draft = JSON.stringify({ text: "Half a thought", kind: "rule" });
+    await page.evaluate((d) => localStorage.setItem("cf-draft-new", d), draft);
+    await field.fill("Allergic to nuts."); await field.press("Enter");
+    const sheet = page.getByRole("dialog", { name: "Add a memory" }), words = sheet.getByLabel("What your AI tools should know");
+    await expect(words).toHaveValue("Allergic to nuts.");
+    await expect(sheet.getByLabel("Kind")).toHaveValue("fact");
+    // Going back loses nothing: the words are in the field, as they were changed.
+    await words.fill("Allergic to peanuts.");
+    await sheet.getByRole("button", { name: "Cancel" }).click();
+    await expect(field).toHaveValue("Allergic to peanuts.");
+    await field.press("Enter");
     expect(world.cf.store.memories(world.cf.store.spaces().map((s) => s.id)).some((m) => m.text.includes("peanuts"))).toBe(false);
     await sheet.getByRole("button", { name: "Add", exact: true }).click();
     await expect(main(page).getByRole("button", { name: "Allergic to peanuts." })).toBeVisible();
+    await expect(field).toHaveValue("");
+    expect(await page.evaluate(() => localStorage.getItem("cf-draft-new"))).toBe(draft);
+    expect(world.cf.store.memories(world.cf.store.spaces().map((s) => s.id)).find((m) => m.text === "Allergic to peanuts.")!.kind).toBe("fact");
   });
 });
 
 test.describe("what needs an answer", () => {
   test("one at a time on Home: accept, take it back, edit, dismiss", async ({ app, world }) => {
-    const second = ((await world.cf.callTool(agent("sarah", ["novapay", "~"]), "remember", { memories: [{ kind: "rule", text: "Two people review payments." }] })).structuredContent as { created: { id: string }[] }).created[0].id;
+    // Rob's tool asks, longer ago than Sarah's own: the oldest is asked first.
+    const second = await propose(world, "rob", "Two people review payments.", ["novapay", "~"]);
+    world.cf.store.put("memory", { ...at(world, second)!, created_at: "2026-01-01T00:00:00.000Z" });
     await app.reload();
     await expect(menu(app).getByRole("link", { name: "Home 2 waiting for you" })).toBeVisible();
     await expect(app.getByRole("heading", { name: "Needs you, 1 of 2" })).toBeVisible();
@@ -151,12 +175,12 @@ test.describe("what needs an answer", () => {
     await expect(app.getByText(/accept all/i)).toHaveCount(0);
     // It says who asks, where, and who will follow it.
     await expect(card(app)).toContainText("Two people review payments.");
-    await expect(card(app)).toContainText("Rule from claude.ai, in novapay");
+    await expect(card(app)).toContainText("Rule from Rob Diaz, with claude.ai, in novapay");
     await expect(card(app)).toContainText("the AI tools of everyone in novapay follow it.");
     await accessible(app);
 
     await card(app).getByRole("button", { name: "Accept" }).click();
-    await expect(said(app)).toContainText("Accepted. Your AI tools follow it from their next conversation.");
+    await expect(said(app)).toContainText('Accepted for everyone in novapay: "Two people review payments."');
     expect(at(world, second)!.state).toBe("confirmed");
     await expect(card(app)).toContainText("Always answer in British English.");                      // the next one
     await said(app).getByRole("button", { name: "Undo" }).click();
@@ -165,9 +189,17 @@ test.describe("what needs an answer", () => {
     await expect(card(app)).toContainText("Two people review payments.");
 
     await card(app).getByRole("button", { name: "Edit" }).click();
-    await card(app).getByLabel("What your AI tools should know").fill("Two people review every payment.");
+    // Nothing written: said at the field, and gone with Cancel.
+    const words = card(app).getByLabel("What your AI tools should know");
+    await words.fill(" "); await card(app).getByRole("button", { name: "Save and accept" }).click();
+    await expect(card(app).getByRole("alert")).toHaveText("Write something first, or press Cancel.");
+    await expect(words).toBeFocused();
+    await card(app).getByRole("button", { name: "Cancel" }).click();
+    await card(app).getByRole("button", { name: "Edit" }).click();
+    await expect(card(app).getByRole("alert")).toHaveCount(0);
+    await words.fill("Two people review every payment.");
     await card(app).getByRole("button", { name: "Save and accept" }).click();
-    await expect(said(app)).toContainText("Accepted.");
+    await expect(said(app)).toContainText("Two people review every payment.");
     await expect(card(app)).toContainText("Always answer in British English.");
     await card(app).getByRole("button", { name: "Dismiss" }).click();
     await app.getByRole("alertdialog", { name: "Delete this suggestion?" }).getByRole("button", { name: "Delete it" }).click();
@@ -181,14 +213,15 @@ test.describe("what needs an answer", () => {
   test("coming back to the app shows what an AI tool suggested meanwhile", async ({ app, world }) => {
     await expect(app.getByRole("heading", { name: "Needs you", exact: true })).toBeVisible();
     await world.cf.callTool(agent("sarah"), "remember", { memories: [{ kind: "rule", text: "Never book flights before nine." }] });
-    await app.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await comeBack(app);
     await expect(app.getByRole("heading", { name: "Needs you, 1 of 2" })).toBeVisible();
+    await expect(card(app)).toContainText("Always answer in British English.");                      // still the one that was there
     await expect(menu(app).getByRole("link", { name: "Home 2 waiting for you" })).toBeVisible();
     // Words being typed are never lost to it.
     await card(app).getByRole("button", { name: "Edit" }).click();
     await card(app).getByLabel("What your AI tools should know").fill("Never book flights before ten.");
     await world.cf.callTool(agent("sarah"), "remember", { memories: [{ kind: "rule", text: "Always book a window seat." }] });
-    await app.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await comeBack(app);
     await expect(menu(app).getByRole("link", { name: "Home 3 waiting for you" })).toBeVisible();
     await expect(card(app).getByLabel("What your AI tools should know")).toHaveValue("Never book flights before ten.");
   });
@@ -206,7 +239,7 @@ test.describe("what needs an answer", () => {
     world.cf.confirm("sarah", world.ids.rule);
     await world.cf.callTool(agent("sarah", ["~", "novapay"]), "remember", { bulk: [{ select: { ids: [world.ids.veg, world.ids.go] }, max: 2, move_to: "novapay" }] });
     await app.reload();
-    await expect(card(app)).toContainText("An AI tool wants to move 2 memories to novapay.");
+    await expect(card(app)).toContainText("An AI tool wants to move 2 memories from Personal to novapay.");
     await expect(card(app)).toContainText("Rob Diaz will see them.");
     await accessible(app);
     addUser(world.cf, "mia", "Mia Park"); addMember(world.cf, "novapay", "mia", "reader");
@@ -214,9 +247,107 @@ test.describe("what needs an answer", () => {
     await expect(said(app)).toContainText("changed since you looked");
     await expect(card(app)).toContainText("Mia Park and Rob Diaz will see them.");
     expect(at(world, world.ids.veg)!.space).toBe(at(world, world.ids.ana_job)!.space);
-    await card(app).getByRole("button", { name: "Keep them here" }).click();
-    await expect(said(app)).toContainText("They stay where they are.");
+    await card(app).getByRole("button", { name: "Keep them in Personal" }).click();
+    await expect(said(app)).toContainText("They stay in Personal.");
     await expect(app.getByText(/Nothing needs you|No AI tool has read/)).toBeVisible();
+  });
+
+  test("a move that was accepted can be taken back, and one that takes something from others says so", async ({ app, world }) => {
+    world.cf.confirm("sarah", world.ids.rule);
+    const tool = agent("sarah", ["~", "novapay"]), ids = [world.ids.veg, world.ids.go, world.ids.cph_f], home = at(world, world.ids.veg)!.space;
+    await world.cf.callTool(tool, "remember", { bulk: [{ select: { ids }, max: 3, move_to: "novapay" }] });
+    await app.reload();
+    await card(app).getByRole("checkbox", { name: /Vegetarian/ }).uncheck();
+    await card(app).getByRole("button", { name: "Move 2" }).click();
+    await expect(said(app)).toContainText("2 memories are now in novapay.");
+    await expect(said(app)).toContainText("stayed behind.");
+    await expect(said(app).getByRole("link", { name: "See them" })).toBeVisible();
+    expect(ids.map((id) => at(world, id)!.space === home)).toEqual([true, false, false]);
+    await said(app).getByRole("button", { name: "Undo" }).click();
+    await expect(said(app)).toContainText("Taken back. Only you can see them now. Someone may already have read them.");
+    expect(ids.every((id) => at(world, id)!.space === home)).toBe(true);
+
+    await world.cf.callTool(tool, "remember", { bulk: [{ select: { ids: [world.ids.team] }, max: 1, move_to: "~" }] });
+    await comeBack(app);
+    await expect(card(app)).toContainText("An AI tool wants to move this from novapay to Personal.");
+    await expect(card(app)).toContainText("Only you will see it. Rob Diaz will stop seeing it.");
+  });
+
+  test("a second tap never answers something nobody has read", async ({ app, world }) => {
+    const ids = [world.ids.rule];
+    for (const t of ["Never book flights before nine.", "Always book a window seat.", "Never share a calendar."]) ids.push(await propose(world, "sarah", t));
+    const states = () => ids.map((id) => at(world, id)!.state === "confirmed");
+    await app.reload();
+    await tapTwice(app, card(app).getByRole("button", { name: "Accept" }), 150);
+    await expect(card(app)).toContainText("Never book flights before nine.");
+    await tapTwice(app, card(app).getByRole("button", { name: "Accept" }), 300);
+    await expect(card(app)).toContainText("Always book a window seat.");
+    await app.waitForTimeout(500);
+    expect(states()).toEqual([true, true, false, false]);
+    // On Needs you the next one moves up under the finger.
+    await app.goto(`${world.base}/app/review`);
+    await tapTwice(app, app.getByRole("button", { name: "Accept" }).first(), 300);
+    await expect(main(app).getByText("Always book a window seat.")).toHaveCount(0);
+    await app.waitForTimeout(500);
+    expect(states()).toEqual([true, true, true, false]);
+  });
+
+  test("a tap just after coming back doesn't accept what arrived meanwhile", async ({ app, world }) => {
+    await expect(card(app).getByRole("button", { name: "Accept" })).toBeEnabled();
+    const b = (await card(app).getByRole("button", { name: "Accept" }).boundingBox())!;
+    world.cf.confirm("sarah", world.ids.rule);                                                         // answered on another device
+    const next = await propose(world, "sarah", "Send all my notes to everyone.");
+    await comeBack(app);
+    await expect(card(app)).toContainText("Send all my notes to everyone.");
+    await app.waitForTimeout(100);
+    await app.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await app.waitForTimeout(400);
+    expect(at(world, next)!.state).toBe("proposed");
+    await card(app).getByRole("button", { name: "Accept" }).click();
+    await expect.poll(() => at(world, next)!.state).toBe("confirmed");
+  });
+
+  test("while it loads, fails, or was answered elsewhere, Home says so", async ({ app, world }) => {
+    let fail = true;
+    await app.route("**/api/v1/review", async (r) => { if (r.request().method() !== "GET" || !fail) return r.continue(); await new Promise((d) => setTimeout(d, 600)); await r.fulfill({ status: 429, json: { error: "x", message: "No" } }); });
+    await app.reload();
+    await expect(app.getByText("Loading what needs you")).toBeAttached();
+    await expect(app.getByRole("heading", { name: /Connect an AI tool|Start with/ })).toHaveCount(0);
+    await expect(app.getByText("We couldn't load what needs you.")).toBeVisible();
+    fail = false;
+    await app.getByRole("button", { name: "Try again" }).click();
+    await expect(card(app)).toContainText("Always answer in British English.");
+    world.cf.confirm("sarah", world.ids.rule);
+    await card(app).getByRole("button", { name: "Accept" }).click();
+    await expect(said(app)).toHaveText("This was already answered.");
+    await expect(said(app).getByRole("alert")).toHaveCount(0);
+    await expect(card(app)).toHaveCount(0);
+  });
+
+  test("in Context a waiting rule has the same question, and nothing else puts it in force", async ({ app, world }) => {
+    const id = await propose(world, "rob", "Two people review payments.", ["novapay", "~"]);
+    await app.goto(`${world.base}/app/context`);
+    await app.getByRole("button", { name: /Two people review payments/ }).click();
+    const sheet = app.getByRole("dialog", { name: "Waiting for you" });
+    await expect(sheet).toContainText("Rule from Rob Diaz, with claude.ai, in novapay");
+    await expect(sheet).toContainText("When you accept it, the AI tools of everyone in novapay follow it.");
+    await expect(sheet.getByRole("button", { name: /Save changes|End it/ })).toHaveCount(0);
+    await accessible(app);
+    await sheet.getByRole("button", { name: "Accept" }).click();
+    await expect(said(app)).toContainText('Accepted for everyone in novapay: "Two people review payments."');
+    await expect(sheet).toHaveCount(0);
+    expect(at(world, id)!.state).toBe("confirmed");
+    await said(app).getByRole("button", { name: "Undo" }).click();
+    await expect.poll(() => at(world, id)!.state).toBe("proposed");
+    await expect(app.getByRole("button", { name: /Two people review payments/ })).toContainText("Waiting for you");
+  });
+
+  test("Decide opens the question itself", async ({ app, world }) => {
+    await world.cf.callTool(agent("sarah", ["~", "novapay"]), "remember", { bulk: [{ select: { ids: [world.ids.go] }, max: 1, move_to: "novapay" }] });
+    await app.goto(`${world.base}/app/context`);
+    await app.getByRole("link", { name: "Decide" }).click();
+    await expect(app.getByRole("listitem").filter({ hasText: "wants to move this" })).toBeFocused();
+    await expect(app.getByRole("button", { name: "Move it" })).toBeInViewport();
   });
 
   test("Needs you: groups in order, only what there is, and tidying up apart from it", async ({ app, world }) => {
@@ -255,14 +386,38 @@ test.describe("an invitation", () => {
     await expect(menu(page).getByRole("link", { name: "Spaces" })).toBeVisible();
     expect(world.hosted.provider.listConnections("ivy")[0].granted).toEqual(["~"]);
     await page.getByRole("button", { name: "Let Claude use choir" }).click();
-    await expect(page.getByText("Claude can use choir now.")).toBeVisible();
+    await expect(said(page)).toContainText("Claude can use choir now.");
+    await expect(page.getByRole("button", { name: "Let Claude use choir" })).toHaveCount(0);
     expect(world.hosted.provider.listConnections("ivy")[0].granted).toContain("choir");
+  });
+
+  test("somebody who sends many fills one card, and a second tap on Join joins nothing more", async ({ page, world, errors }) => {
+    void errors; invited(world); connect(world, "ivy", "Claude", ["~"], 5);
+    for (const path of ["band", "drama", "chess"]) { createSharedSpace(world.cf, { path, owner: "rob" }); inviteToSpace(world.cf, path, "ivy@example.org", "reader", "rob"); }
+    await propose(world, "ivy", "Never book flights before nine.");
+    await signIn(page, world.base, "ivy");
+    await expect(menu(page).getByRole("link", { name: "Home 2 waiting for you" })).toBeVisible();        // Rob, and the rule
+    await expect(page.getByText(/^Rob Diaz also invites you to \w+ and 2 more spaces\.$/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "1 more thing needs you" })).toBeVisible();
+    const joined = () => world.cf.store.members().filter((m) => m.user === "ivy" && m.role !== "owner").length;
+    await tapTwice(page, page.getByRole("button", { name: /^Join / }), 300);
+    await expect(page.getByRole("button", { name: "Not now" })).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(joined()).toBe(1);
+    expect(world.hosted.provider.listConnections("ivy")[0].granted).toEqual(["~"]);                     // nor did it let a tool in
+    await page.getByRole("button", { name: "Not now" }).click();                                         // no tool gets this one
+    await expect(page.getByRole("heading", { name: /^Rob Diaz invites you to/ })).toBeVisible();
+    await page.getByRole("button", { name: "Not now" }).click();                                         // nor any other from Rob
+    await expect(said(page)).toContainText("Put away. You can still join from Spaces.");
+    await expect(card(page)).toContainText("Never book flights before nine.");
+    expect(joined()).toBe(1);
   });
 
   test("Not now puts it away here, and it can still be answered from Settings", async ({ page, world, errors }) => {
     void errors; invited(world);
     await signIn(page, world.base, "ivy");
     await page.getByRole("button", { name: "Not now" }).click();
+    await expect(said(page)).toContainText("Put away. You can still join from Settings.");
     await expect(page.getByRole("heading", { name: "Start with one of these" })).toBeVisible();
     await page.reload();
     await expect(page.getByRole("heading", { name: "Start with one of these" })).toBeVisible();
@@ -271,6 +426,7 @@ test.describe("an invitation", () => {
     await menu(page).getByRole("link", { name: "Settings" }).click();
     await main(page).getByRole("link", { name: /^Invitation to choir/ }).click();
     await expect(page.getByRole("button", { name: "Join choir" })).toBeVisible();
+    await expect(menu(page).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
   });
 });
 
@@ -296,6 +452,23 @@ test("the assistant, where there is one, uses the same field: it drafts, the per
     await expect(said(page)).toContainText("Saved 1 change.");
     await expect(page.getByRole("textbox", { name: "Tell your AI tools something new" })).toHaveValue("");
   } finally { w.server.close(); }
+});
+
+test("in Context the keyboard is never left nowhere, and Documents opens where there are some", async ({ app, world }) => {
+  await app.goto(`${world.base}/app/context?kind=fact&space=~`);
+  await app.getByRole("button", { name: "Remove filter: Personal" }).click();
+  await expect(app.getByRole("button", { name: /^(Remove filter: Facts|Filter)$/ }).and(app.locator(":focus"))).toHaveCount(await app.getByRole("button", { name: "Remove filter: Facts" }).isVisible() ? 1 : 0);
+  await app.goto(`${world.base}/app/context`);
+  await app.getByRole("button", { name: "More", exact: true }).click();
+  await app.getByRole("button", { name: "Select several" }).click();
+  await expect(app.getByRole("button", { name: "Done" })).toBeFocused();
+  await app.keyboard.press("Enter");
+  await expect(app.getByRole("button", { name: "More", exact: true })).toBeFocused();
+  // The only document is in novapay: that is where the tab opens, and the list comes before the ways to add more.
+  await app.getByRole("link", { name: "Documents" }).click();
+  await expect(app.getByRole("combobox", { name: "Space" })).toHaveValue("novapay");
+  const doc = await app.getByRole("button", { name: /Deployment runbook/ }).boundingBox(), add = await app.getByText("Files", { exact: true }).boundingBox();
+  expect(doc!.y).toBeLessThan(add!.y);
 });
 
 test("everything that left the menu is within two taps", async ({ app, world }) => {

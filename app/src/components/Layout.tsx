@@ -1,7 +1,7 @@
 import { BookOpen, House, Plug, Settings as Cog, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import type { Me } from "../api";
+import type { Invitation, Me } from "../api";
 import { Dock, PageStart } from "./Messages";
 import { isShared } from "./SpacePicker";
 
@@ -20,10 +20,19 @@ export const sharing = (me: Me) => me.spaces.some((s) => isShared(s.path));
 export const later = (what: string) => { try { return localStorage.getItem(`cf.home.later:${what}`) === "1"; } catch { return false; } };
 export const setLater = (what: string) => { try { localStorage.setItem(`cf.home.later:${what}`, "1"); } catch { /* storage off */ } };
 
+/** Invitations nobody put away here, one entry for each person who invites: someone who sends many doesn't fill the page. */
+export function inviters(me: Me): Invitation[][] {
+  const by = new Map<string, Invitation[]>();
+  for (const i of me.invitations ?? []) if (!later(`invite:${i.space}`)) by.set(i.invited_by, [...(by.get(i.invited_by) ?? []), i]);
+  return [...by.values()];
+}
+
 export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const page = useLocation().pathname.split("/")[1];
-  const entries = ENTRIES.filter((e) => e.to !== "/spaces" || sharing(me));
-  const waiting = (me.counts.decisions ?? 0) + (me.invitations ?? []).filter((i) => !later(`invite:${i.space}`)).length;
+  // Without the Spaces entry its pages are reached from Settings, and belong there.
+  const [spaces] = ENTRIES.filter((e) => e.to === "/spaces");
+  const entries = sharing(me) ? ENTRIES : ENTRIES.filter((e) => e !== spaces).map((e) => (e.to === "/settings" ? { ...e, pages: [...e.pages, ...spaces.pages] } : e));
+  const waiting = (me.counts.decisions ?? 0) + inviters(me).length;
   const here = (e: (typeof ENTRIES)[number]) => (page ? e.pages.includes(page) : e.to === "/");
   const badge = (e: (typeof ENTRIES)[number], cls: string) => e.to === "/" && waiting ? <span aria-hidden className={`rounded-full bg-k-rule font-semibold text-white dark:text-paper ${cls}`}>{waiting > 99 ? "99+" : waiting}</span> : null;
   const name = (e: (typeof ENTRIES)[number]) => <span>{e.label}{e.to === "/" && waiting ? <span className="sr-only"> {waiting} waiting for you</span> : null}</span>;

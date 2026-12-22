@@ -66,10 +66,11 @@ one) and Settings.
   card), then a set-up that isn't finished. Under it, one field to tell your AI tools something new, and what they read
   first, in plain groups; tap a line to change it.
 - **Needs you** (`/app/review`, from Home) lists everything that waits: rules, moves AI tools asked for, suggestions from
-  documents, changed skills. Rules are accepted one by one, in the version you saw; if one changed meanwhile, you are asked
-  again. Accepting can be undone. **Tidy up**, folded at the end, holds likely duplicates and memories whose document changed.
+  documents, changed skills, the oldest first. Each says who asks, what it would replace, and who starts or stops seeing it.
+  Rules are accepted one by one, in the version you saw; if one changed meanwhile, you are asked again. Accepting can be
+  undone. A waiting memory opened in Context asks the same. **Tidy up**, folded at the end, holds likely duplicates and memories whose document changed.
 - **Context** is everything saved: search, one Filter, Add, and More (Select several, Map, History, Bring things in,
-  Skills). Documents and Chats are tabs there once you have any.
+  Skills). Documents and Chats are tabs there once you have any. Documents opens in the first space that has some.
 - **AI tools** connects tools and says when each last read your context.
 - **Settings** holds the rest: sharing with other people, bringing things in, downloading everything, deleting the
   account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health).

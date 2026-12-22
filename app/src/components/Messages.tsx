@@ -80,7 +80,7 @@ export function Dock() {
                   {message.action ? <button className={act} aria-busy={busy} onClick={() => { if (busy) return; setBusy(true); void Promise.resolve(message.action!.run()).finally(() => setBusy(false)); }}>{message.action.label}</button> : null}
                 </span> : null}
               </div>
-              <button onClick={() => { dismiss(); setTimeout(() => focusPage({ lost: true })); }} aria-label="Dismiss" title="Dismiss" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded opacity-80 hover:opacity-100 lg:h-9 lg:w-9"><X size={18} /></button>
+              <button onClick={() => { dismiss(); setTimeout(() => focusPage({ lost: true })); }} aria-label="Close message" title="Close message" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded opacity-80 hover:opacity-100 lg:h-9 lg:w-9"><X size={18} /></button>
             </div>) : null}
         </div>
         <div id={BAR} />

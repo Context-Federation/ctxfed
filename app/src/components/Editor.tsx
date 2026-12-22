@@ -1,15 +1,28 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem } from "../api";
+import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem, type ReviewItem } from "../api";
+import { announceChange } from "./Messages";
 import { More } from "./SpacePicker";
-import { Button, Confirm, inputCls, Notice, Sheet, spaceName } from "./ui";
+import { Button, Confirm, day, inputCls, LoadError, Notice, Sheet, spaceName, Still } from "./ui";
+import { Suggestion, useAnswer } from "./Waiting";
 
-export const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 const DRAFT = "cf-draft-new";
 type Version = { id: string; text: string; from: string; created_at: string; ended_at: string | null };
 
-/** One memory, or a new one, in a panel over the page: Context and Home open the same one. `start`: the words a new one begins with. */
-export function Editor({ me, item, entities, defaultAbout = "", start, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout?: string; start?: string;
+/** One that waits for this person: the same question as on Home, with the same answers. Nothing else puts it in force. */
+function Waits({ id, onClose }: { id: string; onClose: () => void }) {
+  const [p, setP] = useState<ReviewItem | null | undefined>();
+  const [failed, setFailed] = useState("");
+  const load = () => api.suggestion(id).then((x) => { setP(x); setFailed(""); return x; }, (e: Error) => { setFailed(e.message); return undefined; });
+  useEffect(() => { void load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { act, busy } = useAnswer(async () => { announceChange(); if (await load() === null) onClose(); });
+  if (failed) return <LoadError message={failed} retry={() => void load()} />;
+  if (!p) return p === null ? <p>This was already answered.</p> : <div aria-busy className="h-40 rounded-md bg-paper" />;
+  return <Still sig={p.id + p.seen} busy={busy}><Suggestion key={p.id + p.seen} p={p} act={act} /></Still>;
+}
+
+/** One memory, or a new one, in a panel over the page: Context and Home open the same one. `words`: those of a new one, when
+ *  the page has a field of its own for them. What is changed here is changed there, and there is no draft to keep. */
+export function Editor({ me, item, entities, defaultAbout = "", words, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout?: string; words?: { text: string; set: (t: string) => void };
   onClose: () => void; onDone: (msg: string, id?: string) => void; onMove: (id: string) => void }) {
   const isNew = item === "new";
   const m = isNew ? null : item;
@@ -24,22 +37,22 @@ export function Editor({ me, item, entities, defaultAbout = "", start, onClose, 
   const [history, setHistory] = useState<Version[] | null>(null);
   useEffect(() => {
     let draft: { text?: string; kind?: Kind } = {};
-    if (isNew) { try { draft = JSON.parse(localStorage.getItem(DRAFT) ?? "{}"); } catch { /* no draft */ } }
-    setText(m?.text ?? (start || draft.text) ?? ""); setKind(m?.kind ?? draft.kind ?? "preference"); setSpace(m?.space ?? "~"); setError(""); setTouched(false);
+    if (isNew && !words) { try { draft = JSON.parse(localStorage.getItem(DRAFT) ?? "{}"); } catch { /* no draft */ } }
+    setText(m?.text ?? words?.text ?? draft.text ?? ""); setKind(m?.kind ?? draft.kind ?? (words ? "fact" : "preference")); setSpace(m?.space ?? "~"); setError(""); setTouched(false);
     setAboutIds(m ? m.about.map((a) => a.id) : defaultAbout ? [defaultAbout] : []); setSplitting(null); setHistory(null);
   }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new memory survives closing the panel or reloading, until it's added.
-  useEffect(() => { if (isNew) { try { localStorage.setItem(DRAFT, JSON.stringify({ text, kind })); } catch { /* storage off */ } } }, [isNew, text, kind]);
+  useEffect(() => { if (isNew && !words) { try { localStorage.setItem(DRAFT, JSON.stringify({ text, kind })); } catch { /* storage off */ } } }, [isNew, text, kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const empty = !text.trim();
 
   const run = async <T,>(f: () => Promise<T>, msg: string | ((r: T) => string)) => {
     setBusy(true); setError("");
-    try { const r = await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { const r = await f(); if (isNew) { if (words) words.set(""); else try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const save = () => isNew
     ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. Your AI tools follow it once an owner of ${spaceName(space)} accepts it.` : "Added. Your AI tools see it from their next conversation.")
     : run(() => api.edit(m!.id, { text, kind, about: aboutIds }), (r) => r.state === "proposed" && m!.state === "confirmed"
-      ? `Saved as a suggestion. The rule stays as it was until an owner of ${spaceName(m!.space)} accepts yours.` : "Saved.");
+      ? `Saved as a suggestion. The rule stays as it was until an owner of ${spaceName(m!.space)} accepts yours.` : r.state === "proposed" ? `Saved. It still waits for an owner of ${spaceName(m!.space)} to accept it.` : "Saved.");
   const readOnly = !!m && !m.writable;
   const places = me.spaces.filter((s) => s.writable);
   const changed = !!m && (text.trim() !== m.text || kind !== m.kind || aboutIds.join() !== m.about.map((a) => a.id).join());
@@ -54,15 +67,15 @@ export function Editor({ me, item, entities, defaultAbout = "", start, onClose, 
     </div>);
   const about = <About entities={entities} value={aboutIds} onChange={setAboutIds} readOnly={readOnly} />;
 
+  if (m?.state === "proposed" && m.yours_to_accept) return <Sheet open onOpenChange={(v) => { if (!v) onClose(); }} title="Waiting for you"><Waits id={m.id} onClose={onClose} /></Sheet>;
   return (
     <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={isNew ? "Add a memory" : kindName(m?.kind ?? kind)}
       description={m ? `From ${m.from}, ${day(m.created_at)}` : "Your AI tools see it from their next conversation."}>
-      {m?.state === "proposed" ? <div className="mb-4"><Notice>{m.kind === "rule" ? "Your AI tools won't follow this until " : "Your AI tools don't use this until "}{m.yours_to_accept
-        ? <>you accept it. <Link to="/review" className="font-medium underline">See what needs you</Link></> : <>an owner of {spaceName(m.space)} accepts it.</>}</Notice></div> : null}
+      {m?.state === "proposed" ? <div className="mb-4"><Notice>{m.kind === "rule" ? "No AI tool follows this" : "No AI tool uses this"} until an owner of {spaceName(m.space)} accepts it.</Notice></div> : null}
       <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (empty) { document.getElementById("ed-text")?.focus(); return; } if (!readOnly) void save(); }} className="flex flex-col gap-4">
         <div>
           <label htmlFor="ed-text" className="text-sm font-medium">What your AI tools should know</label>
-          <textarea id="ed-text" value={text} onChange={(e) => setText(e.target.value)} onBlur={() => setTouched(true)} rows={4} maxLength={2000} readOnly={readOnly}
+          <textarea id="ed-text" value={text} onChange={(e) => { setText(e.target.value); if (isNew) words?.set(e.target.value); }} onBlur={() => setTouched(true)} rows={4} maxLength={2000} readOnly={readOnly}
             aria-invalid={touched && empty} aria-describedby="ed-text-help"
             className={`mt-2 w-full rounded-md border bg-sheet px-3 py-2 font-serif text-[17px] leading-snug ${touched && empty ? "border-danger" : "border-rule"}`} />
           <p id="ed-text-help" className={`mt-1 text-[13px] empty:hidden ${touched && empty ? "text-danger" : "text-graphite"}`}>{touched && empty
@@ -80,7 +93,7 @@ export function Editor({ me, item, entities, defaultAbout = "", start, onClose, 
           <div className="sticky bottom-0 z-10 -mx-6 flex flex-wrap gap-2 border-t border-rule bg-sheet px-6 py-3 lg:static lg:mx-0 lg:border-0 lg:p-0">
             {error ? <div className="w-full"><Notice tone="error">{error}</Notice></div> : null}
             <Button variant="primary" type="submit" aria-busy={busy}>{busy ? "Saving…" : isNew ? "Add" : "Save changes"}</Button>
-            {isNew ? <Button type="button" onClick={onClose}>Keep as draft</Button> : null}</div>)}
+            {isNew ? <Button type="button" onClick={onClose}>{words ? "Cancel" : "Keep as draft"}</Button> : null}</div>)}
 
         {m && !readOnly ? <>
           {places.length > 1 ? <div className="flex items-center justify-between gap-3 border-t border-rule pt-4">
@@ -88,8 +101,10 @@ export function Editor({ me, item, entities, defaultAbout = "", start, onClose, 
             <Button type="button" className="shrink-0" onClick={() => { if (changed) { setError("Save your changes first, then move it."); return; } onMove(m.id); }}>Move</Button>
           </div> : null}
           <div className="flex items-center justify-between gap-3 border-t border-rule pt-4">
+            {m.state === "proposed" ? <><p className="text-sm"><span className="font-medium">Changed your mind?</span><span className="block text-[13px] text-graphite">Nobody is asked to accept it any more.</span></p>
+              <Button type="button" className="shrink-0" disabled={busy} onClick={() => run(() => api.end(m.id), "Taken back.")}>Take it back</Button></> : <>
             <p className="text-sm"><span className="font-medium">No longer true?</span><span className="block text-[13px] text-graphite">Your AI tools stop using it. It stays in the history.</span></p>
-            <Button type="button" className="shrink-0" disabled={busy} onClick={() => run(() => api.end(m.id), "Ended. Your AI tools stop using it.")}>End it</Button>
+            <Button type="button" className="shrink-0" disabled={busy} onClick={() => run(() => api.end(m.id), "Ended. Your AI tools stop using it.")}>End it</Button></>}
           </div>
           <details className="border-t border-rule pt-1 text-sm" onToggle={(e) => { if (e.target === e.currentTarget && e.currentTarget.open && !history) api.history(m.id).then((h) => setHistory(h.versions), () => setHistory([])); }}>
             <More>More</More>

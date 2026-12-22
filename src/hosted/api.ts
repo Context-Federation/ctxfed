@@ -36,6 +36,8 @@ function matchesQuery(q: string, text: string): boolean {
 import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, mergeEntities } from "./merge.js";
 import { clientLabel, pendingFor } from "./review.js";
 import { Policy } from "../policy.js";
+import { listHookKeys } from "./hookkeys.js";
+import { lookAtMove, moveNow } from "./moving.js";
 import { markSourceChecked, sourceChanged } from "../knowledge/freshness.js";
 import type { Sessions, WebSession } from "./sessions.js";
 import { primaryEmail } from "./signin.js";
@@ -102,6 +104,9 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     res.json({
       user, label: u.label, email: primaryEmail(cf, user) ?? null, csrf: (res.locals.session as WebSession).csrf,
       counts: { memories: items, review: pending.proposed.length + pending.moves.length + skillsWaiting + changedSources,
+                // The same, by kind, so the app can say "1 rule and 4 moves".
+                waiting: { rules: pending.proposed.filter((p) => p.kind === "rule").length, memories: pending.proposed.filter((p) => p.kind !== "rule").length,
+                           moves: pending.moves.length, skills: skillsWaiting, sources: changedSources },
                 skills: skillRecords(cf.store, access.readable).filter((s) => isCurrent(s)).length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
                 setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.setup_done_at).length },
       // First-run checklist on Home: connect a tool, add the line, save something from a tool, a second tool, the library.
@@ -329,8 +334,26 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     res.json({ ok: true, count: n });
   });
 
+  // This person's AI tools and the spaces each may see: connected apps, and the keys Claude Code on a computer uses.
+  const toolsOf = (user: string) => [
+    ...(opts.provider?.listConnections(user) ?? []).map((c) => ({ name: c.client_name || clientLabel(cf, c.client_id), granted: c.granted })),
+    ...listHookKeys(cf, user).map((k) => ({ name: k.label, granted: k.spaces })),
+  ];
+  // Before moving: every space these could go to, who would see them there, and what happens to the rules among them.
+  // `offer: true` also lists what belongs with them (the project they are about, what is known about a project).
+  router.post("/move/preview", json, (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === "string") : [];
+    if (!ids.length) return fail(res, 400, "Select something first.");
+    if (ids.length > 500) return fail(res, 400, "At most 500 at a time.");
+    const look = lookAtMove(cf, me(res), ids, { offer: b.offer === true, tools: toolsOf(me(res)) });
+    if (!look.ids.length) return fail(res, 404, "Those items are gone.", "not_found");
+    res.json(look);
+  });
+
   // Many items at once (spec §5.4.4.1): move to a space and/or file under more people or projects. Same rules as an
-  // AI tool's bulk call: moves that let more people see something wait for review.
+  // AI tool's bulk call: moves that let more people see something wait for review. With `confirm: true` and the `seen`
+  // of a preview, the move is proposed and confirmed in this request (§8.1, "A move made by hand").
   router.post("/bulk", json, async (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === "string") : [];
@@ -338,6 +361,21 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (ids.length > 500) return fail(res, 400, "At most 500 at a time.");
     const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 20) : []);
     const item: Record<string, unknown> = { select: { ids }, max: ids.length };
+    if (b.confirm !== undefined) {
+      if (b.confirm !== true || typeof b.seen !== "string" || typeof b.move_to !== "string" || b.add_about || b.remove_about || b.dry_run) return fail(res, 400, "To confirm a move, send ids, move_to and the preview's seen.");
+      try {
+        const moved = await moveNow(cf, me(res), { ids, move_to: b.move_to, seen: b.seen, restore: Array.isArray(b.restore) ? b.restore.filter((x): x is string => typeof x === "string").slice(0, 500) : [] }, toolsOf(me(res)), async () => {
+          const r = await tool(res, "remember", { bulk: [{ ...item, move_to: b.move_to }] });
+          const sc = (r.structuredContent ?? {}) as { bulk?: { review_group?: string }[]; skipped?: { message: string }[] };
+          if (r.isError) throw new CFError("invalid_input", String(r.content?.[0]?.text ?? "Couldn't do that.").replace(/^[a-z_]+: /, ""));
+          if (sc.skipped?.length) throw new CFError("invalid_input", sc.skipped[0].message);
+          return sc.bulk?.[0] ?? {};
+        });
+        if (moved.changed) { res.status(409).json({ error: "changed", ...moved }); return; }
+        res.json(moved);
+      } catch (e) { if (e instanceof CFError) return fail(res, 400, e.message, e.code); throw e; }
+      return;
+    }
     if (typeof b.move_to === "string" && b.move_to) item.move_to = b.move_to;
     if (strs(b.add_about).length) item.add_about = strs(b.add_about);
     if (strs(b.remove_about).length) item.remove_about = strs(b.remove_about);

@@ -215,13 +215,15 @@ describe("company set-up, health lines and moving personal items", () => {
     close();
   });
 
-  it("suggests personal items that look like the space's to its owners, and moving them waits in Review", async () => {
+  it("suggests personal items that look like the space's to its owners, never the family, and moves nothing by itself", async () => {
     const { cf, api, close } = await setup();
     await cf.callTool(conn("sarah", ["~"]), "remember", {
-      entities: [{ handle: "n", type: "organization", label: "NovaPay Ltd" }, { handle: "l", type: "project", label: "Ledger" }, { handle: "g", type: "project", label: "Garden" }, { handle: "w", type: "topic", label: "Invoices" }],
-      links: [{ from: "l", type: "part_of", to: "n" }],
+      entities: [{ handle: "n", type: "organization", label: "NovaPay Ltd" }, { handle: "l", type: "project", label: "Ledger" }, { handle: "g", type: "project", label: "Garden" }, { handle: "w", type: "topic", label: "Invoices" },
+                 { handle: "p", type: "person", label: "Jonas" }, { handle: "s", type: "person", label: "Ida" }],
+      links: [{ from: "l", type: "part_of", to: "n" }, { from: "p", type: "partner_of", to: "me" }, { from: "s", type: "sibling_of", to: "p" }, { from: "s", type: "works_at", to: "n" }],
       memories: [{ kind: "status", text: "Ledger is waiting for the audit.", about: ["l"] }, { kind: "fact", text: "The garden needs new soil.", about: ["g"] },
-                 { kind: "preference", text: "Prefers short stand-ups.", about: ["me"] }, { kind: "fact", text: "Novapay invoices are paid within 30 days.", about: ["w"] }] });
+                 { kind: "preference", text: "Prefers short stand-ups.", about: ["me"] }, { kind: "fact", text: "Novapay invoices are paid within 30 days.", about: ["w"] },
+                 { kind: "fact", text: "Ida got the NovaPay discount.", about: ["w", "s"] }, { kind: "fact", text: "The company picnic is in June.", about: ["g"] }] });
     const r = await api("sarah", "/spaces/novapay/move-suggestions");
     expect(r.status).toBe(200);
     const texts = r.body.items.map((i: { text: string }) => i.text);
@@ -230,11 +232,14 @@ describe("company set-up, health lines and moving personal items", () => {
     expect(texts).not.toContain("The garden needs new soil.");
     expect(texts).not.toContain("Prefers short stand-ups.");
     expect(r.body.items.find((i: { text: string }) => i.text === "Ledger").reason).toBe("Linked to NovaPay Ltd");
+    // Nobody asked to share the partner's sister, though she works there; and words of the space's description ("the
+    // company …") pull nothing in.
+    for (const t of ["Jonas", "Ida", "Ida got the NovaPay discount.", "The company picnic is in June."]) expect(texts).not.toContain(t);
     // Owners only; never someone else's personal items.
     expect((await api("rob", "/spaces/novapay/move-suggestions")).status).toBe(403);
     expect((await api("eve", "/spaces/novapay/move-suggestions")).status).toBe(404);
     expect((await api("sarah", "/spaces/~/move-suggestions")).status).toBe(400);
-    // Nothing has moved; moving goes through the bulk move, and widening moves wait in Review as one group.
+    // Nothing has moved. Without the person's confirmation, the bulk move waits in Review as one group.
     const ids = r.body.items.map((i: { id: string }) => i.id);
     expect(ids.every((id: string) => cf.store.get(id)!.space === cf.store.user("sarah")!.root_space)).toBe(true);
     const b = await api("sarah", "/bulk", { method: "POST", body: { ids, move_to: "novapay" } });

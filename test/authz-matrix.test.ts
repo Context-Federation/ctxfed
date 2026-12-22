@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
 import { createHookKey, listHookKeys } from "../src/hosted/hookkeys.js";
+import { lookAtMove } from "../src/hosted/moving.js";
 import { createHostedApp } from "../src/hosted/server.js";
 import type { Connection } from "../src/types.js";
 
@@ -67,6 +68,7 @@ interface Row {
   /** The least allowed role isn't tried (say why): everything that must be refused still is. */
   skipAllowed?: string;
 }
+const seenBy = (user: string, id: string, to: string) => lookAtMove(cf, user, [id]).spaces.find((s) => s.path === to)!.seen;
 const enc = encodeURIComponent;
 const spaces: Where[] = ["team", "board"];
 const at = (rest: string) => (_: string, w: Where) => `/spaces/${enc(PATH[w])}${rest}`;
@@ -97,6 +99,11 @@ const ROWS: Row[] = [
   { method: "POST", route: "/memories/:id/split", what: "a confirmed rule", min: "owner", make: confirmedRule, body: () => ({ parts: [{ text: `One ${++n}` }, { text: `Two ${++n}` }] }) },
   { method: "POST", route: "/duplicates", what: "dropping a confirmed rule", min: "owner", make: async (w) => `${await confirmedRule(w)},${await confirmedRule(w)}`, body: (ids) => { const [keep, drop] = ids.split(","); return { action: "keep_memory", keep, drop }; } },
   { method: "POST", route: "/bulk", what: "moving a colleague's item out", min: "owner", soft: true, make: fact, body: (id) => ({ ids: [id], move_to: "~" }) },
+  // Moving by hand (§8.1): looking needs only what the person can read already; the click counts as theirs alone, whatever
+  // the page of somebody else had shown.
+  { method: "POST", route: "/move/preview", min: "reader", make: fact, body: (id) => ({ ids: [id], offer: true }) },
+  { method: "POST", route: "/bulk", what: "moving a colleague's item out at once", min: "owner", make: fact, where: spaces, body: (id) => ({ ids: [id], move_to: "~", confirm: true, seen: seenBy("sarah", id, "~") }) },
+  { method: "POST", route: "/bulk", what: "sharing someone's personal item at once", min: "owner", make: fact, where: ["personal"], body: (id) => ({ ids: [id], move_to: "novapay", confirm: true, seen: seenBy("sarah", id, "novapay") }) },
   { method: "POST", route: "/skills/:id/end", what: "a confirmed skill", min: "owner", make: confirmedSkill },
   { method: "DELETE", route: "/skills/:id", what: "a confirmed skill", min: "owner", make: confirmedSkill },
   // Spaces.

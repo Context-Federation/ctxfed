@@ -129,13 +129,24 @@ export function spacesHealth(cf: CF, user: string, opts: { staleDays?: number } 
 }
 
 const SUGGEST_MAX = 100;
+const FAMILY = new Set(["partner_of", "spouse_of", "married_to", "parent_of", "child_of", "sibling_of", "relative_of"]);
+
+/** The person and everyone linked to them as family, also through each other (a partner's sister). */
+function familyOf(meId: string, links: Link[]): Set<string> {
+  const out = new Set([meId]);
+  for (let n = 0; n < out.size;) {
+    n = out.size;
+    for (const l of links) if (FAMILY.has(l.type) && out.has(l.from) !== out.has(l.to)) { out.add(l.from); out.add(l.to); }
+  }
+  return out;
+}
 
 /**
  * Personal items that look as if they belong in a shared space (Company brain design §2.2, step 2), for its owners:
  * things in their personal space whose name matches the space's name (or its parents'), what is saved about them or
- * linked to them, and what a search on the space's name and description finds there. Only a suggestion: nothing
- * moves until the owner picks items and moves them with the bulk move, so moves that widen who can see them wait in
- * Review. Items with a move already waiting, the person's own entity and memories mainly about them are left out.
+ * linked to them, and what a search on the space's name finds there. Only a suggestion: nothing moves until the
+ * owner picks items and moves them. Left out: items with a move already waiting, the person themselves and memories
+ * mainly about them, and their family with everything about them.
  */
 export function moveSuggestions(cf: CF, user: string, path: string) {
   const access = webAccess(cf, user);
@@ -146,8 +157,10 @@ export function moveSuggestions(cf: CF, user: string, path: string) {
   const personal = [...access.readable].filter((id) => access.root(id).kind === "personal");
   const meId = cf.store.user(user)!.me;
   const waiting = new Set(cf.store.pendingMoves().map((m) => m.record));
-  const entities = (cf.store.entities(personal) as Entity[]).filter((e) => isCurrent(e) && e.id !== meId && !waiting.has(e.id));
-  const memories = (cf.store.memories(personal) as Memory[]).filter((m) => isCurrent(m) && m.about[0] !== meId && !waiting.has(m.id));
+  const links = (cf.store.links(personal) as Link[]).filter((l) => isCurrent(l));
+  const family = familyOf(meId, links);
+  const entities = (cf.store.entities(personal) as Entity[]).filter((e) => isCurrent(e) && !family.has(e.id) && !waiting.has(e.id));
+  const memories = (cf.store.memories(personal) as Memory[]).filter((m) => isCurrent(m) && !m.about.some((a, i) => family.has(a) && (i === 0 || a !== meId)) && !waiting.has(m.id));
   const byId = new Map<string, Entity>([...entities].map((e) => [e.id, e]));
 
   // Names to look for: this space's slug and name, and its parents' (a company's sub-space is about the company too).
@@ -162,22 +175,19 @@ export function moveSuggestions(cf: CF, user: string, path: string) {
   for (const e of named) add(e.id, `Named like ${space.name}`);
   const namedIds = new Set(named.map((e) => e.id));
   // One hop: things linked to a matching entity (a project of the company, a person who works there).
-  for (const l of cf.store.links(personal) as Link[]) {
-    if (!isCurrent(l)) continue;
+  for (const l of links) {
     if (namedIds.has(l.from) && byId.has(l.to)) add(l.to, `Linked to ${byId.get(l.from)!.label}`);
     if (namedIds.has(l.to) && byId.has(l.from)) add(l.from, `Linked to ${byId.get(l.to)!.label}`);
   }
   const relevant = new Set(reasons.keys());
   for (const m of memories) { const a = m.about.find((x) => relevant.has(x)); if (a) add(m.id, `About ${byId.get(a)!.label}`); }
 
-  // Search the personal space for the space's name and description (words only, top hits).
+  // Search the personal space for the space's name (words only, top hits).
   const ctx = cf.ctx({ user, granted: ["~"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
   const ok = new Set([...entities.map((e) => e.id), ...memories.map((m) => m.id)]);
-  for (const q of [...new Set([space.name, space.description ?? ""].map((x) => x.trim()).filter(Boolean))]) {
-    try {
-      for (const h of searchHits(ctx, { query: q, spaces: ["~"] }).filter((x) => x.lex > 0).slice(0, 20)) if (ok.has(h.id)) add(h.id, `Matches "${q}"`);
-    } catch { /* a query with no words */ }
-  }
+  try {
+    for (const h of searchHits(ctx, { query: space.name, spaces: ["~"] }).filter((x) => x.lex > 0).slice(0, 20)) if (ok.has(h.id)) add(h.id, `Mentions ${space.name}`);
+  } catch { /* a name with no words */ }
 
   const items = [...reasons.entries()].map(([id, reason]) => {
     const e = byId.get(id);

@@ -105,17 +105,21 @@ export class Policy {
   }
 
   /**
-   * Puts the record in its new space. A rule arriving in a shared space is in force there only when the person moving
-   * it owns that space (moving it is their confirmation); otherwise it waits for an owner (§4.7.4).
+   * The record as it arrives in another space. A rule arriving in a shared space is in force there only when the person
+   * moving it owns that space (moving it is their confirmation); otherwise it waits for an owner (§4.7.4).
    */
-  move(rec: AnyRecord, to: Space): AnyRecord {
+  arriving(rec: AnyRecord, to: Space): AnyRecord {
     const now = nowIso();
-    let next = { ...rec, space: to.id, updated_at: now } as AnyRecord;
-    if (rec.space !== to.id && this.shared(to.id) && isConfirmedRule(rec)) {
-      const mine = this.who.person && this.owns(to.id);
-      next = { ...next as Memory, state: mine ? "confirmed" : "proposed",
-        provenance: { ...rec.provenance, confirmed_by: mine ? { kind: "human", via: "review_ui", at: now, user: this.who.user } : null } };
-    }
+    const next = { ...rec, space: to.id, updated_at: now } as AnyRecord;
+    if (rec.space === to.id || !this.shared(to.id) || !isConfirmedRule(rec)) return next;
+    const mine = this.who.person && this.owns(to.id);
+    return { ...next as Memory, state: mine ? "confirmed" : "proposed",
+      provenance: { ...rec.provenance, confirmed_by: mine ? { kind: "human", via: "review_ui", at: now, user: this.who.user } : null } };
+  }
+
+  /** Puts the record in its new space. */
+  move(rec: AnyRecord, to: Space): AnyRecord {
+    const next = this.arriving(rec, to);
     this.store.put(recordType(rec.id), next);
     return next;
   }

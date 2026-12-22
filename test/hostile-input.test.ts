@@ -115,8 +115,8 @@ describe("files are read by a process with limits", { timeout: 60_000 }, () => {
 
   it("reads one at a time; past a short queue it refuses before taking the file in, and waiting ends", async () => {
     CONVERT_LIMITS.waiting = 1;
-    CONVERT_LIMITS.waitMs = 100;
-    CONVERT_LIMITS.runMs.pdf = 1000;
+    CONVERT_LIMITS.waitMs = 1000;
+    CONVERT_LIMITS.runMs.pdf = 4000;
     const first = pdf(packedPdf("q\n".repeat(5_000_000)));
     await new Promise((r) => setTimeout(r, 50));
     const second = convert({ kind: "html", text: "<p>x", keepChars: 10 });

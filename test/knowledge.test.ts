@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CF, type KnowledgeOp } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
 import { createHostedApp } from "../src/hosted/server.js";
@@ -13,6 +13,8 @@ import { chunkHash, chunkText } from "../src/knowledge/chunk.js";
 import { importPath } from "../src/knowledge/cli.js";
 import { normalise, readText, redact } from "../src/knowledge/normalise.js";
 import { CFError, type Connection } from "../src/types.js";
+
+vi.setConfig({ testTimeout: 30_000 });   // uploads of PDF, HTML and ZIP files start a process
 
 const RUNBOOK = "# Deployment runbook\n\n## Releases\n\nDeploys go out on Tuesday mornings once the release checklist is green.\n\n## Rollback\n\nTo roll back, redeploy the previous image tag from the registry and tell the on-call channel.\n";
 

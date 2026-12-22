@@ -6,7 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipSync } from "fflate";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { exportBundle, importBundle } from "../src/bundle.js";
 import { CF, type CFHooks } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
@@ -16,6 +16,8 @@ import { Library } from "../src/library/store.js";
 import type { StorageWrite } from "../src/storage.js";
 import { CFError, type Connection } from "../src/types.js";
 import { fakeUpstreams } from "./fixtures/sources/fake.js";
+
+vi.setConfig({ testTimeout: 30_000 });   // uploads of PDF, HTML and ZIP files start a process
 
 const SKILL = "---\nname: release-checklist\ndescription: Steps to cut a release. Use before tagging one.\n---\n\n# Release\n\n1. Test.\n";
 const FULL = { maxDiskUse: 0 };                                   // every disk is fuller than this

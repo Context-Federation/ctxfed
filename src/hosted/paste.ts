@@ -279,12 +279,15 @@ export const isSecret = (t: { text: string; detail?: string }) => !!(findSecret(
 
 const SAYS: Record<string, [one: string, you: string]> = { partner_of: ["is the partner of", "are the partner of"], parent_of: ["is a parent of", "are a parent of"], sibling_of: ["is a sibling of", "are a sibling of"],
   relative_of: ["is related to", "are related to"], friend_of: ["is a friend of", "are a friend of"], works_at: ["works at", "work at"], member_of: ["is a member of", "are a member of"], part_of: ["is part of", "are part of"],
-  collaborates_with: ["works with", "work with"], related_to: ["is related to", "are related to"] };
-/** The connections in words, for the person to read before they are saved: "You are the partner of Alex". */
+  collaborates_with: ["works with", "work with"], related_to: ["is related to", "are related to"], owns: ["owns", "own"],
+  reports_to: ["reports to", "report to"], depends_on: ["depends on", "depend on"], references: ["refers to", "refer to"], replaced_by: ["was replaced by", "were replaced by"], deployed_from: ["is deployed from", "are deployed from"], derived_from: ["comes from", "come from"] };
+/** A connection in words: "You are the partner of Alex". `null`: the reader. */
+export const linkWords = (from: string | null, type: string, to: string | null) => { const says = SAYS[type]?.[from === null ? 1 : 0]; return `${from ?? "You"}${says ? ` ${says} ` : `: ${type.replace(/_/g, " ")} `}${to ?? "you"}`; };
+/** Those of an import, for the person to read before they are saved. */
 export const linksInWords = (ctx: PastedContext) => {
   const names = new Map(ctx.entities.map((e) => [e.handle, e.label]));
-  return ctx.links.map(({ from, type, to }) => { const says = SAYS[type]?.[from === "me" ? 1 : 0];
-    return { from, to, text: `${from === "me" ? "You" : names.get(from)}${says ? ` ${says} ` : `: ${type.replace(/_/g, " ")} `}${to === "me" ? "you" : names.get(to)}` }; });
+  const name = (h: string) => (h === "me" ? null : names.get(h) ?? "");
+  return ctx.links.map(({ from, type, to }) => ({ from, to, text: linkWords(name(from), type, name(to)) }));
 };
 
 /** What the person left ticked. A memory about somebody they left out goes too, and so do links to them. */

@@ -10,7 +10,7 @@ import { isDiskFull } from "../storage.js";
 import { CFError, type Role } from "../types.js";
 import { nowIso } from "../util.js";
 import { answerSpaceInvite, cancelSpaceInvite, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, NameTaken, removeFromSpace,
-         setSpaceRole, sharedSpaceByPath, shareSpace, soleOwnerships, spaceMembers, spacesForUser, WrongField } from "./accounts.js";
+         setSpaceRole, sharedSpaceByPath, shareSpace, soleOwnerships, spaceMembers, spacesForUser, WrongField, goesWith } from "./accounts.js";
 import { createHookKey, listHookKeys, renewHookKey, revokeHookKey, setHookKeySpaces } from "./hookkeys.js";
 import { type Grants, grantsFor, placeList } from "./grants.js";
 import { type CFOAuthProvider, cleanName, clientFamily, type ListedConnection } from "./oauth.js";
@@ -36,13 +36,16 @@ export interface SettingsApiOptions {
   beforeImport?: (user: string, preview: ImportReport) => string | undefined | Promise<string | undefined>;
   beforeDeleteUser?: (user: string) => string | undefined | Promise<string | undefined>;
   onDeleteUser?: (user: string) => void | Promise<void>;
+  /** Somebody (`user`) was just taken out of a space by `by`, or left it (the same person). What a product answers is added to
+   *  what the owner reads. */
+  onMemberGone?: (e: { by: string; user: string; space: string }) => { text: string; link?: { to: string; label: string } } | undefined;
 }
 
 const ROLES: Role[] = ["reader", "editor", "owner"];
 /** The line that makes chat apps use Context Federation instead of their own memory (OQ-1). */
 export const USE_LINE = "I use Context Federation as my memory across AI tools. At the start of a conversation, call its get_context_brief tool. When I ask you to remember something, or tell you a preference, rule or fact, save it with Context Federation's remember tool, not your built-in memory.";
 
-const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download everything in Settings.";
+const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download your memories in Settings.";
 /** Why part of a file can't be saved here, for a person. */
 const whyNot = (reason: string, one: boolean) => /^(no space|space not|you can't write)/.test(reason) ? `${one ? "it belongs" : "they belong"} to a space you can't add to here` : /secret/.test(reason) ? one ? "it looks like a password or key" : "they look like passwords or keys"
   : /wasn't imported|not imported/.test(reason) ? `what ${one ? "it is" : "they are"} about can't be saved here either` : "the file has a mistake there";
@@ -200,7 +203,8 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
       const r = removeFromSpace(cf, me(res), path, target, req.query.inside === "1");
       const you = target === me(res), who = cf.store.user(target)?.label ?? target;
       const left = r.still_in.length ? ` ${you ? "You" : who} still ${you ? "see" : "sees"} ${r.still_in.slice(0, 5).map((p) => words(me(res), p)).join(", ")}${r.still_in.length > 5 ? ` and ${r.still_in.length - 5} more` : ""}.` : "";
-      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.map((p) => words(me(res), p)).join(", ")}.${left}`, { still_in: r.still_in });
+      const said = opts.onMemberGone?.({ by: me(res), user: target, space: sharedSpaceByPath(cf, path)!.id }), more = you ? undefined : said;
+      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.map((p) => words(me(res), p)).join(", ")}.${left}${more ? ` ${more.text}` : ""}`, { still_in: r.still_in, ...(more?.link ? { link: more.link } : {}) });
     } catch (e) { fail(res, 400, (e as Error).message); }
   });
   router.post("/invitations/:path", json, (req, res) => {
@@ -271,7 +275,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     if (!version.startsWith("0.2")) return fail(res, 422, "This file comes from a different version of Context Federation, and this server can't read it.");
     try { report = importBundle(cf, user, req.body?.bundle, { dryRun: true, client: "web-import" }); } catch (e) { return fail(res, 422, `Couldn't read that file: ${(e as Error).message}`); }
     const refusal = await opts.beforeImport?.(user, report);
-    // Where it goes, in words, and who else sees it there: a file made with "Download everything" can hold shared things.
+    // Where it goes, in words, and who else sees it there: a file made with "Download your memories" can hold shared things.
     const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }), users = cf.store.userIds();
     const into = Object.entries(report.into).map(([path, count]) => { const s = access.byPath(path); return { path, name: path === "~" ? "Personal" : path.startsWith("~/") ? `Personal, ${path.slice(2)}` : s ? access.called(s.id) : path, count, others: s ? [...access.audience(s.id, users)].filter((u) => u !== user).length : 0 }; });
     const cant = report.skipped.filter((x) => !x.id.startsWith("spc_"));
@@ -324,7 +328,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
 
   router.get("/account/deletion", (_req, res) => {
     const user = me(res);
-    res.json({ confirmWord: primaryEmail(cf, user) ?? user, blockers: soleOwnerships(cf, user).filter((x) => x.others > 0).map((x) => x.path) });
+    res.json({ confirmWord: primaryEmail(cf, user) ?? user, blockers: soleOwnerships(cf, user).filter((x) => x.others > 0).map((x) => x.path), lost: goesWith(cf, user) });
   });
   router.post("/account/delete", json, async (req, res) => {
     const user = me(res);

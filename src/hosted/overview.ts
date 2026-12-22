@@ -13,7 +13,7 @@ import type { SourceView } from "../knowledge/sources.js";
 import { confirmedOf, proposedOf, skillRecords, versions } from "../skills/store.js";
 import { CFError, type Entity, type Link, type Memory, type Role } from "../types.js";
 import { searchHits } from "../search.js";
-import { byPlace, spaceWords } from "../names.js";
+import { byPlace, nameRefusal, spaceWords, typedName } from "../names.js";
 import { fold } from "../text.js";
 import { clock, isCurrent } from "../util.js";
 import { membershipsInside, pendingSpaceInvites, spacesForUser } from "./accounts.js";
@@ -205,7 +205,7 @@ export function spaceOverview(cf: CF, user: string, path: string) {
   const inside = tree.filter((id) => id !== space.id).map((id) => { const s = access.byId.get(id)!; return { path: access.path(id), name: spaceWords(s), description: s.description ?? "", restricted: s.kind === "shared" && !s.inherit_members }; })
     .sort((a, b) => byPlace(a.path, b.path));
   return {
-    space: { path: p, name: spaceWords(space), description: space.description ?? "", personal: !shared, restricted: shared && !space.inherit_members, parent: parent ? access.path(parent) : null,
+    space: { path: p, name: spaceWords(space), typed: space.name, description: space.description ?? "", personal: !shared, restricted: shared && !space.inherit_members, parent: parent ? access.path(parent) : null,
              // The space around it, in words, also when this person isn't in it.
              outer: space.parent ? (parent ? spaceWords : (s: { slug: string }) => s.slug)(access.byId.get(space.parent)!) : null, created_at: space.created_at },
     you: { role, can_edit: own, can_write: access.writable.has(space.id) },
@@ -215,15 +215,22 @@ export function spaceOverview(cf: CF, user: string, path: string) {
   };
 }
 
-/** Owners change what a space is for: the description agents read when choosing where to save (spec §4.7). */
-export function setSpaceDescription(cf: CF, user: string, path: string, description: unknown) {
-  if (typeof description !== "string") throw new CFError("invalid_input", "description is text");
-  const text = description.replace(/\s+/g, " ").trim();
-  if (text.length > 200) throw new CFError("invalid_input", "Keep it to 200 characters.");
+/** Owners change what people call a shared space, and what it is for: the description agents read when choosing where to save
+ *  (spec §4.7). The short name in links, paths and what AI tools say never changes. */
+export function describeSpace(cf: CF, user: string, path: string, to: { name?: unknown; description?: unknown }) {
+  if (to.name === undefined && to.description === undefined || (to.name !== undefined && typeof to.name !== "string") || (to.description !== undefined && typeof to.description !== "string")) throw new CFError("invalid_input", "Send name, description or both, as text.");
   const access = new Access(cf.store, { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
   const space = access.byPath(path);
   if (!space || !access.readable.has(space.id)) throw new CFError("not_found", "That space doesn't exist or you can't see it.");
-  if (access.role(user, space.id) !== "owner") throw new CFError("forbidden_space", "Only owners of this space can change what it's for.");
-  cf.store.putSpace({ ...space, description: text, updated_at: new Date(clock.now()).toISOString() });
-  return { path: access.path(space.id), description: text };
+  if (access.role(user, space.id) !== "owner") throw new CFError("forbidden_space", "Only owners of this space can change its name or what it's for.");
+  const description = to.description === undefined ? space.description : to.description.replace(/\s+/g, " ").trim(), name = to.name === undefined ? space.name : typedName(to.name);
+  if ((description ?? "").length > 200) throw new CFError("invalid_input", "Keep it to 200 characters.");
+  if (name !== space.name) {
+    if (space.kind !== "shared") throw new CFError("invalid_input", "Only a shared space can be renamed.");
+    const no = nameRefusal(name);
+    if (no) throw new CFError("invalid_input", no);
+  }
+  const saved = { ...space, name, description, updated_at: new Date(clock.now()).toISOString() };
+  cf.store.putSpace(saved);
+  return { path: access.path(space.id), name: spaceWords(saved), description: description ?? "" };
 }

@@ -1,5 +1,5 @@
 import { BookOpen, House, Plug, Settings as Cog, Users } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import type { Invitation, Me } from "../api";
 import { Dock, PageStart } from "./Messages";
@@ -37,6 +37,18 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const badge = (e: (typeof ENTRIES)[number], cls: string) => e.to === "/" && waiting ? <span aria-hidden className={`rounded-full bg-k-rule font-semibold text-white dark:text-paper ${cls}`}>{waiting > 99 ? "99+" : waiting}</span> : null;
   const name = (e: (typeof ENTRIES)[number]) => <span>{e.label}{e.to === "/" && waiting ? <span className="sr-only"> {waiting} waiting for you</span> : null}</span>;
 
+  // The browser's title is the page's own heading, whenever that is there or changes. Home greets, so it says where you are.
+  const main = useRef<HTMLElement>(null), bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const name = () => { const h = page ? main.current?.querySelector("h1")?.textContent?.trim() : "Home", t = h ? `${h}, Context Federation` : "Context Federation"; if (document.title !== t) document.title = t; };
+    name();
+    const o = new MutationObserver(name);
+    o.observe(main.current!, { childList: true, subtree: true, characterData: true });
+    return () => o.disconnect();
+  }, [page]);
+  // The bottom bar grows with large text; what stands above it (messages, the page's end) goes by its real height.
+  useEffect(() => { const ro = new ResizeObserver(() => document.documentElement.style.setProperty("--nav", `${bar.current!.offsetHeight}px`)); ro.observe(bar.current!); return () => ro.disconnect(); }, []);
+
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[220px_1fr]">
       <div className="hidden lg:block lg:border-r lg:border-rule">
@@ -53,13 +65,13 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
         </aside>
       </div>
 
-      <main className={page === "map" ? "w-full" : "mx-auto w-full max-w-[880px] px-4 pb-[calc(7rem+var(--dock,0px))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-10 sm:pt-10 lg:pb-[calc(2.5rem+var(--dock,0px))]"}>{children}</main>
+      <main ref={main} className={page === "map" ? "w-full" : "mx-auto w-full max-w-[880px] px-4 pb-[calc(var(--nav,4rem)+3rem+var(--dock,0px))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-10 sm:pt-10 lg:pb-[calc(2.5rem+var(--dock,0px))]"}>{children}</main>
       <Dock />
       <PageStart />
 
-      <nav aria-label="Main" className={`fixed inset-x-0 bottom-0 z-30 grid h-[calc(4rem+env(safe-area-inset-bottom))] border-t border-rule bg-sheet pb-[env(safe-area-inset-bottom)] lg:hidden ${entries.length === 5 ? "grid-cols-5" : "grid-cols-4"}`}>
+      <nav ref={bar} aria-label="Main" className={`fixed inset-x-0 bottom-0 z-30 grid min-h-[calc(4rem+env(safe-area-inset-bottom))] border-t border-rule bg-sheet pb-[env(safe-area-inset-bottom)] lg:hidden ${entries.length === 5 ? "grid-cols-5" : "grid-cols-4"}`}>
         {entries.map((e) => { const Icon = e.icon, on = here(e); return (
-          <Link key={e.to} to={e.to} aria-current={on ? "page" : undefined} className={`flex flex-col items-center justify-center gap-1 text-[12px] ${on ? "font-semibold text-iris" : "text-graphite"}`}>
+          <Link key={e.to} to={e.to} aria-current={on ? "page" : undefined} className={`flex min-w-0 flex-col items-center justify-center gap-1 py-1 text-center text-[12px] leading-tight [overflow-wrap:anywhere] ${on ? "font-semibold text-iris" : "text-graphite"}`}>
             <span className="relative"><Icon size={20} aria-hidden />{badge(e, "absolute -right-3.5 -top-1.5 min-w-4 px-1 text-center text-[11px] leading-4")}</span>{name(e)}</Link>); })}
       </nav>
     </div>

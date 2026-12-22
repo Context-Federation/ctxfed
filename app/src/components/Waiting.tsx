@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { api, type ApiError, kindName, type MoveAsk, type Moved, type People, type ReviewItem, type SkillWaiting, type SourceChangedItem } from "../api";
 import { WARNING_TEXT } from "../pages/Skills";
 import { type Message, useMessages } from "./Messages";
-import { result } from "./MoveSheet";
+import { result, toolsLose } from "./MoveSheet";
 import { More } from "./SpacePicker";
 import { Button, Confirm, day, inputCls, list, plural, spaceName, TextButton, useResting } from "./ui";
 
@@ -54,6 +54,9 @@ function usePressed(act: Act) {
 }
 const start = (t: string) => { const s = t.trim(); return `"${s.length > 70 ? `${s.slice(0, 70).replace(/\s+\S*$/, "")}…` : s}"`; };
 
+/** When a shared space's rule reaches somebody's AI tool: it may use the space, and the work is about it. */
+export const follow = (name: string, n = 1) => `AI tools that people let use ${name} follow ${n === 1 ? "it" : "them"} when the work is about ${name}.`;
+
 const people = (p: People) => (p.count <= 3 ? list(p.names) : `${p.count} people`);
 /** Who starts and stops seeing something that moves, and what happens to the rules in it. */
 function effect(m: MoveAsk): string {
@@ -63,7 +66,7 @@ function effect(m: MoveAsk): string {
   const more = [m.more.count ? people(m.more) : "", invited].filter(Boolean).join(" and ");
   return [m.to.startsWith("~") ? `Only you will see ${it}.` : more ? `${more} will see ${it}.` : `Nobody else will see ${it}.`,
     gone,
-    in_force ? `${m.items.length === 1 ? "It is a rule" : `${plural(in_force, "is a rule", "are rules")}`}: the AI tools of everyone in ${name} will follow ${in_force === 1 ? "it" : "them"}.` : "",
+    in_force ? `${m.items.length === 1 ? "It is a rule" : `${plural(in_force, "is a rule", "are rules")}`}. ${follow(name, in_force)}` : "",
     wait ? `${m.items.length === 1 ? "It is a rule" : `${plural(wait, "is a rule", "are rules")}`}: an owner of ${name} accepts ${wait === 1 ? "it" : "them"} first.` : ""].filter(Boolean).join(" ");
 }
 
@@ -95,7 +98,7 @@ export function Suggestion({ p, act, tight = false }: { p: ReviewItem; act: Act;
         {p.detail ? <div><label className="block text-[13px] font-medium" htmlFor={`d-${p.id}`}>Why, or more detail</label>
           <textarea id={`d-${p.id}`} className={`mt-1 ${inputCls} [field-sizing:content] max-h-[50dvh]`} rows={2} value={detail} onChange={(e) => setDetail(e.target.value)} /></div> : null}
       </div> : <><p id={at} className={`mt-1 ${text} [overflow-wrap:anywhere]`}>{p.text}</p>{p.detail ? <p className="mt-1 text-[15px] text-graphite">{p.detail}</p> : null}</>}
-      <p className="mt-1.5 text-sm text-graphite">{shared ? rule ? `When you accept it, the AI tools of everyone in ${spaceName(p.space)} follow it.` : `When you accept it, everyone in ${spaceName(p.space)} and their AI tools can use it.` : rule ? "Your AI tools won't follow this until you accept it." : "Your AI tools don't use this until you accept it."}{p.until ? ` It ends on ${day(p.until)}.` : ""}</p>
+      <p className="mt-1.5 text-sm text-graphite">{shared ? rule ? follow(spaceName(p.space)) : `When you accept it, everyone in ${spaceName(p.space)} and their AI tools can use it.` : rule ? "Your AI tools won't follow this until you accept it." : "Your AI tools don't use this until you accept it."}{p.until ? ` It ends on ${day(p.until)}.` : ""}</p>
       {p.replaces?.map((o) => <p key={o.id} className="mt-1.5 text-sm">It replaces: <span className="font-serif text-[16px]">{o.text}</span></p>)}
       {p.widening ? <p className="mt-2 text-sm text-danger">More people can see {spaceName(p.space)} than this document. Accepting shares what it says with them.</p> : null}
       {c ? <figure className="mt-3 border-l-2 border-rule pl-3">
@@ -108,11 +111,14 @@ export function Suggestion({ p, act, tight = false }: { p: ReviewItem; act: Act;
         <Button variant="primary" {...on("Save and accept", "Accepting…")} onClick={() => { if (!words.trim()) { setMissing(true); document.getElementById(field)?.focus(); return; } accept("Save and accept", { text: words, ...(p.detail ? { detail } : {}) }); }} />
         <Button onClick={() => { setEditing(false); setMissing(false); setWords(p.text); setDetail(p.detail ?? ""); requestAnimationFrame(() => document.getElementById(`${at}-edit`)?.focus()); }}>Cancel</Button></> : <>
         <Button variant="primary" aria-describedby={at} {...on("Accept", "Accepting…")} onClick={() => accept("Accept")} /><Button id={`${at}-edit`} aria-describedby={at} onClick={() => setEditing(true)}>Edit</Button>
-        {rule || !c ? <Confirm title="Delete this suggestion?" action="Delete it" onConfirm={dismiss} body={<><p className="font-serif text-[16px] text-ink">"{p.text}"</p><p className="mt-2">Your AI tools never followed it. This can't be undone.</p></>} trigger={<Button aria-describedby={at} {...on("Dismiss", "Dismissing…")} />} />
+        {rule || !c ? <Confirm title="Delete this suggestion?" action="Delete it" onConfirm={dismiss} body={<><p className="font-serif text-[16px] text-ink">"{p.text}"</p><p className="mt-2">Your AI tools never followed it. This can't be undone.{p.theirs ? ` ${p.by.split(", with ")[0]} will see that you dismissed it.` : ""}</p></>} trigger={<Button aria-describedby={at} {...on("Dismiss", "Dismissing…")} />} />
           : <Button aria-describedby={at} {...on("Dismiss", "Dismissing…")} onClick={dismiss} />}</>}</div>
       {rule && !editing ? <TextButton aria-describedby={at} className="-mb-3 mt-1 text-sm" onClick={() => press("Keep", () => api.decide(p, "as_preference"), "Kept as a preference. Your AI tools take it into account, but don't have to follow it.")}>Keep as a preference instead</TextButton> : null}
     </div>);
 }
+
+/** Whose tool asks: "ChatGPT", "Rob Diaz, with Claude", or neither for one that was asked before the name was kept. */
+const asker = (m: Pick<MoveAsk, "by" | "tool">) => (m.by ? m.tool ? `${m.by}, with ${m.tool},` : `${m.by}'s AI tool` : m.tool ?? "An AI tool");
 
 /** A move an AI tool asked for: what, to where, and who sees it then. */
 export function MoveQuestion({ m, act }: { m: MoveAsk; act: Act }) {
@@ -126,11 +132,11 @@ export function MoveQuestion({ m, act }: { m: MoveAsk; act: Act }) {
       {x.detail ? <p className="whitespace-pre-wrap">{x.detail}</p> : null}{x.aliases.length ? <p>Also called {list(x.aliases)}</p> : null}{x.saved.map((s, i) => <p key={i}>{s.name}: {s.value}</p>)}</div></details>) : null);
   return (
     <div>
-      <p id={at} className="text-[15px]">{m.by ? `${m.by}'s AI tool` : "An AI tool"} wants to move {one ? "this" : what} from {from.length > 3 ? `${from.length} spaces` : list(from)} to <span className="font-medium">{spaceName(m.to)}</span>.</p>
+      <p id={at} className="text-[15px]">{asker(m)} wants to move {one ? "this" : what} from {from.length > 3 ? `${from.length} spaces` : list(from)} to <span className="font-medium">{spaceName(m.to)}</span>.</p>
       {one ? <><p className={`mt-1 ${text} [overflow-wrap:anywhere]`}>{m.items[0].text}</p>{more(m.items[0])}</> : <ul className="mt-2 divide-y divide-rule border-y border-rule">{m.items.map((x) => (
         <li key={x.move}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-2.5"><input type="checkbox" aria-disabled={rests} checked={!off.includes(x.move)} onChange={() => setOff(off.includes(x.move) ? off.filter((i) => i !== x.move) : [...off, x.move])} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--color-iris)]" />
           <span className="font-serif text-[16px] leading-snug [overflow-wrap:anywhere]">{x.text}</span></label>{x.detail || x.aliases.length || x.saved.length ? <div className="pl-8">{more(x)}</div> : null}</li>))}</ul>}
-      <p className="mt-2 text-sm font-medium">{effect(m)}</p>
+      <p className="mt-2 text-sm font-medium">{effect(m)}{m.tools_lose.length ? ` ${toolsLose(m.tools_lose, m.to, one)}` : ""}</p>
       {m.one_way ? <p className="mt-1 text-sm text-graphite">You can't take {one || m.one_way === 1 ? "it" : "them"} back out by yourself.</p> : null}
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="primary" aria-describedby={at} disabled={!going} {...on(move, "Moving…")} onClick={() => press(move, () => api.decide(m, "confirm", { except: off }), (r) => { const { moved } = r as { moved?: Moved }; return moved ? result(moved, { ...m, path: m.to, name: spaceName(m.to) }, say) : { text: "Nothing moved." }; })} />
@@ -143,9 +149,9 @@ export function MoveQuestion({ m, act }: { m: MoveAsk; act: Act }) {
 export function SkillQuestion({ s }: { s: SkillWaiting }) {
   return (
     <div>
-      <p className="text-[15px]">{s.by} changed the skill <span className="font-mono font-medium">{s.name}</span>{s.space.startsWith("~") ? "" : <>, in <span className="font-medium">{spaceName(s.space)}</span></>}.</p>
-      <p className="mt-1 text-sm text-graphite">{s.space.startsWith("~") ? "Your AI tools" : "The AI tools of everyone there"} follow it once you accept it.{s.warnings.length ? ` Look at: ${[...new Set(s.warnings)].map((w) => (WARNING_TEXT[w] ?? w).toLowerCase()).join(", ")}.` : ""}</p>
-      <Link to={`/skills/${s.skill}/versions/${s.version}`} className="mt-3 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">See changes</Link>
+      <p className="text-[15px]">{s.by === "you" ? "You" : s.by}{s.by.includes(", with ") ? "," : ""} {s.first ? s.by === "you" ? "suggest a new skill" : "suggests a new skill" : "changed the skill"} <span className="font-mono font-medium">{s.name}</span>{s.space.startsWith("~") ? "" : <>, in <span className="font-medium">{spaceName(s.space)}</span></>}.</p>
+      <p className="mt-1 text-sm text-graphite">{s.space.startsWith("~") ? "Your AI tools can use it once you accept it." : `Once you accept it, AI tools that people let use ${spaceName(s.space)} can use it.`}{s.warnings.length ? ` Look at: ${[...new Set(s.warnings)].map((w) => (WARNING_TEXT[w] ?? w).toLowerCase()).join(", ")}.` : ""}</p>
+      <Link to={`/skills/${s.skill}/versions/${s.version}`} className="mt-3 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">{s.first ? "Read it" : "See changes"}</Link>
     </div>);
 }
 

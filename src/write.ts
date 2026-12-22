@@ -242,7 +242,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       // One waiting move per record and destination: asking again doesn't queue it twice.
       const dup = store.pendingMoves().find((m) => m.record === rec.id && m.to_space === to.id && m.by_user === ctx.conn.user);
       if (dup) store.deletePendingMove(dup.id);
-      store.addPendingMove({ id: newId("mov"), record: rec.id, to_space: to.id, by_user: ctx.conn.user, created_at: now, review_group: reviewGroup ?? null });
+      store.addPendingMove({ id: newId("mov"), record: rec.id, to_space: to.id, by_user: ctx.conn.user, created_at: now, review_group: reviewGroup ?? null, client: ctx.conn.client });
       return "proposed";
     }
     if (rec.space !== to.id) policy.move(rec, to);

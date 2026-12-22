@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
-import { ended, Policy, REPLACED_BY, untilOf } from "../policy.js";
+import { ENDED_BY, ended, Policy, REPLACED_BY, untilOf } from "../policy.js";
 import type { Connection, Memory } from "../types.js";
 import { isCurrent, sameWords } from "../util.js";
 import type { RememberIn } from "../write.js";
@@ -179,4 +179,40 @@ export async function bringBack(cf: CF, conn: Connection, id: string, b: { over?
     // One tap can't put back several.
     return result(now, made.id, now.ending.length > 1 ? undefined : now.ending.length ? new Past(cf, user).undo(now.ending[0].id, made.id) : { end: made.id });
   });
+}
+
+/** Ends several memories at once. What this person may not end stays, with the reasons. */
+export function endSeveral(cf: CF, user: string, ids: string[]): { ended: string[]; left: { count: number; reasons: string[] } } {
+  const { access, policy } = new Past(cf, user), out: string[] = [], reasons = new Set<string>(), all = [...new Set(ids)];
+  cf.store.tx(() => {
+    for (const id of all) {
+      const m = id.startsWith("mem_") ? cf.store.get(id) as Memory | undefined : undefined;
+      if (!m || !access.readable.has(m.space) || !isCurrent(m)) continue;                       // gone already: nothing to say
+      const no = access.writable.has(m.space) ? policy.retireRecordRefusal(m) : `You can't change things in ${access.path(m.space)}.`;
+      if (no) { reasons.add(no); continue; }
+      cf.store.put("memory", ended(m, undefined, { user, client: "web" })); out.push(id);
+    }
+  });
+  return { ended: out, left: { count: all.length - out.length, reasons: [...reasons].slice(0, 3) } };
+}
+
+/** "Undo" for those, and for the duplicate that ended when the other one was kept: each is current again exactly as it was.
+ *  Only what this person ended here, and only where that needs nobody's yes. What something newer took the place of stays. */
+export async function putBack(cf: CF, conn: Connection, ids: string[]): Promise<number> {
+  const { user } = conn;
+  const mine = () => {
+    const past = new Past(cf, user);
+    return { past, them: [...new Set(ids)].flatMap((id) => {
+      const m = past.memories.get(id), by = m?.extensions?.[ENDED_BY] as { user?: string; client?: string } | undefined;
+      if (!m || isCurrent(m) || by?.user !== user || by.client !== "web") return [];
+      if (typeof m.extensions?.[REPLACED_BY] !== "string") { const x = past.look(id); return !isNo(x) && x.inPlace ? [m] : []; }
+      const may = past.policy.bringBack(m, m.space, m.scope);
+      return may.refuse === undefined && may.waits === (m.state === "proposed") ? [m] : [];
+    }) };
+  };
+  const asked = mine();
+  if (!asked.them.length) return 0;
+  // As a `remember` call, for a product's limits.
+  const args = { memories: asked.them.map((m) => ({ kind: m.kind, text: m.text, about: m.about, scope: m.scope, space: asked.past.access.path(m.space), supersedes: m.id })) } as RememberIn;
+  return cf.decideNow(conn, args, () => { const now = mine(); for (const m of now.them) now.past.policy.reopen(m); return now.them.length; });
 }

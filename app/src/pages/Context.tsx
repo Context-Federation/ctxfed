@@ -5,10 +5,11 @@ import { api, KINDS, kindName, type EntityItem, type Me, type MemoryItem, type U
 import { Editor } from "../components/Editor";
 import { sharing } from "../components/Layout";
 import { ActionMenu, type MenuItem } from "../components/ActionMenu";
-import { DockBar, useChanges, useMessages } from "../components/Messages";
+import { announceChange, DockBar, type Message, useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
 import { ContextTabs } from "../components/Nav";
 import { useUndo } from "../components/Past";
+import { planOf } from "../components/plan";
 import { Button, day, inputCls, KindMark, LoadError, plural, Sheet, spaceName } from "../components/ui";
 import { keepOrder, type Order } from "./order";
 
@@ -116,14 +117,14 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
     ...(data?.memories.some((m) => m.writable) ? [{ label: "Select several", icon: ListChecks, run: () => setSelecting(true) }] : []),
     { label: "Map", icon: Network, to: "/map" }, { label: "History", icon: History, to: "/timeline" },
     ...(me.counts.skills ? [{ label: "Skills", icon: ScrollText, to: "/skills" }] : []),
-    ...(me.features.includes("knowledge") && !me.counts.documents ? [{ label: "Add documents", icon: FileText, to: "/knowledge?add=1" }] : []),
+    ...(me.features.includes("knowledge") && !me.counts.documents ? [{ label: "Add documents", icon: FileText, note: me.documents_closed ? planOf(me.documents_closed) : undefined, to: me.documents_closed ? "/knowledge" : "/knowledge?add=1" }] : []),
     ...(me.features.includes("library") && !me.counts.chats ? [{ label: "Keep your chats", icon: MessagesSquare, to: "/chats" }] : []),
     { label: "Bring things in", icon: Import, to: "/settings/import" }];
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-[28px] font-semibold tracking-tight">Context</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="min-w-0 text-[28px] font-semibold tracking-tight">Context</h1>
         <div ref={top} className="flex shrink-0 gap-2">
           {selecting ? <Button key="done" onClick={stopSelecting}>Done</Button> : <>
             <Button variant="primary" onClick={() => setEditing("new")}><Plus size={16} aria-hidden />Add</Button><div className="relative"><ActionMenu label="More" icon={<Ellipsis size={16} aria-hidden />} items={more} /></div></>}
@@ -195,7 +196,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                       </span>
                       <ChevronRight size={18} aria-hidden className="row-start-1 col-start-2 self-center text-graphite group-hover:text-iris sm:col-start-3" />
                     </button>)}
-                    {m.move_to && !selecting ? <p className="flex flex-wrap items-center gap-x-3 border-t border-dashed border-rule px-4 text-[13px]"><span className="py-2 text-k-rule">An AI tool wants to move this to {spaceName(m.move_to)}.</span>
+                    {m.move_to && !selecting ? <p className="flex flex-wrap items-center gap-x-3 border-t border-dashed border-rule px-4 text-[13px]"><span className="py-2 text-k-rule">{m.move_by ?? "An AI tool"} wants to move this to {spaceName(m.move_to)}.</span>
                       <Link to={`/review#${m.move_ask}`} className="inline-flex min-h-11 items-center text-iris underline lg:min-h-9">Decide</Link></p> : null}
                   </li>))}
               </ul>
@@ -224,7 +225,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
 
       {selecting && data ? <DockBar><SelectBar entities={data.entities} ids={[...selected]}
         all={data.memories.filter((m) => m.writable).map((m) => m.id)} onAll={(ids) => pick(ids, true)} onClear={() => setSelected(new Set())}
-        onMove={() => setMoving([...selected])} onDone={(msg) => { setNotice(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
+        onMove={shares || me.spaces.length > 1 ? () => setMoving([...selected]) : undefined} onDone={(msg) => { say(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
 
       <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} defaultSpace={into} onClose={editing === "new" ? back : () => setEditing(null)} onOpen={setEditing} onDone={done} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => { setEditing(null); stopSelecting(); }} />
@@ -232,10 +233,11 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   );
 }
 
-/** The bar for a selection, above the bottom bar: move them, or file them under a person or project too. */
+/** The bar for a selection, above the bottom bar: move or end them, or file them under a person or project too. `onMove`: there
+ *  is another space; without one, ending is the button and a move is a line under More. */
 function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { entities: EntityItem[]; ids: string[]; all: string[];
-  onAll: (ids: string[]) => void; onClear: () => void; onMove: () => void; onDone: (msg: string) => void }) {
-  const { setError } = useMessages();
+  onAll: (ids: string[]) => void; onClear: () => void; onMove?: () => void; onDone: (msg: Message) => void }) {
+  const { setError, say } = useMessages();
   const [more, setMore] = useState(false);
   const [tag, setTag] = useState("");
   const [busy, setBusy] = useState(false);
@@ -247,10 +249,22 @@ function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { ent
     setError(""); setBusy(true);
     try {
       const r = await api.bulk({ ids, add_about: [tag] });
-      onDone([r.retagged ? `Filed ${memories(r.retagged)} under ${e.label}.` : `Already under ${e.label}.`,
-        ...(r.skipped.count ? [`${r.skipped.count} left as ${r.skipped.count === 1 ? "it was" : "they were"}.`] : []), ...(r.skipped.reasons ?? [])].join(" "));
+      onDone({ text: [r.retagged ? `Filed ${memories(r.retagged)} under ${e.label}.` : `Already under ${e.label}.`,
+        ...(r.skipped.count ? [`${r.skipped.count} left as ${r.skipped.count === 1 ? "it was" : "they were"}.`] : []), ...(r.skipped.reasons ?? [])].join(" ") });
     } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
   };
+  const end = async () => {
+    setError(""); setBusy(true);
+    try {
+      const { ended, left } = await api.endSeveral(ids);
+      const undo = async () => {
+        try { const { back } = await api.putBack(ended); say({ text: back === ended.length ? "Undone." : back ? `${back} of ${ended.length} are back. The others changed since.` : "These changed since, so nothing came back. They are in History.", focus: true }); announceChange(); }
+        catch (e) { say({ text: (e as Error).message, tone: "error", action: { label: "Try again", run: undo } }); }
+      };
+      onDone({ text: [ended.length ? `Ended ${ended.length}.` : "Nothing ended.", ...(left.count ? [`${left.count} left as ${left.count === 1 ? "it was" : "they were"}.`, ...left.reasons] : [])].join(" "), focus: true, ...(ended.length ? { keep: true, action: { label: "Undo", run: undo } } : {}) });
+    } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
+  };
+  const ending = (primary: boolean) => <Button variant={primary ? "primary" : undefined} disabled={!n || busy} onClick={() => void end()}>End {n === 1 ? "it" : "them"}</Button>;
   return (
     <div role="region" aria-label="Selected memories" className="border-t border-rule bg-sheet px-4 py-2 shadow-lg sm:rounded-t-lg sm:border-x lg:mb-4 lg:rounded-lg lg:border">
       {more ? (
@@ -263,13 +277,13 @@ function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { ent
             <Button type="submit" disabled={!n || !tag || busy}>File</Button>
           </form>
         </div>) : null}
-      <div className="flex items-center gap-2">
-        <p className="mr-auto text-sm font-medium" aria-live="polite">{n ? `${n} selected` : "Tick what you want"}
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="mr-auto min-w-0 text-sm font-medium" aria-live="polite">{n ? `${n} selected` : "Tick what you want"}
           {unseen ? <span className="block text-[13px] font-normal text-graphite">{unseen} not shown here</span> : null}</p>
         {n - unseen < all.length ? <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={() => onAll(all)}>All {all.length}</Button>
           : <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={onClear}>Clear</Button>}
         <Button aria-expanded={more} aria-controls="select-more" onClick={() => setMore(!more)}>More</Button>
-        <Button variant="primary" disabled={!n} onClick={onMove}>Move</Button>
+        {onMove ? <>{ending(false)}<Button variant="primary" disabled={!n} onClick={onMove}>Move</Button></> : ending(true)}
       </div>
     </div>
   );

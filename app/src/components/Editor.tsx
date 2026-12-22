@@ -27,6 +27,13 @@ const unsaved = {
   set: (id: string, x: Unsaved | null) => { try { if (x) sessionStorage.setItem(unsaved.key(id), JSON.stringify(x)); else sessionStorage.removeItem(unsaved.key(id)); } catch { /* storage off */ } },
 };
 
+/** Each space keeps its own unfinished words: what was begun for yourself never waits in a panel other people's space opens. */
+const draftKey = (space: string) => (space === "~" ? "cf-draft-new" : `cf-draft-new:${space}`);
+/** Puts words in the panel for a new memory in a space, after what was begun there already. */
+export function suggest(space: string, kind: Kind, text: string) {
+  try { const was = (JSON.parse(localStorage.getItem(draftKey(space)) ?? "{}") as { text?: string }).text?.trim(); localStorage.setItem(draftKey(space), JSON.stringify({ text: was && was !== text ? `${was}\n\n${text}` : text, kind })); } catch { /* storage off */ }
+}
+
 /** One memory, or a new one, in a panel over the page: Context and Home open the same one. `words`: those of a new one, when
  *  the page has a field of its own for them. What is changed here is changed there, and there is no draft to keep.
  *  `onOpen`: opens it again, for changes that were left behind. */
@@ -38,8 +45,7 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
   const [kind, setKind] = useState<Kind>("fact");
   const [space, setSpace] = useState("~");
   const others = space.startsWith("~") ? "" : me.spaces.find((s) => s.path === space)?.name ?? space;     // seen by the people there, so the panel says so at the top
-  // Each space keeps its own unfinished words: what was begun for yourself never waits in a panel other people's space opens.
-  const DRAFT = defaultSpace === "~" ? "cf-draft-new" : `cf-draft-new:${defaultSpace}`;
+  const DRAFT = draftKey(defaultSpace);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);

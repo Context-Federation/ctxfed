@@ -9,7 +9,7 @@ import { Policy } from "./policy.js";
 import { Resolver } from "./resolve.js";
 import { hybridSearch, search } from "./search.js";
 import { checkDisk, type StorageLimits, type StorageWrite } from "./storage.js";
-import { Store } from "./store.js";
+import { type Answer, Store } from "./store.js";
 import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User } from "./types.js";
 import { AUTO_CONFIRM_KINDS, CFError, LIMITS, SPEC_VERSION } from "./types.js";
 import { isCurrent, nowIso, oneLine, stripUnseen } from "./util.js";
@@ -437,8 +437,15 @@ export class CF {
     const m = this.store.get(id) as Memory | undefined;
     if (!m || !id.startsWith("mem_") || m.state !== "proposed" || !this.mayDecide(byUser, m)) return false;
     const access = new Access(this.store, { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" });
-    this.store.tx(() => new Policy(this.store, access, { user: byUser, person: true }).confirm(m));
+    this.store.tx(() => { new Policy(this.store, access, { user: byUser, person: true }).confirm(m); this.answer(byUser, m, "accepted"); });
     return true;
+  }
+
+  /** Kept for who suggested it, when somebody else answered: they read once what became of it (§8.1). */
+  answer(byUser: string, m: Memory, said: Answer["said"]) {
+    const user = m.provenance.actor.user;
+    if (!user || user === byUser || !this.store.user(user)) return;
+    this.store.addAnswer({ memory: m.id, user, by_user: byUser, space: m.space, said, kind: m.kind, text: m.text, detail: m.detail ?? null, at: nowIso() });
   }
 
   /** Takes back a confirmation this person just gave (web app, "Undo"): the memory waits again. */
@@ -446,7 +453,7 @@ export class CF {
     const m = this.store.get(id) as Memory | undefined;
     if (!m || !id.startsWith("mem_") || !this.mayDecide(byUser, m)) return false;
     const access = new Access(this.store, { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" });
-    return this.store.tx(() => new Policy(this.store, access, { user: byUser, person: true }).unconfirm(m));
+    return this.store.tx(() => { const back = new Policy(this.store, access, { user: byUser, person: true }).unconfirm(m); if (back) this.store.deleteAnswer(m.id); return back; });
   }
 
   /**
@@ -486,6 +493,7 @@ export class CF {
     if (!m || !id.startsWith("mem_") || m.state !== "proposed" || !isCurrent(m) || !this.mayDecide(byUser, m)) return false;
     this.store.tx(() => {
       for (const doc of CF.citedDocuments(m)) this.knowledge.rejectProposal(m.space, doc, m.text);
+      this.answer(byUser, m, "dismissed");
       this.store.delete(m.id);
     });
     return true;

@@ -1,7 +1,7 @@
 // Talks to core's /api/v1 with the session cookie; changes carry the CSRF token from /me.
 export type Kind = "rule" | "preference" | "fact" | "decision" | "status" | "handoff";
 /** Documents can be opened but not added, searched or read by AI tools: why, in words, with the product's own way on. */
-export interface Closed { message: string; details?: { upgrade_to?: string; /** Where to do something about it; null: nothing to do here. */ link?: { to: string; label: string } | null } }
+export interface Closed { message: string; details?: { upgrade_to?: string; /** The same in two words, for a menu. */ note?: string; /** Where to do something about it; null: nothing to do here. */ link?: { to: string; label: string } | null } }
 export interface Me { user: string; label: string; email: string | null; csrf: string; counts: { memories: number; review: number; duplicates: number; setup?: number; skills?: number;
     waiting?: { rules: number; memories: number; moves: number; skills: number; sources: number };
     /** What waits for an answer, one for each question. */
@@ -9,10 +9,16 @@ export interface Me { user: string; label: string; email: string | null; csrf: s
   invitations?: Invitation[];
   /** The space the Documents tab opens. */
   documents_in?: string | null;
+  /** What a product adds about who can read a shared space's documents. */
+  documents_note?: string;
   /** Why they can't add documents just now (a plan). */
   documents_closed?: Closed | null;
   /** The newest moment an AI tool read this person's context, and how many are connected. */
   last_read?: { name: string; at: string } | null; tools?: number;
+  /** The rules this person suggested that wait for somebody else. `text`: when it is one. */
+  suggested?: { count: number; text: string | null; space: string | null; owners: string[] };
+  /** What others answered to what this person suggested, until they have read it. */
+  answers?: { id: string; by: string; said: "accepted" | "preference" | "dismissed"; kind: Kind; text: string; detail: string | null; space: string }[];
   /** Whether this person brought something in from another AI, or a file. */
   brought?: boolean;
   /** What a product has to say on Home before anything else (HostedOptions.appNoticesFor). */
@@ -26,7 +32,7 @@ export interface MemoryItem { id: string; kind: Kind; text: string; detail: stri
   /** Not in force yet: whether this person can accept it. */
   yours_to_accept?: boolean;
   /** Where an AI tool asked to move it, and the question on Needs you; this person decides. */
-  move_to?: string; move_ask?: string }
+  move_to?: string; move_ask?: string; /** The tool that asked. */ move_by?: string | null }
 /** The way back from what was just done (src/hosted/back.ts): end the new one, or bring the earlier one back in place of `over`. */
 export type Undo = { end: string } | { back: string; over?: string; seen: string };
 /** What bringing a memory back would do: what `ends`, who else would see it (`more`, in `to`), whether it only `waits`, for this
@@ -45,7 +51,7 @@ export interface MemoryDuplicate { similarity: number; items: { id: string; kind
 /** `widens`: more people see the first than the second. */
 export interface Duplicate { reason: string; widens: boolean; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
 /** Moves an AI tool asked for in one go: one question. `by`: whose tool, when it isn't this person's. `seen` goes back with the answer. */
-export interface MoveAsk { id: string; to: string; by: string | null; more: People; fewer: People; invited: number; rules: MoveSpace["rules"]; one_way: number; tools_lose: string[]; seen: string; items: (MoveThing & { move: string; from: string })[] }
+export interface MoveAsk { id: string; to: string; by: string | null; /** The tool's name; null for one asked before it was kept. */ tool: string | null; more: People; fewer: People; invited: number; rules: MoveSpace["rules"]; one_way: number; tools_lose: string[]; seen: string; items: (MoveThing & { move: string; from: string })[] }
 /** What moving some things to each space would mean (POST /move/preview, src/hosted/moving.ts); `seen` goes back with the move. */
 export interface People { count: number; names: string[] }
 export interface Stay { id: string; text: string; why: string }
@@ -69,13 +75,15 @@ export interface ReviewItem { id: string; kind: string; text: string; detail?: s
   about?: string | null; citation?: ReviewCitation; possible_duplicate?: { id: string; text: string } | null; widening?: boolean;
   /** When the same words were in force before, and whether as an earlier version of what it replaces. */
   before?: { ended_at: string; version: boolean } | null;
+  /** Somebody else suggested it, who will hear the answer. */
+  theirs?: boolean;
   /** What accepting it ends. */
   replaces?: { id: string; text: string }[];
   /** When it ends by itself. */
   until?: string | null;
   /** What the page showed, to send back with the answer. */
   seen: string }
-export interface SkillWaiting { skill: string; name: string; version: number; space: string; by: string; warnings: string[]; note: string | null; at: string }
+export interface SkillWaiting { skill: string; name: string; version: number; space: string; by: string; /** Nothing of it was accepted before. */ first?: boolean; warnings: string[]; note: string | null; at: string }
 export interface SkillListItem { id: string; name: string; description: string; space: string; writable: boolean; can_confirm: boolean;
   confirmed: { version: number; by: string; at: string } | null; pending: { version: number; at: string; by: string; warnings: string[] }[]; updated_at: string }
 export interface SkillDetail { skill: { id: string; name: string; description: string; space: string; writable: boolean; can_confirm: boolean };
@@ -170,6 +178,9 @@ export const api = {
   end: (id: string) => call<{ ok: true; undo?: Undo }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
   /** Brings a memory back, for what the page showed (`seen`). `over`: the one it takes the place of. 409: nothing happened. */
   reopen: (id: string, seen: string, over?: string) => call<Brought>(`/memories/${encodeURIComponent(id)}/reopen`, { method: "POST", body: { seen, over } }),
+  /** Several at once, and all of them back as they were. */
+  endSeveral: (ids: string[]) => call<{ ended: string[]; left: { count: number; reasons: string[] } }>("/items/end", { method: "POST", body: { ids } }),
+  putBack: (ids: string[]) => call<{ back: number }>("/items/back", { method: "POST", body: { ids } }),
   undo: (u: Undo): Promise<unknown> => ("end" in u ? api.end(u.end) : api.reopen(u.back, u.seen, u.over)),
   remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
   review: () => call<{ proposed: ReviewItem[]; moves: MoveAsk[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] }>("/review"),
@@ -186,10 +197,11 @@ export const api = {
   skills: () => call<{ skills: SkillListItem[] }>("/skills"),
   skill: (id: string) => call<SkillDetail>(`/skills/${encodeURIComponent(id)}`),
   skillVersion: (id: string, v: number) => call<SkillReview>(`/skills/${encodeURIComponent(id)}/versions/${v}`),
-  duplicates: () => call<{ suggestions: Duplicate[]; memories: MemoryDuplicate[] }>("/duplicates"),
+  duplicates: () => call<{ suggestions: Duplicate[]; memories: MemoryDuplicate[]; more?: boolean }>("/duplicates"),
   keepMemory: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "keep_memory", keep, drop } }),
   merge: (keep: string, drop: string, share = false) => call<{ moved: number }>("/duplicates", { method: "POST", body: { action: "merge", keep, drop, share } }),
   notDuplicate: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "dismiss", keep, drop } }),
+  askAgain: (keep: string, drop: string) => call<{ ok: true }>("/duplicates", { method: "POST", body: { action: "ask_again", keep, drop } }),
   get: <T,>(path: string) => call<T>(path),
   post: <T,>(path: string, body?: unknown) => call<T>(path, { method: "POST", body: body ?? {} }),
   put: <T,>(path: string, body?: unknown) => call<T>(path, { method: "PUT", body: body ?? {} }),
@@ -235,7 +247,7 @@ export interface PlanInfo { plan: { id: string; label: string; price?: string; c
 /** The people on the page "Plan and people" (GET /team), for a plan with seats: those with a seat, and those in the spaces this person owns.
  *  `seat`: "unpaid" when there are more people with a seat than seats paid for. `label`: null while they haven't joined anything. */
 export interface TeamPerson { label: string | null; email: string | null; seat: "yes" | "unpaid" | null; spaces: { path: string; name: string; waiting: boolean }[] }
-export interface OwnTeam { role: "owner"; seats: number; used: number; /** The fewest seats one can pay for. */ least: number; seat_price: string; seat_gives: string;
+export interface OwnTeam { role: "owner"; /** A payment is missing: the list is only to read. */ paused?: boolean; seats: number; used: number; /** The fewest seats one can pay for. */ least: number; seat_price: string; seat_gives: string;
   spaces: { path: string; name: string; comes_with: string | null }[]; people: TeamPerson[] }
 export type TeamInfo = OwnTeam | { role: "member"; owner: string } | { role: null };
 /** What a change costs, before it is made (GET /plan/quote). Sent back with the change: another amount by then is asked about again. */
@@ -261,7 +273,7 @@ export interface TimelineEvent { at: string; type: "added" | "changed" | "sugges
 export interface SpaceMember { user: string; label: string; role: SpaceRole; direct: SpaceRole | null; you: boolean; inherited: boolean; through: { name: string; role: SpaceRole } | null; email?: string | null; also_in?: string[] }
 /** `parent`: the path of the space around it, when they can see that; `outer`: what it is called. `tools`: how many of their AI tools read this space. */
 export interface SpaceOverview {
-  space: { path: string; name: string; description: string; personal: boolean; restricted: boolean; parent: string | null; outer: string | null; created_at: string };
+  space: { path: string; name: string; /** As its owner typed it. */ typed: string; description: string; personal: boolean; restricted: boolean; parent: string | null; outer: string | null; created_at: string };
   you: { role: SpaceRole; can_edit: boolean; can_write: boolean };
   members: SpaceMember[]; invites: { email: string; role: SpaceRole }[]; sub_spaces: { path: string; name: string; description: string; restricted: boolean }[]; tools: number;
   standing: { id: string; kind: Kind; text: string; about: { id: string; label: string } | null; by: string; updated_at: string; stale: boolean }[];

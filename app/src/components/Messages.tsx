@@ -73,7 +73,7 @@ export function Dock() {
   // The page leaves this much room at its end, so nothing is ever stuck behind the message.
   useEffect(() => { const ro = new ResizeObserver(([e]) => document.documentElement.style.setProperty("--dock", `${Math.ceil(e.contentRect.height)}px`)); if (dock.current) ro.observe(dock.current); return () => ro.disconnect(); }, []);
   return (
-    <div ref={dock} className="pointer-events-none fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 lg:bottom-0 lg:left-[220px]">
+    <div ref={dock} className="pointer-events-none fixed inset-x-0 bottom-[var(--nav,calc(4rem+env(safe-area-inset-bottom)))] z-30 lg:bottom-0 lg:left-[220px]">
       <div className="mx-auto w-full max-w-[880px] sm:px-10 [&>*]:pointer-events-auto">
         {/* Always in the page, so that a screen reader hears what arrives in it. An error is an alert of its own. */}
         <div role={error ? undefined : "status"} data-messages>

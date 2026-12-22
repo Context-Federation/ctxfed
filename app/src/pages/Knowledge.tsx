@@ -96,7 +96,7 @@ export function Knowledge({ me, onChange }: { me: Me; onChange: () => void }) {
       </div> : !failed ? <div aria-busy className="mt-4 h-40 rounded-md bg-sheet" /> : null}
       {broken || !data ? null : <div className="mt-6 empty:hidden">{kept}</div>}
 
-      {canAdd ? <AddFiles open={!!add.value} space={space} named={places} maxBytes={data.limits.max_original_bytes} onClose={add.close} onAdded={changed} /> : null}
+      {canAdd ? <AddFiles open={!!add.value} space={space} note={me.documents_note} named={places} maxBytes={data.limits.max_original_bytes} onClose={add.close} onAdded={changed} /> : null}
       {openId ? <DocumentSheet id={openId} onClose={close} onDeleted={(m) => { close(); say({ text: m, focus: true }); changed(); }} /> : null}
     </div>
   );
@@ -112,7 +112,7 @@ const told = (added: Added[]) => {
 };
 
 /** Files into one space. While the panel is open everything is said in it; closed, in the message on the page. */
-function AddFiles({ open, space, named, maxBytes, onClose, onAdded }: { open: boolean; space: string; named: boolean; maxBytes: number; onClose: (then?: () => void) => void; onAdded: () => void }) {
+function AddFiles({ open, space, named, note, maxBytes, onClose, onAdded }: { open: boolean; space: string; named: boolean; note?: string; maxBytes: number; onClose: (then?: () => void) => void; onAdded: () => void }) {
   const file = useRef<HTMLInputElement>(null), left = useRef(0), shown = useRef(open);      // `left`: files still on their way
   const [busy, setBusy] = useState(""), [missing, setMissing] = useState(false), [done, setDone] = useState<string[]>([]), [not, setNot] = useState<NotAdded[]>([]);
   const { say } = useMessages();
@@ -144,7 +144,7 @@ function AddFiles({ open, space, named, maxBytes, onClose, onAdded }: { open: bo
     if (!shown.current) say({ text: [...lines, `Not added: ${failed.map((n) => `${n.name}: ${n.why}`).join(" ")}`].join(" "), tone: "error" });
   };
   return (
-    <Sheet open={open} onOpenChange={(o) => { if (!o) onClose(still); }} title="Add documents" description={named || !space.startsWith("~") ? `To ${spaceName(space)}.${space.startsWith("~") ? " Only you can read them." : " Everyone in it can read them."}` : undefined}>
+    <Sheet open={open} onOpenChange={(o) => { if (!o) onClose(still); }} title="Add documents" description={named || !space.startsWith("~") ? `To ${spaceName(space)}.${space.startsWith("~") ? " Only you can read them." : ` Everyone in it can open them. ${note ?? ""}`}` : undefined}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); void go(); }} className="flex flex-col gap-4">
         <label className="text-sm font-medium">Files<input ref={file} type="file" multiple onChange={() => { setMissing(false); setDone([]); setNot([]); }} aria-invalid={missing || undefined} aria-describedby="add-kinds" accept=".md,.markdown,.mdx,.txt,.text,.html,.htm,.pdf,text/markdown,text/plain,text/html,application/pdf"
           className="mt-2 block w-full rounded-md border border-dashed border-rule bg-paper p-3 text-sm font-normal text-graphite file:mr-3 file:min-h-11 file:rounded-md file:border file:border-solid file:border-rule file:bg-sheet file:px-3 file:text-ink" /></label>

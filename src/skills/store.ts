@@ -308,9 +308,9 @@ export function reviewVersion(store: Store, viewer: Access, skillId: string, ver
 /** Proposed versions a person can confirm, newest first (for the review page and the terminal). */
 export function pendingSkillsFor(store: Store, access: Access, user: string) {
   return skillRecords(store, access.readable).filter((s) => isCurrent(s) && access.role(user, s.space) === "owner")
-    .flatMap((s) => proposedOf(versions(store, s.id)).map((v) => ({ skill: s.id, name: v.frontmatter.name ?? s.name, version: v.version, space: access.path(s.space),
-      by: v.provenance.actor.client, actor: v.provenance.actor.kind, warnings: v.warnings.map((w) => w.code), note: v.note ?? null, at: v.created_at })))
-    .sort((a, b) => b.at.localeCompare(a.at));
+    .flatMap((s) => { const vs = versions(store, s.id), first = !vs.some((v) => v.provenance.confirmed_by); return proposedOf(vs).map((v) => ({ skill: s.id, name: v.frontmatter.name ?? s.name, version: v.version, space: access.path(s.space),
+      by: v.provenance, first, warnings: v.warnings.map((w) => w.code), note: v.note ?? null, at: v.created_at })); })
+    .sort((a, b) => a.at.localeCompare(b.at));
 }
 
 // ---- reading (§5.1, §5.2, §6) -----------------------------------------------------------------------------

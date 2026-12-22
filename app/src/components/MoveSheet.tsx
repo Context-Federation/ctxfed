@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { api, type ApiError, type Moved, type MoveLook, type MoveSpace, type MoveThing, type MoveUndo, type NotMoved, type People, type Stay } from "../api";
 import { announceChange, useMessages, type Message } from "./Messages";
 import { type Named, type NameError, nameError, shortOf, nameRefused, SpaceName } from "./SpaceName";
+import { follow } from "./Waiting";
 import { Button, list, LoadError, Notice, plural, Sheet, spaceName } from "./ui";
 
 /** "Rob Diaz", "Rob Diaz and Mia Park", "Rob Diaz, Mia Park and 3 others". */
@@ -42,7 +43,7 @@ function facts(s: MoveSpace, along: string[]): ReactNode[] {
   else out.push(<><Who p={s.more} /> will see {it}.{s.more.count < s.sees.count ? ` The others in ${s.name} see ${it} already.` : ""}{invited("too, ")}</>);
 
   const { in_force, wait, owners, yours } = s.rules, some = (n: number) => (one ? "This is a rule" : n === s.memories ? "These are rules" : n === 1 ? "1 of these is a rule" : `${n} of these are rules`);
-  if (in_force) out.push(`${some(in_force)}. You own ${s.name}, so ${s.sees.count || s.invited ? "everyone's AI tools" : "AI tools working in it"} will follow ${in_force === 1 ? "it" : "them"}.`);
+  if (in_force) out.push(`${some(in_force)}. You own ${s.name}, so ${in_force === 1 ? "it counts" : "they count"} at once. ${follow(s.name, in_force)}`);
   if (wait && yours) out.push(`${in_force ? `Another ${wait === 1 ? "rule" : `${wait} rules`}` : one ? "This rule" : plural(wait, "rule")} still ${wait === 1 ? "waits" : "wait"} for you to accept ${wait === 1 ? "it" : "them"}.`);
   if (wait && !yours) out.push(`${some(wait)}. ${wait === 1 ? "It goes" : "They go"} to ${owners.length && owners.length <= 3 ? list(owners, "or") : "an owner"} to accept first. After that, only an owner of ${s.name} can take ${wait === 1 ? "it" : "them"} back. ${wait === 1 ? "If they say no, it is deleted" : "Any they turn down is deleted"}, for you too.`);
 
@@ -50,7 +51,7 @@ function facts(s: MoveSpace, along: string[]): ReactNode[] {
     const names = s.fewer.names.filter((n) => !s.writers.names.includes(n)), rest = { count: s.fewer.count - s.writers.count, names };
     out.push(<><Who p={s.writers} />, who wrote {one ? "it" : "some of these"}, will stop seeing {it}{rest.count ? <>, and so will <Who p={rest} /></> : null}.</>);
   } else if (s.fewer.count) out.push(<><Who p={s.fewer} /> will stop seeing {it}.</>);
-  if (s.tools_lose.length) out.push(`${list(s.tools_lose)} will stop seeing ${it}${s.path.startsWith("~") ? "" : ` until you let ${s.tools_lose.length === 1 ? "it" : "them"} use ${s.name}`}.`);
+  if (s.tools_lose.length) out.push(toolsLose(s.tools_lose, s.path, one, s.name));
   if (s.one_way) out.push(`You can't take ${one ? "it" : s.one_way === s.moves ? "them" : `${s.one_way} of them`} back out yourself: only an owner of ${s.name} can.`);
   if (along.length) out.push(`${along.length > 3 ? `${along.length} people or projects` : list(along)} ${along.length === 1 ? "moves" : "move"} too.`);
   if (s.memories_here) out.push(`${s.memories_here} ${s.memories_here === 1 ? "is" : "are"} already there.`);
@@ -65,6 +66,10 @@ function news(was: MoveSpace, now: MoveSpace | undefined): string {
   return joined.length ? `${list(joined)} joined ${was.name} ${since} Move now?` : now && now.invited > was.invited ? `Someone was invited to ${was.name} ${since} Move now?`
     : left.length ? `${list(left)} left ${was.name} ${since} Move now?` : `What you are moving changed ${since} Read it again before you move it.`;
 }
+
+/** Your own AI tools that can't use the space it goes to. */
+export const toolsLose = (tools: string[], to: string, one: boolean, name = spaceName(to)) =>
+  `${list(tools)} will stop seeing ${one ? "it" : "them"}${to.startsWith("~") ? "" : ` until you let ${tools.length === 1 ? "it" : "them"} use ${name}`}.`;
 
 const box = "mt-1 h-5 w-5 shrink-0 accent-[var(--color-iris)]";
 const NEW = "+";         // no space can be called that

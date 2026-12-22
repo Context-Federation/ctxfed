@@ -79,7 +79,7 @@ export function SourcesPage({ me }: { me: Me }) {
       <p className="mt-2 max-w-[60ch] text-graphite">They keep the documents in {spaceName(space)} up to date. They only read, and never change anything there.</p>
       {failed ? <div className="mt-4"><LoadError message={failed} retry={load} /></div> : !data ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" />
         : !data.enabled ? <p className="mt-6 text-sm">{data.message}</p> : !data.visible ? <p className="mt-6 text-sm">People who can add things in this space see its sources.</p> : null}
-      {adding && data ? <AddSource data={data} space={space} onCancel={() => { setAdding(false); setTimeout(() => document.getElementById("src-add")?.focus()); }}
+      {adding && data ? <AddSource data={data} space={space} note={me.documents_note} onCancel={() => { setAdding(false); setTimeout(() => document.getElementById("src-add")?.focus()); }}
         onDone={(m) => { setAdding(false); say({ text: m, link: { to: `/knowledge?space=${encodeURIComponent(space)}`, label: "See documents" }, focus: true }); load(); }} /> : null}
 
       {data?.enabled && data.visible ? data.sources.length ? <ul className="mt-6 divide-y divide-rule rounded-lg border border-rule bg-sheet">{data.sources.map((s) => {
@@ -148,7 +148,7 @@ function SourceKey({ source, first, word, hint, onCancel, onDone }: { source: Kn
   );
 }
 
-function AddSource({ data, space, onCancel, onDone }: { data: SourcesData; space: string; onCancel: () => void; onDone: (m: string) => void }) {
+function AddSource({ data, space, note, onCancel, onDone }: { data: SourcesData; space: string; note?: string; onCancel: () => void; onDone: (m: string) => void }) {
   const [kind, setKind] = useState(data.kinds[0]?.kind ?? "github");
   const [f, setF] = useState({ repo: "", ref: "", include: "", token: "", key: "", teams: "", projects: "", base: "", every: "360" });
   const [objects, setObjects] = useState<string[]>(TWENTY_OBJECTS.map((o) => o.key));
@@ -197,7 +197,7 @@ function AddSource({ data, space, onCancel, onDone }: { data: SourcesData; space
         <label className="block text-sm font-medium">Sync<select value={f.every} onChange={set("every")} className={`${inputCls} mt-1`}>
           {(data.schedules ?? []).map((m) => <option key={m} value={m}>{every(m)}</option>)}<option value="manual">Only when I sync it</option></select></label>
       </div></details>
-      <p className="text-sm text-graphite">{space.startsWith("~") ? "Only you can read what it brings in." : `Everyone who can read ${spaceName(space)} (${plural(data.members ?? 1, "person", "people")}) will be able to read what it brings in, through their AI tools.`} {kind === "github" ? "A token" : "The key"} is saved encrypted and never shown again.</p>
+      <p className="text-sm text-graphite">{space.startsWith("~") ? "Only you can read what it brings in." : `Everyone in ${spaceName(space)} (${plural(data.members ?? 1, "person", "people")}) can open what it brings in. ${note ?? "Their AI tools can read it."}`} {kind === "github" ? "A token" : "The key"} is saved encrypted and never shown again.</p>
       {problem ? <p role="alert" className="text-sm text-danger">{problem}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" type="submit" disabled={busy}>{busy ? "Checking…" : "Connect source"}</Button>

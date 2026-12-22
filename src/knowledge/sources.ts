@@ -264,7 +264,7 @@ export class Sources {
     }
     const resumed = input.state === "active" || (!onlyState && !!input.secret);
     if (resumed && !credential && (p.credential?.required || p.needsCredential(config)))
-      throw new CFError("invalid_input", `This source has no credential any more: the person who connected it left. Reconnect it with your own. ${p.credential?.hint ?? ""}`.trim());
+      throw new CFError("invalid_input", `This source has no credential any more: the person who connected it left. An owner of the space can enter their own. ${p.credential?.hint ?? ""}`.trim());
     src = this.cf.knowledge.source(id) ?? src;
     // Someone who takes over a source of a deleted account answers for its runs from now on.
     const created_by = resumed && !src.created_by ? user : src.created_by;

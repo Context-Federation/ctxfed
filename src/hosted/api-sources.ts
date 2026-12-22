@@ -72,7 +72,8 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
       const view = await sources().update(me(res), String(req.params.id), input);
       res.json({ source: view, message: input.state === "paused" ? "Paused. It won't sync until it's resumed." : input.state === "active" ? "Resumed."
         : input.propose === "on_change" ? "Turned on. After each sync, the assistant drafts memories from new and changed documents; they wait in Review."
-        : input.propose !== undefined ? "Turned off. Nothing is drafted from this source." : "Saved." });
+        : input.propose !== undefined ? "Turned off. Nothing is drafted from this source."
+        : input.secret !== undefined ? "Saved. The new credential works, and the source is syncing now." : "Saved." });
     } catch (e) { send(res, e); }
   });
 

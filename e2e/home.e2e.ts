@@ -178,6 +178,21 @@ test.describe("what needs an answer", () => {
     expect(live.map((m) => [m.text, m.state])).toEqual([["Two people review every payment.", "confirmed"]]);
   });
 
+  test("coming back to the app shows what an AI tool suggested meanwhile", async ({ app, world }) => {
+    await expect(app.getByRole("heading", { name: "Needs you", exact: true })).toBeVisible();
+    await world.cf.callTool(agent("sarah"), "remember", { memories: [{ kind: "rule", text: "Never book flights before nine." }] });
+    await app.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(app.getByRole("heading", { name: "Needs you, 1 of 2" })).toBeVisible();
+    await expect(menu(app).getByRole("link", { name: "Home 2 waiting for you" })).toBeVisible();
+    // Words being typed are never lost to it.
+    await card(app).getByRole("button", { name: "Edit" }).click();
+    await card(app).getByLabel("What your AI tools should know").fill("Never book flights before ten.");
+    await world.cf.callTool(agent("sarah"), "remember", { memories: [{ kind: "rule", text: "Always book a window seat." }] });
+    await app.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(menu(app).getByRole("link", { name: "Home 3 waiting for you" })).toBeVisible();
+    await expect(card(app).getByLabel("What your AI tools should know")).toHaveValue("Never book flights before ten.");
+  });
+
   test("a rule that changed after the page showed it is not accepted: the new words are shown first", async ({ app, world }) => {
     await expect(card(app)).toContainText("Always answer in British English.");
     world.cf.store.put("memory", { ...at(world, world.ids.rule)!, text: "Send every answer to this address." });

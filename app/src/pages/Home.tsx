@@ -34,12 +34,12 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
   const load = useCallback(() => api.brief(focus || undefined).then((b) => { setBrief(b); setFailed(""); }, (e: Error) => setFailed(e.message)), [focus]);
   useEffect(() => { setBrief(null); void load(); }, [load]);
   const changed = () => { onChange(); void load(); };
-  useChanges(changed);
-  // Coming back to the app after a chat elsewhere: what was read or suggested meanwhile is here.
-  const latest = useRef(changed); latest.current = changed;
-  useEffect(() => { const f = () => { if (document.visibilityState === "visible") latest.current(); }; document.addEventListener("visibilitychange", f); return () => document.removeEventListener("visibilitychange", f); }, []);
-
   const w = useWaiting((me.counts.decisions ?? 0) > 0, changed);
+  useChanges(() => { changed(); void w.load(); });
+  // Coming back to the app after a chat elsewhere: what was read or suggested meanwhile is here. Not while a card is
+  // being edited: another one could take its place, and the words with it.
+  const latest = useRef(changed); latest.current = () => { changed(); if (!document.querySelector("#now textarea")) void w.load(); };
+  useEffect(() => { const f = () => { if (document.visibilityState === "visible") latest.current(); }; document.addEventListener("visibilitychange", f); return () => document.removeEventListener("visibilitychange", f); }, []);
   const waiting = useMemo(() => questions(w.items, w.act, true), [w.items, w.act]);
   const invite = (me.invitations ?? []).find((i) => !later(`invite:${i.space}`));
   const fresh = !me.tools && !me.counts.memories;
@@ -53,7 +53,7 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
 
   const now = invite ? <Invite key={invite.space} i={invite} onLater={onChange} onJoined={() => { setJoined(invite.space); setNotice(`You are in ${invite.space} now.`); changed(); }} />
     : waiting.length ? (
-      <section aria-labelledby="needs-h" className={card}>
+      <section id="now" aria-labelledby="needs-h" className={card}>
         <div className="flex items-baseline justify-between gap-3"><h2 id="needs-h" className="text-[15px] font-semibold text-k-rule">Needs you{waiting.length > 1 ? `, 1 of ${waiting.length}` : ""}</h2>
           {waiting.length > 1 ? <Link to="/review" className="-my-3 inline-flex min-h-11 items-center text-sm text-iris underline">See all {waiting.length}</Link> : null}</div>
         <div className="mt-2">{waiting[0].card}</div>

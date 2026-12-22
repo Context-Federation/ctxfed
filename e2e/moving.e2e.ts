@@ -311,7 +311,7 @@ test("a new page starts at its top with its heading focused", async ({ app, worl
 
 test("no connection: plain words, and Try again brings the page back", async ({ app, context, errors }) => {
   await context.setOffline(true);
-  await app.getByRole("link", { name: /^Context/ }).filter({ visible: true }).first().click();
+  await app.getByRole("link", { name: "Context", exact: true }).filter({ visible: true }).first().click();
   await expect(app.getByText("We couldn't reach Context Federation. Check your connection and try again.")).toBeVisible();
   await context.setOffline(false);
   await app.getByRole("button", { name: "Try again" }).first().click();

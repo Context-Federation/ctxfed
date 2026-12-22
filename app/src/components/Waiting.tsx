@@ -10,10 +10,11 @@ import { More } from "./SpacePicker";
 import { Button, Confirm, day, inputCls, list, plural, spaceName, TextButton, useResting } from "./ui";
 
 export interface WaitingList { proposed: ReviewItem[]; moves: MoveAsk[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] }
-export type Act = (f: () => Promise<unknown>, said: string | ((r: unknown) => Message)) => Promise<void>;
+export type Act = (f: () => Promise<unknown>, said: string | null | ((r: unknown) => Message)) => Promise<void>;
 export const memories = (n: number) => plural(n, "memory", "memories");
 
-/** Sends one answer at a time: more taps while it is on its way do nothing. `after` reads the page again. */
+/** Sends one answer at a time: more taps while it is on its way do nothing. `after` reads the page again. `said`: null when
+ *  the page says it where it was tapped. */
 export function useAnswer(after: () => unknown) {
   const [busy, setBusy] = useState(false);
   const { say } = useMessages();
@@ -22,7 +23,7 @@ export function useAnswer(after: () => unknown) {
     if (running.current) return;
     running.current = true; setBusy(true);
     try {
-      try { const r = await f(); say(typeof said === "string" ? { text: said, keep: true, focus: true } : said(r)); }
+      try { const r = await f(); if (said !== null) say(typeof said === "string" ? { text: said, keep: true, focus: true } : said(r)); }
       catch (e) {
         const { status, message } = e as ApiError;
         // Answered already, on another device or by the same tap: nothing went wrong.

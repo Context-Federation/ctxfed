@@ -103,7 +103,7 @@ test.describe("bulk and space focus", () => {
     const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
     await world.cf.callTool(conn, "remember", { bulk: [{ select: { ids: [world.ids.go, world.ids.veg] }, move_to: "novapay" }] });
     await visit(app, "review");
-    await expect(app.getByText("An AI tool wants to move 2 memories from Personal to novapay.")).toBeVisible();
+    await expect(app.getByText("claude.ai wants to move 2 memories from Personal to novapay.")).toBeVisible();
     await expect(app.getByText("Rob Diaz will see them.")).toBeVisible();
     await app.getByRole("checkbox", { name: "Vegetarian; doesn't eat fish either." }).uncheck();
     await app.getByRole("button", { name: "Move 1" }).click();
@@ -195,13 +195,26 @@ test.describe("needs you", () => {
     await expect(app.getByText("Dismissed.")).toBeVisible();
   });
 
-  test("merge duplicate organisations and keep one of two near-duplicate memories", async ({ app }) => {
+  test("merge duplicate organisations and keep one of two near-duplicate memories", async ({ app, world }) => {
     await visit(app, "review");
     await app.getByText("Tidy up (2)").click();
     await app.getByRole("button", { name: "Keep this one: AATS" }).click();
-    await expect(app.getByText("Asociatia Artistilor Tineri in Strainatate is part of AATS now.")).toBeVisible();
-    await app.getByRole("button", { name: /^Keep this one: Gift idea/ }).click();
-    await expect(app.getByText("Kept that one. The other one ended.")).toBeVisible();
+    // Said once, where it was; the next pair stays where it is, and the count follows.
+    const pairs = app.locator("#tidy > ul > li");
+    await expect(pairs.first()).toContainText("Asociatia Artistilor Tineri in Strainatate is part of AATS now.");
+    await expect(pairs.first()).toBeFocused();
+    await expect(app.getByText("Tidy up (1)")).toBeVisible();
+    const gift = pairs.nth(1), ended = () => world.cf.store.memories(world.cf.store.spaces().map((s) => s.id)).filter((m) => m.text.includes("fishing reel") && m.valid_to).length;
+    await gift.getByRole("button", { name: /^Keep this one: Gift idea/ }).click();
+    await expect(gift).toContainText("Kept. The other one ended.");
+    expect(ended()).toBe(1);
+    await gift.getByRole("button", { name: "Undo" }).click();
+    await expect(gift).toContainText("These say nearly the same.");
+    expect(ended()).toBe(0);
+    await gift.getByRole("button", { name: "Keep both" }).click();
+    await expect(gift).toContainText("Kept both.");
+    await app.reload();
+    await expect(app.getByText("Nothing needs you.").or(app.getByRole("heading", { name: "Rules" }))).toBeVisible();
     await expect(app.getByText(/^Tidy up/)).toHaveCount(0);
   });
 
@@ -281,7 +294,7 @@ test.describe("knowledge", () => {
     await app.getByLabel("Space").selectOption("novapay");
     await expect(app.getByText("Deployment runbook")).toBeVisible();
     await app.getByRole("button", { name: "Add documents" }).click();
-    await expect(app.getByRole("dialog")).toContainText("To novapay. Everyone in it can read them.");
+    await expect(app.getByRole("dialog")).toContainText("To novapay. Everyone in it can open them");
     await app.getByLabel("Files").setInputFiles({ name: "on-call.md", mimeType: "text/markdown",
       buffer: Buffer.from("# On-call\n\n## Paging\n\nThe pager rotates every Monday at 10:00.\n\n## Keys\n\nThe old key was AKIAIOSFODNN7EXAMPLE.\n") });
     await app.getByRole("button", { name: "Add files" }).click();
@@ -345,7 +358,7 @@ test.describe("knowledge sources", () => {
     await sources.getByRole("link", { name: /^Sources Keep documents up to date from GitHub/ }).click();
     await expect(sources.getByText(/None yet\./)).toBeVisible();
     await sources.getByRole("button", { name: "Connect a source" }).click();
-    await expect(sources.getByText(/Everyone who can read novapay \(2 people\)/)).toBeVisible();
+    await expect(sources.getByText(/Everyone in novapay \(2 people\) can open/)).toBeVisible();
     await sources.getByRole("button", { name: "Connect source" }).click();
     await expect(sources.getByRole("alert")).toContainText("Enter the repository");
     await sources.getByRole("textbox", { name: "Repository", exact: true }).fill("novapay/expense-api");
@@ -484,11 +497,11 @@ test.describe("settings pages", () => {
     addMember(world.cf, "novapay/engineering", "rob", "editor");
     // From the inner space alone he'd keep seeing it through the outer one, so the dialog says that instead.
     await app.goto(`${world.base}/app/spaces/novapay/engineering#people`);
-    await app.getByRole("button", { name: "Remove…" }).click();
+    await app.getByRole("button", { name: "Remove Rob Diaz…" }).click();
     await expect(app.getByRole("alertdialog", { name: "Remove Rob Diaz from engineering?" })).toContainText("They still see engineering because they're also in novapay.");
     await app.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
     await app.goto(`${world.base}/app/spaces/novapay#people`);
-    await app.getByRole("button", { name: "Remove…" }).click();
+    await app.getByRole("button", { name: "Remove Rob Diaz…" }).click();
     const dialog = app.getByRole("alertdialog", { name: "Remove Rob Diaz from novapay?" });
     await expect(dialog.getByRole("listitem")).toHaveText(["novapay/engineering"]);
     await expect(dialog.getByLabel("Remove from this too")).toBeChecked();

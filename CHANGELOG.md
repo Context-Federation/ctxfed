@@ -58,6 +58,14 @@ All notable changes to this project are listed here. The format follows
   an upload to arrive (408), and a place is free as soon as its person has left.
 
 ### Added
+- A space can be renamed by its owners (More on its page). Its short name, and so links and AI tools, stay as they are.
+- Whoever suggested a rule to a shared space reads on Home who accepted or dismissed it, and can edit a dismissed one and
+  suggest it again (`answers` and `suggested` in `GET /me`, `DELETE /review/answers/:id`; spec §8.1).
+- Several memories can be ended at once in Context, with Undo (`POST /items/end`, `POST /items/back`); Undo under Tidy up too.
+- A move that waits says which AI tool asked for it.
+- Edits that weren't saved are still there when the memory is opened again.
+- For products: `appNoticesFor` (what Home says first), `appDocumentsNote` and `onMemberGone` (what an owner reads when somebody
+  left), and `beforeConnect` may answer with links to where the person can do something about it.
 - **Nothing is lost**: Undo after ending or changing a memory, **Use this version** on earlier versions, and **Bring it back**
   in History, whose rows now open the memory. Only for signed-in people who may write there, bound to what the page showed;
   a shared rule brought back by someone who isn't an owner waits for one, and what it would replace or show to others is said
@@ -157,6 +165,13 @@ All notable changes to this project are listed here. The format follows
   words with Try again.
 
 ### Fixed
+- A space's rules reach AI tools that ask for it by name, also with other capitals or spaces: "NovaPay" missed the space
+  `novapay` (spec §6.1, fixture F35).
+- A refused save at a plan's limit said "Added". It answers 413 now, and the words stay in the field.
+- Documents that are there can be opened in the web app on any plan; only AI tools and adding are part of one (`via: "web"` in
+  `beforeKnowledge`).
+- Large text and narrow phones: titles, roles and buttons wrap in place of running off the page. Every page has its own title.
+- Skills say who wrote them, History says connections as sentences, and what goes with a deleted account or space is counted.
 - `/signin/<a provider this server doesn't have>` is a page that doesn't exist (404), not an error (502).
 - `--help` and `-h` never run a command. `connect claude-code --help` used to edit Claude Code's settings, and
   `rules-file --help` wrote `~/.claude/CLAUDE.md`.

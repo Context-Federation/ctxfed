@@ -60,7 +60,7 @@ test.describe("a new account", () => {
     void errors; await others(world);
     const id = connect(world, "nina", "Claude");
     await signIn(page, world.base, "nina");
-    await expect(page.getByRole("heading", { name: "Check that Claude reads it" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Two steps to make Claude use it" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy question" })).toBeVisible();
     await expect(page.getByText("Waiting for Claude to read your context…")).toBeVisible();
     await accessible(page);
@@ -69,11 +69,16 @@ test.describe("a new account", () => {
     await page.getByRole("button", { name: "Done" }).click();
     await expect(page.getByText("Claude read your context just now. Nothing needs you.")).toBeVisible();
     // One more thing to try, once. It stays away when told so.
-    await page.getByRole("button", { name: "Don't show this again" }).click();
-    await expect(page.getByText("use it in a second AI tool")).toHaveCount(0);
+    const hint = page.getByRole("button", { name: "Don't show this again" });
+    await expect(page.getByRole("link", { name: "Next: bring in what ChatGPT or Claude already knows" })).toBeVisible();
+    await hint.click();
+    await expect(hint).toHaveCount(0);                                                          // not the next one right away
+    await page.reload();
+    await expect(page.getByRole("link", { name: "Next: use it in a second AI tool" })).toBeVisible();
+    await hint.click();
     await page.reload();
     await expect(page.getByText(/Nothing needs you\./)).toBeVisible();
-    await expect(page.getByText("use it in a second AI tool")).toHaveCount(0);
+    await expect(hint).toHaveCount(0);
   });
 
   test("a tool that takes long is not called broken, and can wait", async ({ page, world, errors }) => {
@@ -86,7 +91,7 @@ test.describe("a new account", () => {
     await expect(page.getByText("Claude hasn't read your context yet.")).toBeVisible();
     await expect(page.getByText(/not working|broken|failed/i)).toHaveCount(0);
     await page.getByRole("button", { name: "Dismiss" }).click();
-    await expect(page.getByRole("heading", { name: "Check that Claude reads it" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Two steps to make Claude use it" })).toHaveCount(0);
   });
 
   test("Needs you is one line", async ({ page, world, errors }) => {
@@ -152,7 +157,7 @@ test.describe("someone who shares nothing", () => {
     await expect(sheet.getByLabel("Kind")).toHaveValue("fact");
     // Going back loses nothing: the words are in the field, as they were changed.
     await words.fill("Allergic to peanuts.");
-    await sheet.getByRole("button", { name: "Cancel" }).click();
+    await sheet.getByRole("button", { name: "Keep as draft" }).click();
     await expect(field).toHaveValue("Allergic to peanuts.");
     await field.press("Enter");
     expect(world.cf.store.memories(world.cf.store.spaces().map((s) => s.id)).some((m) => m.text.includes("peanuts"))).toBe(false);
@@ -177,7 +182,7 @@ test.describe("what needs an answer", () => {
     // It says who asks, where, and who will follow it.
     await expect(card(app)).toContainText("Two people review payments.");
     await expect(card(app)).toContainText("Rule from Rob Diaz, with claude.ai, in novapay");
-    await expect(card(app)).toContainText("the AI tools of everyone in novapay follow it.");
+    await expect(card(app)).toContainText("AI tools that people let use novapay follow it when the work is about novapay.");
     await accessible(app);
 
     await card(app).getByRole("button", { name: "Accept" }).click();
@@ -240,7 +245,7 @@ test.describe("what needs an answer", () => {
     world.cf.confirm("sarah", world.ids.rule);
     await world.cf.callTool(agent("sarah", ["~", "novapay"]), "remember", { bulk: [{ select: { ids: [world.ids.veg, world.ids.go] }, max: 2, move_to: "novapay" }] });
     await app.reload();
-    await expect(card(app)).toContainText("An AI tool wants to move 2 memories from Personal to novapay.");
+    await expect(card(app)).toContainText("claude.ai wants to move 2 memories from Personal to novapay.");
     await expect(card(app)).toContainText("Rob Diaz will see them.");
     await accessible(app);
     addUser(world.cf, "mia", "Mia Park"); addMember(world.cf, "novapay", "mia", "reader");
@@ -270,7 +275,7 @@ test.describe("what needs an answer", () => {
 
     await world.cf.callTool(tool, "remember", { bulk: [{ select: { ids: [world.ids.team] }, max: 1, move_to: "~" }] });
     await comeBack(app);
-    await expect(card(app)).toContainText("An AI tool wants to move this from novapay to Personal.");
+    await expect(card(app)).toContainText("claude.ai wants to move this from novapay to Personal.");
     await expect(card(app)).toContainText("Only you will see it. Rob Diaz will stop seeing it.");
   });
 
@@ -331,7 +336,7 @@ test.describe("what needs an answer", () => {
     await app.getByRole("button", { name: /Two people review payments/ }).click();
     const sheet = app.getByRole("dialog", { name: "Waiting for you" });
     await expect(sheet).toContainText("Rule from Rob Diaz, with claude.ai, in novapay");
-    await expect(sheet).toContainText("When you accept it, the AI tools of everyone in novapay follow it.");
+    await expect(sheet).toContainText("AI tools that people let use novapay follow it when the work is about novapay.");
     await expect(sheet.getByRole("button", { name: /Save changes|End it/ })).toHaveCount(0);
     await accessible(app);
     await sheet.getByRole("button", { name: "Accept" }).click();

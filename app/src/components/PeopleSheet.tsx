@@ -84,7 +84,7 @@ function Person({ m, d, own, act, said, toTop }: { m: SpaceMember; d: SpaceOverv
   // Only an owner can undo this one, and they won't be one: asked first.
   const less = (role: SpaceRole) => (m.you && m.role === "owner" && role !== "owner" && m.through?.role !== "owner");
   const save = () => { setAsking(false); void set(picked).then((ok) => { if (!ok) setPicked(is); setTimeout(() => (pick.current ?? row.current)?.focus()); }); };
-  const closed = (v: boolean) => { if (!v) { setAsking(false); setTimeout(() => pick.current?.focus()); } };
+  const closed = (v: boolean) => { if (!v) { setAsking(false); setPicked(is); setTimeout(() => pick.current?.focus()); } };
   return (
     <li ref={row} tabIndex={-1} className="py-3 outline-none" data-person={m.user}>
       <p className="break-words text-[15px] font-medium">{m.label}{m.you ? " (you)" : ""}</p>

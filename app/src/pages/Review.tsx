@@ -99,12 +99,17 @@ const inPlace = <T extends { items: { id: string }[] }>(was: T[] = [], now: T[] 
   return [...stay, ...now.filter((d) => !seen.has(pairOf(d)))];
 };
 
-const Row = ({ id, says, done, act, answer, children }: Pair & { id: string; says: string; children: ReactNode }) => (
-  <li className={li}>{done ? <p className="flex flex-wrap items-center gap-x-3 text-[15px]" role="status">{done.says}
-    {done.undo ? <TextButton onClick={() => act(async () => { await done.undo!(); answer(id, null); }, "Undone.")}>Undo</TextButton> : null}</p>
-    : <><p className="font-medium">{says}</p>{children}</>}</li>);
+/** A pair, or what was answered to it. The focus stays here either way. */
+function Row({ id, says, done, act, answer, children }: Pair & { id: string; says: string; children: ReactNode }) {
+  const el = useRef<HTMLLIElement>(null), was = useRef(done);
+  useEffect(() => { if (was.current !== done) el.current?.focus({ preventScroll: true }); was.current = done; }, [done]);
+  return (
+    <li ref={el} tabIndex={-1} className={li}><div role="status">{done ? <p className="flex flex-wrap items-center gap-x-3 text-[15px]">{done.says}
+      {done.undo ? <TextButton onClick={() => act(async () => { await done.undo!(); answer(id, null); }, null)}>Undo</TextButton> : null}</p> : null}</div>
+      {done ? null : <><p className="font-medium">{says}</p>{children}</>}</li>);
+}
 const both = (a: string, b: string, { act, answer }: Pair) => (
-  <Button className="mt-4" onClick={() => act(async () => { await api.notDuplicate(a, b); answer(`${a},${b}`, { says: "Kept both.", undo: () => api.askAgain(a, b) }); }, "Kept both.")}>Keep both</Button>);
+  <Button className="mt-4" onClick={() => act(async () => { await api.notDuplicate(a, b); answer(`${a},${b}`, { says: "Kept both.", undo: () => api.askAgain(a, b) }); }, null)}>Keep both</Button>);
 
 /** Two people or projects that look like one. When more people see the first, the second's names and description go there
  *  only if the person says so. */
@@ -114,7 +119,7 @@ function MergeRow({ d, ...p }: { d: Duplicate } & Pair) {
   const card = (x: Duplicate["items"][number], other: Duplicate["items"][number], button: boolean) => (
     <div className="min-w-0"><p className="font-serif text-[18px] [overflow-wrap:anywhere]">{x.label}</p>
       <p className="text-[13px] text-graphite">{memories(x.memories)}{x.space.startsWith("~") ? "" : `, in ${spaceName(x.space)}`}{x.aliases.length ? `, also called ${x.aliases.slice(0, 3).join(", ")}` : ""}</p>
-      {button ? <Button className="mt-2" aria-label={`Keep this one: ${x.label}`} onClick={() => { const says = `${other.label} is part of ${x.label} now.`; void p.act(async () => { await api.merge(x.id, other.id, share); p.answer(pairOf(d), { says }); }, says); }}>Keep this one</Button> : null}</div>);
+      {button ? <Button className="mt-2" aria-label={`Keep this one: ${x.label}`} onClick={() => { const says = `${other.label} is part of ${x.label} now.`; void p.act(async () => { await api.merge(x.id, other.id, share); p.answer(pairOf(d), { says }); }, null); }}>Keep this one</Button> : null}</div>);
   return (
     <Row {...p} id={pairOf(d)} says="Are these the same?">
       <Two>{card(a, b, true)}{card(b, a, !d.widens)}</Two>
@@ -128,8 +133,7 @@ function SameRow({ d, ...p }: { d: MemoryDuplicate } & Pair) {
   const [a, b] = d.items;
   const keep = (id: string, other: string) => {
     const undo = async () => { if (!(await api.putBack([other])).back) throw new Error("The other one changed since, so it stays as it is. It is in History."); };
-    void p.act(async () => { await api.keepMemory(id, other); p.answer(pairOf(d), { says: "Kept. The other one ended.", undo }); }, () => ({ text: "Kept that one. The other one ended.", keep: true, focus: true,
-      action: { label: "Undo", run: () => p.act(async () => { await undo(); p.answer(pairOf(d), null); }, "Undone.") } }));
+    void p.act(async () => { await api.keepMemory(id, other); p.answer(pairOf(d), { says: "Kept. The other one ended.", undo }); }, null);
   };
   const card = (x: MemoryDuplicate["items"][number], other: string) => (
     <div className="min-w-0"><p className="font-serif text-[17px] leading-snug">{x.text}</p>

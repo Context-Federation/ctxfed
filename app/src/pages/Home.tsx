@@ -120,9 +120,9 @@ function News({ me, notices, onChange }: { me: Me; notices: NonNullable<Me["noti
       {close ? <button type="button" onClick={() => { close(); focusPage({ lost: true }); }} aria-label="Close" title="Close" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-graphite hover:text-ink"><X size={16} aria-hidden /></button> : null}</li>);
   return <>
     {notices.length || answers.length ? <ul aria-label="News" className="mt-4 space-y-2">
-      {notices.map((n) => row(n.id, <>{n.text}{n.link ? <> <Link to={n.link.to} className={again}>{n.link.label}</Link></> : null}</>, n.once ? () => { setLater(`notice:${n.id}`); onChange(); } : undefined, n.tone === "error" ? "error" : undefined))}
+      {notices.map((n) => row(n.id, <>{n.text}{n.link ? <span className="-mb-1.5 block"><Link to={n.link.to} className={again}>{n.link.label}</Link></span> : null}</>, n.once ? () => { setLater(`notice:${n.id}`); onChange(); } : undefined, n.tone === "error" ? "error" : undefined))}
       {answers.slice(0, 3).map((a) => row(a.id, <>{a.said === "dismissed" ? `${a.by} didn't accept: ` : a.said === "preference" ? `${a.by} accepted this as a preference: ` : `${a.by} accepted: `}<span className="font-serif text-[17px]">{a.text}</span>
-        {a.said === "dismissed" ? <> <button type="button" onClick={() => void retry(a)} className={again}>Edit and suggest again</button></> : null}</>, () => void read(a.id)))}</ul> : null}
+        {a.said === "dismissed" ? <span className="-mb-1.5 block"><button type="button" onClick={() => void retry(a)} className={again}>Edit and suggest again</button></span> : null}</>, () => void read(a.id)))}</ul> : null}
     {mine?.count ? <p className="mt-2 text-sm"><Link className={again} to={`/context?${new URLSearchParams(mine.text ? { q: mine.text.slice(0, 80) } : { kind: "rule", ...(mine.space ? { space: mine.space } : {}) })}`}>
       {plural(mine.count, "rule")} you suggested {mine.count === 1 ? "waits" : "wait"} for {mine.owners.length && mine.owners.length < 4 ? list(mine.owners, "or") : "an owner"}</Link></p> : null}
   </>;
@@ -202,6 +202,7 @@ function SetUp({ me, onChange }: { me: Me; onChange: () => void }) {
   const id = c?.id, since = c?.since;
   useEffect(() => { setLate(false); if (!since) return; const t = setTimeout(() => setLate(true), Math.max(0, Date.parse(since) + WAIT_MS - Date.now())); return () => clearTimeout(t); }, [id, since]);
 
+  const [quiet, setQuiet] = useState(false);                    // one hint put away: the next one waits for another visit
   const hide = (key: string) => { setLater(key); again((n) => n + 1); void look(); };
   if (works) return <div className="mt-6 flex items-center gap-3 [&>p]:flex-1"><Works name={works} /><Button onClick={() => setWorks("")}>Done</Button></div>;
   if (!me.tools) return (
@@ -217,8 +218,9 @@ function SetUp({ me, onChange }: { me: Me; onChange: () => void }) {
       {late ? <p className="flex flex-wrap items-center gap-x-4 text-sm"><Link to="/connections#tools" className="inline-flex min-h-11 items-center text-iris underline">See the steps again</Link>
         <button type="button" onClick={() => hide(`setup:${c.id}`)} className="min-h-11 text-iris underline">Dismiss</button></p> : null}
     </section>);
+  if (quiet) return null;
   if (me.last_read && !me.brought && !later("bring-in")) return (
-    <Hint onHide={() => hide("bring-in")}><Link to="/settings/import" className="inline-flex min-h-11 items-center text-iris underline">Next: bring in what ChatGPT or Claude already knows</Link></Hint>);
+    <Hint onHide={() => { setQuiet(true); hide("bring-in"); }}><Link to="/settings/import" className="inline-flex min-h-11 items-center text-iris underline">Next: bring in what ChatGPT or Claude already knows</Link></Hint>);
   if (me.tools === 1 && me.last_read && !later("second-tool")) return (
     <Hint onHide={() => hide("second-tool")}><Link to="/connections#add" className="inline-flex min-h-11 items-center text-iris underline">Next: use it in a second AI tool</Link></Hint>);
   return null;

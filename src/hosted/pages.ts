@@ -32,6 +32,7 @@ function page(title: string, body: string, opts: { wide?: boolean } = {}) {
   input[type=checkbox] { width:16px; height:16px; accent-color:var(--iris); margin-top:3px; }
   :focus-visible { outline:2px solid var(--iris); outline-offset:2px; }
   .row { display:flex; gap:8px; margin-top:24px; } .stack { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+  [hidden] { display:none !important; }
   button, a.btn { flex:1; display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:8px 16px; border-radius:6px; border:1px solid var(--rule);
     font:inherit; font-size:14px; font-weight:500; cursor:pointer; background:var(--sheet); color:var(--ink); text-decoration:none; }
   button:hover, a.btn:hover { border-color:var(--graphite); }

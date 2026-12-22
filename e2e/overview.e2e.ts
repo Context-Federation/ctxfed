@@ -66,6 +66,8 @@ test("the owner invites someone, copies the invitation, and cancels it, all on t
   expect(world.cf.store.db.prepare("SELECT email FROM space_invites").all()).toEqual([]);
   // What someone can do changes in the same place.
   await sheet.getByLabel("What Rob Diaz can do").selectOption({ label: "Can read" });
+  expect(world.cf.store.members().find((m) => m.user === "rob" && m.space === id(world, "novapay"))!.role).toBe("editor");   // choosing isn't saving
+  await sheet.getByRole("button", { name: "Save what Rob Diaz can do" }).click();
   await expect(sheet.locator("[data-person=rob]")).toContainText("Rob Diaz can read novapay now.");
   await expect(sheet.getByLabel("What Rob Diaz can do")).toHaveValue("reader");
   expect(world.cf.store.members().find((m) => m.user === "rob" && m.space === id(world, "novapay"))!.role).toBe("reader");
@@ -80,15 +82,17 @@ test("an owner who gives up their own place is asked first; nobody changes place
   await expect(sheet.locator("[data-person=mia]")).toBeVisible();
   expect(await order()).toEqual(["sarah", "mia", "rob"]);
   await sheet.getByLabel("What Rob Diaz can do").selectOption({ label: "Owner" });
+  await sheet.getByRole("button", { name: "Save what Rob Diaz can do" }).click();
+  await app.getByRole("alertdialog").getByRole("button", { name: "Make Rob Diaz an owner" }).click();
   await expect(sheet.locator("[data-person=rob]")).toContainText("Rob Diaz is an owner of novapay now.");
   expect(await order()).toEqual(["sarah", "mia", "rob"]);
-  const mine = sheet.getByLabel("What Sarah Chen can do"), role = () => world.cf.store.members().find((m) => m.user === "sarah" && m.space === id(world, "novapay"))!.role;
-  await mine.selectOption({ label: "Can read" });
+  const mine = sheet.getByLabel("What Sarah Chen can do", { exact: true }), role = () => world.cf.store.members().find((m) => m.user === "sarah" && m.space === id(world, "novapay"))!.role;
+  await mine.selectOption({ label: "Can read" }); await sheet.getByRole("button", { name: "Save what Sarah Chen can do" }).click();
   const ask = app.getByRole("alertdialog", { name: "Stop being an owner of novapay?" });
   await ask.getByRole("button", { name: "Cancel" }).click();
   await expect(ask).toHaveCount(0); await expect(mine).toHaveValue("owner"); await expect(mine).toBeFocused();
   expect(role()).toBe("owner");
-  await mine.selectOption({ label: "Can read" });
+  await mine.selectOption({ label: "Can read" }); await sheet.getByRole("button", { name: "Save what Sarah Chen can do" }).click();
   await ask.getByRole("button", { name: "Stop being an owner" }).click();
   await expect(sheet.locator("[data-person=sarah]")).toContainText("You can read novapay now.");
   await expect(sheet.locator("[data-person=sarah]")).toBeFocused();
@@ -101,7 +105,8 @@ test("the list says what somebody can really do when the space around it gives t
   await app.goto(`${world.base}/app/spaces/novapay/family#people`);
   const rob = app.getByRole("dialog", { name: "People in Family" }).locator("[data-person=rob]");
   await expect(rob).toContainText("Can add and edit, through novapay");
-  await rob.getByRole("combobox").selectOption({ label: "Owner" });
+  await rob.getByRole("combobox").selectOption({ label: "Owner" }); await rob.getByRole("button", { name: /^Save/ }).click();
+  await app.getByRole("alertdialog").getByRole("button", { name: "Make Rob Diaz an owner" }).click();
   await expect(rob).toContainText("Rob Diaz is an owner of Family now.");
   await expect(rob).not.toContainText("through novapay");
 });
@@ -130,12 +135,16 @@ test("the owner describes the space from the More menu, with the keyboard", asyn
   await more.press("Enter"); await app.keyboard.press("Escape");
   await expect(more).toBeFocused();
   await more.press("Enter"); await app.keyboard.press("Tab"); await app.keyboard.press("Enter");
-  const field = app.getByLabel("What this space is for");
-  await expect(field).toBeFocused();
+  const field = app.getByLabel("What this space is for"), name = app.getByLabel("Name", { exact: true });
+  await expect(name).toBeFocused();
+  await name.fill("NovaPay Group");
+  await expect(app.getByText("People will see NovaPay Group (novapay).")).toBeVisible();
   await field.fill("Payments: the team, its projects and runbooks"); await field.press("Enter");
   await expect(app.getByText("Payments: the team, its projects and runbooks")).toBeVisible();
   await expect(more).toBeFocused();
   expect(world.cf.store.spaces().find((s) => s.slug === "novapay")!.description).toBe("Payments: the team, its projects and runbooks");
+  await expect(app.getByRole("heading", { level: 1 })).toHaveText("NovaPay Group (novapay)");
+  await expect(app).toHaveTitle(/^NovaPay Group \(novapay\)/);
 });
 
 test("one banner says what waits for the owner, and what waits leaves with a decision", async ({ app, world }) => {

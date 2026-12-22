@@ -225,7 +225,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
 
       {selecting && data ? <DockBar><SelectBar entities={data.entities} ids={[...selected]}
         all={data.memories.filter((m) => m.writable).map((m) => m.id)} onAll={(ids) => pick(ids, true)} onClear={() => setSelected(new Set())}
-        onMove={shares || me.spaces.length > 1 ? () => setMoving([...selected]) : undefined} onDone={(msg) => { say(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
+        alone={!shares && me.spaces.length < 2} onMove={() => setMoving([...selected])} onDone={(msg) => { say(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
 
       <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} defaultSpace={into} onClose={editing === "new" ? back : () => setEditing(null)} onOpen={setEditing} onDone={done} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => { setEditing(null); stopSelecting(); }} />
@@ -233,10 +233,10 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   );
 }
 
-/** The bar for a selection, above the bottom bar: move or end them, or file them under a person or project too. `onMove`: there
- *  is another space; without one, ending is the button and a move is a line under More. */
-function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { entities: EntityItem[]; ids: string[]; all: string[];
-  onAll: (ids: string[]) => void; onClear: () => void; onMove?: () => void; onDone: (msg: Message) => void }) {
+/** The bar for a selection, above the bottom bar: move or end them, or file them under a person or project too. `alone`:
+ *  there is no other space, so ending is the button and a move is under More. */
+function SelectBar({ entities, ids, all, alone, onAll, onClear, onMove, onDone }: { entities: EntityItem[]; ids: string[]; all: string[]; alone: boolean;
+  onAll: (ids: string[]) => void; onClear: () => void; onMove: () => void; onDone: (msg: Message) => void }) {
   const { setError, say } = useMessages();
   const [more, setMore] = useState(false);
   const [tag, setTag] = useState("");
@@ -276,6 +276,7 @@ function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { ent
               </select></label>
             <Button type="submit" disabled={!n || !tag || busy}>File</Button>
           </form>
+          {alone ? <Button className="mt-3" disabled={!n} onClick={onMove}>Move to a shared space</Button> : null}
         </div>) : null}
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto min-w-0 text-sm font-medium" aria-live="polite">{n ? `${n} selected` : "Tick what you want"}
@@ -283,7 +284,7 @@ function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { ent
         {n - unseen < all.length ? <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={() => onAll(all)}>All {all.length}</Button>
           : <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={onClear}>Clear</Button>}
         <Button aria-expanded={more} aria-controls="select-more" onClick={() => setMore(!more)}>More</Button>
-        {onMove ? <>{ending(false)}<Button variant="primary" disabled={!n} onClick={onMove}>Move</Button></> : ending(true)}
+        {ending(alone)}{alone ? null : <Button variant="primary" disabled={!n} onClick={onMove}>Move</Button>}
       </div>
     </div>
   );

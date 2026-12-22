@@ -172,7 +172,10 @@ test("no shared space yet: name one in the sheet, and the memory goes there", as
   await page.getByRole("button", { name: "More" }).click();
   await page.getByRole("button", { name: "Select several" }).click();
   await page.getByLabel("Select: The spare key is with the neighbour.").check();
-  await page.getByRole("region", { name: "Selected memories" }).getByRole("button", { name: "Move" }).click();
+  const bar = page.getByRole("region", { name: "Selected memories" });
+  await expect(bar.getByRole("button", { name: "End it" })).toBeVisible();
+  await bar.getByRole("button", { name: "More" }).click();
+  await bar.getByRole("button", { name: "Move to a shared space" }).click();
   await expect(page.getByRole("radio", { name: "New shared space" })).toBeChecked();
   await page.getByRole("dialog").getByLabel("Name", { exact: true }).fill("Our Family");
   await page.getByRole("button", { name: "Create Our Family" }).click();

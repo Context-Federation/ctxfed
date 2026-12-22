@@ -20,14 +20,26 @@ const RULES: [string, RegExp][] = [
 // pattern stays linear on hostile input (e.g. "TOKENTOKEN…" without an "=").
 const ASSIGNMENT = /\b([A-Z0-9_]{0,40}(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]{0,40})\s*[:=]\s*["']?([^\s"']{12,})["']?/gi;
 
-// Signed tokens (JWT). A run of token characters is tried once, from its start: trying every "eyJ" inside it takes time
-// squared on "-eyJ-eyJ-eyJ…". The token starts at the first "eyJ" of the run's first part, or at its second part.
-const JWT = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{11,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
-const jwtStart = (run: string) => {
-  const [head, , last] = run.split(".");
-  return /\beyJ[A-Za-z0-9_-]{8}/.exec(head)?.index ?? (last.startsWith("eyJ") ? head.length + 1 : -1);
-};
-export const hasJwt = (text: string) => { for (const m of text.matchAll(JWT)) if (jwtStart(m[0]) !== -1) return true; return false; };
+// Signed tokens (JWT): "eyJ…", "eyJ…" and a signature, with dots between. A regex that tries every "eyJ" takes time
+// squared on "-eyJ-eyJ-eyJ…", so each run of token characters and dots is taken once and looked at part by part.
+const DOTTED = /(?<![\w.-])[\w.-]{27,}/g;
+/** Calls `found` with the start and end of each token in the text, in order. */
+function eachJwt(text: string, found: (start: number, end: number) => void) {
+  if (!text.includes(".eyJ")) return;
+  for (const m of text.matchAll(DOTTED)) {
+    const parts = m[0].split(".");
+    for (let i = 0, at = m.index; i + 2 < parts.length; at += parts[i].length + 1, i++) {
+      if (!/^eyJ[\w-]{8}/.test(parts[i + 1])) continue;
+      const head = /\beyJ[\w-]{8}/.exec(parts[i]);
+      let sig = parts[i + 2].length;
+      while (parts[i + 2][sig - 1] === "-") sig--;                 // it ends at the end of a word
+      if (!head || sig < 8) continue;
+      found(at + head.index, at + parts[i].length + 1 + parts[i + 1].length + 1 + sig);
+      at += parts[i].length + 1 + parts[i + 1].length + 1; i += 2;    // go on after the signature
+    }
+  }
+}
+export const hasJwt = (text: string) => { let hit = false; eachJwt(text, () => { hit = true; }); return hit; };
 
 const tag = (kind: string, secret: string) => `[REDACTED:${kind}:${createHash("sha256").update(secret).digest("hex").slice(0, 8)}]`;
 
@@ -53,7 +65,9 @@ function redactPrivateKeys(text: string, counted: () => void): string {
 export function redactText(text: string): { text: string; count: number } {
   let count = 0;
   let out = redactPrivateKeys(text, () => count++);
-  out = out.replace(JWT, (m) => { const i = jwtStart(m); if (i === -1) return m; count++; return m.slice(0, i) + tag("jwt", m.slice(i)); });
+  let done = 0, kept = "";
+  eachJwt(out, (from, to) => { count++; kept += out.slice(done, from) + tag("jwt", out.slice(from, to)); done = to; });
+  if (done) out = kept + out.slice(done);
   for (const [kind, re] of RULES) out = out.replace(re, (m) => { if (m.startsWith("[REDACTED:")) return m; count++; return tag(kind, m); });
   out = out.replace(ASSIGNMENT, (m, name: string, value: string) => {
     if (value.startsWith("[REDACTED:") || /^\$\{?[A-Z_]+\}?$/.test(value) || /^(true|false|null|undefined)$/i.test(value)) return m;

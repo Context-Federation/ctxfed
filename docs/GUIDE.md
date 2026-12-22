@@ -232,7 +232,8 @@ In hosted mode, add files on the Knowledge page (pick a space, then Add files), 
   boundary and marked as truncated); at most 10,000 documents per source.
 - PDF, HTML and skill ZIPs are read by a **separate process** with limits (memory 300 MB, a minute for a PDF, 15 seconds
   for the others, 64 MB unpacked per PDF page), one file at a time with up to four waiting; past that, uploads are
-  refused for a moment (`rate_limited`). A file that breaks a limit is refused with the reason and the server carries on.
+  refused for a moment (`rate_limited`). That process can't read the database, the server's environment or anything
+  but the file. A file that breaks a limit is refused with the reason and the server carries on.
 - Role, plan (`beforeKnowledge` with `delta_bytes: 0`) and room on the server are checked before a file is read.
 - Secrets are replaced with `[REDACTED:kind:hash]` before anything is stored. Rotate any secret you find in a file.
 - Documents are split into chunks at headings (at most about 800 tokens each, 10,000 per document). A citation is `doc_...#c3` plus the
@@ -270,7 +271,8 @@ In hosted mode, use Connect a source on the Knowledge page, or the JSON API: `GE
 - A saved credential is only used where it was given for: pointing a source at another host or repository needs a new
   one, whoever asks. Only the person who entered it can make it read more; another owner enters their own. When that
   person stops being an owner of the space, or deletes their account (which deletes the credential), the source pauses
-  until another owner takes it over.
+  until another owner takes it over: Resume for a public repository, or Enter your token (or API key) on the
+  Knowledge page. Replace token does the same for one that expired. The documents stay.
 - **GitHub**: `repo`, `ref` (default branch), `include` and `exclude` globs (`**` matches any number of folders).
   By default: READMEs, `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` files, and Markdown under `docs/`, `adr/` and `rfc/`.
   Public repositories need no token; for a private one, make a fine-grained token for that repository only, with

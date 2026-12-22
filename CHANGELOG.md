@@ -17,6 +17,10 @@ All notable changes to this project are listed here. The format follows
 - One storage brake for every kind of data (`CF.storage`, `CFHooks.beforeStore`); `library.limits.maxDiskUse` now sets it.
 - `ctxfed skills sync` checks names and paths from the server before it writes, and refuses plain http except to localhost.
 
+### Added
+- Owners can enter a new token or API key for a source on the Knowledge page: when it expired, or when the person who
+  connected the source left. The source's documents stay.
+
 ## [0.1.1] - 2026-12-17
 
 ### Added

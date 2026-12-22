@@ -1,14 +1,17 @@
 // Hostile documents are harmless (Knowledge Library §4.1, §4.3, §4.4): whoever may add a file chooses what the server
 // has to read. Text handling takes time in line with its length; PDF, HTML and ZIP files are read by a process of
 // their own with limits on time and memory, one at a time, so the server keeps answering.
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { zipSync } from "fflate";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CF } from "../src/cf.js";
 import { addUser } from "../src/hosted/accounts.js";
 import { chunkText, headingOf } from "../src/knowledge/chunk.js";
-import { convert, CONVERT_LIMITS } from "../src/knowledge/convert.js";
+import { convert, CONVERT_LIMITS, workerArgs } from "../src/knowledge/convert.js";
 import { htmlToMarkdown } from "../src/knowledge/html.js";
 import { normalise, readOriginal, redact } from "../src/knowledge/normalise.js";
 import { findSecret } from "../src/secrets.js";
@@ -20,7 +23,7 @@ const fill = (s: string, chars: number) => s.repeat(Math.ceil(chars / s.length))
 const ms = (f: () => unknown) => { const t = performance.now(); f(); return performance.now() - t; };
 
 const saved = structuredClone(CONVERT_LIMITS);
-afterEach(() => { Object.assign(CONVERT_LIMITS, structuredClone(saved)); });
+afterEach(() => { Object.assign(CONVERT_LIMITS, structuredClone(saved)); vi.unstubAllEnvs(); });
 
 describe("text handling is linear", { timeout: 60_000 }, () => {
   it.each(["<a ", "<!", '<a "', '<a x="', "<a x='", "<!--", "<a>", "<", "<script>", "<pre>a<", "<blockquote>x", "<ul><li>x"])("HTML of nothing but %s", (piece) => {
@@ -58,6 +61,10 @@ describe("text handling is linear", { timeout: 60_000 }, () => {
     expect(redact(`token ${jwt}`).kinds).toEqual(["jwt"]);
     expect(findSecret(`see ${jwt}`)).toBe("JWT");
     expect(findSecret("aeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJlLWhlcmU")).toBeNull();
+    // Two JWT parts after a long word are a JWT's own first two parts: nothing of it may stay, not even its signature.
+    expect(redact(`api-example-host.${jwt}.`).text).toMatch(/^api-example-host\.\[REDACTED:jwt:[0-9a-f]+\]\.$/);
+    expect(redact(`${jwt}--- ${jwt}`)).toMatchObject({ text: expect.stringMatching(/^\[REDACTED:jwt:([0-9a-f]+)\]--- \[REDACTED:jwt:\1\]$/), redactions: 2 });
+    expect(findSecret("example-domain.eyJaaaaaaaaaa.eyJbbbbbbbbbb")).toBeNull();
     expect(normalise("e\u0301").text).toContain("\u00e9");
   });
 
@@ -122,13 +129,30 @@ describe("files are read by a process with limits", { timeout: 60_000 }, () => {
     expect((await convert({ kind: "html", text: "<p>x", keepChars: 10 })).text).toBe("x\n");
   });
 
+  it("asks to try again when the process can't start, instead of blaming the file", async () => {
+    const node = process.execPath;
+    process.execPath = "/nowhere/node";
+    try { await expect(convert({ kind: "html", text: "<p>x", keepChars: 10 })).rejects.toMatchObject({ code: "rate_limited" }); }
+    finally { process.execPath = node; }
+    expect((await convert({ kind: "html", text: "<p>x", keepChars: 10 })).text).toBe("x\n");
+  });
+
+  it("the process can read the upload and its own code, not the database or the server's environment", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cf-own-")), upload = join(dir, "upload.pdf"), db = join(dir, "cf.db");
+    writeFileSync(upload, "%PDF-"); writeFileSync(db, "rows");
+    const worker = fileURLToPath(new URL("../dist/knowledge/convert-worker.js", import.meta.url));
+    const probe = `for (const p of ${JSON.stringify([upload, worker, db, `/proc/${process.pid}/environ`, "/etc/passwd"])}) { try { require("fs").readFileSync(p); console.log("read"); } catch (e) { console.log(e.code); } }`;
+    const r = spawnSync(process.execPath, [...workerArgs(worker, { kind: "pdf", path: upload, keepChars: 1 }), "-e", probe], { encoding: "utf8", env: {} });
+    expect(r.stdout.trim().split("\n")).toEqual(["read", "read", "ERR_ACCESS_DENIED", "ERR_ACCESS_DENIED", "ERR_ACCESS_DENIED"]);
+  });
+
   it("leaves no temporary files, whether it read the file or not", async () => {
-    const left = () => readdirSync(tmpdir()).filter((f) => f.startsWith("cf-pdf-")).length;
-    const n = left();
+    vi.stubEnv("TMPDIR", mkdtempSync(join(tmpdir(), "cf-own-")));     // other test files read PDFs at the same time
+    const left = () => readdirSync(tmpdir());
     await pdf(packedPdf(draw(1)));
     await pdf(Buffer.from("nope")).catch(() => undefined);
     await readOriginal("application/pdf", [Buffer.alloc(2000)], { ...LIMITS, maxBytes: 1000 }).catch(() => undefined);
-    expect(left()).toBeLessThanOrEqual(n);
+    expect(left()).toEqual([]);
   });
 });
 

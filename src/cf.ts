@@ -25,7 +25,7 @@ import type { Embedder } from "./embeddings/types.js";
 import { type SourceOp, Sources, type SourcesOptions } from "./knowledge/sources.js";
 
 export const SERVER_NAME = "context-federation-poc";
-export const SERVER_VERSION = "0.0.1";
+export const SERVER_VERSION = "0.1.1";
 
 export interface Ctx {
   store: Store;

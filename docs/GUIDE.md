@@ -13,6 +13,9 @@ ctxfed connect claude-code --name "Your name"
 ctxfed doctor
 ```
 
+`ctxfed help` lists the everyday commands and `ctxfed help all` every one; `--help` after a command explains it and
+never runs it.
+
 `connect` registers the MCP server for all your projects (`claude mcp add-json --scope user …`) and adds two hooks
 to `~/.claude/settings.json` (a backup is kept next to it):
 
@@ -28,12 +31,14 @@ ctxfed review
 ctxfed confirm <id>
 ```
 
-`ctxfed doctor` also shows the last 7 days of usage: how often the agent asked for the brief on its own and how
+`ctxfed doctor` ends with "All good" or the one thing to fix first. Right after connecting, "Open Claude Code in this
+folder once" and "run /mcp to sign in" are notes, not problems. It also shows the last 7 days of usage: how often the agent asked for the brief on its own and how
 often the hooks fired.
 
 **Rules in instruction files (experimental).** `ctxfed rules-file --for claude` (or `--for codex`, or
 `--file <path>`) writes your confirmed rules into a generated block in `~/.claude/CLAUDE.md` (or
-`~/.codex/AGENTS.md`), so they load even when an agent doesn't call the server.
+`~/.codex/AGENTS.md`), so they load even when an agent doesn't call the server. Without either, it shows the block and
+writes nothing.
 
 **Your data is portable.** `ctxfed export --out me.cfcontext.json` writes everything you can read (spec §11.1);
 `ctxfed import` brings it into any server. Imports are idempotent and rules arrive unconfirmed.
@@ -213,6 +218,8 @@ ctxfed knowledge list --space acme/engineering
 ctxfed knowledge delete <doc_id>
 ```
 
+These work on the store on this computer (or a server's own store, on the server, with `--db` and `--as`).
+
 In hosted mode, add files on the Knowledge page (pick a space, then Add files), or with the JSON API:
 `PUT /api/v1/knowledge/documents?space=<path>&name=<file name>` with the file as the body, `GET /api/v1/knowledge`
 (`?space=`, `?q=`), `GET` and `DELETE /api/v1/knowledge/documents/<id>`.
@@ -345,7 +352,7 @@ model has an optional slow test: `npm run test:embeddings-real` (needs `onnxrunt
 | `src/secrets.ts` | Secrets guard (§8.3) |
 | `src/mcp.ts` | MCP server: tools, resources, prompts, elicitation |
 | `src/store.ts`, `src/migrations.ts` | SQLite store and versioned migrations |
-| `src/cli.ts`, `src/main.ts`, `src/hooks.ts`, `src/setup.ts` | The `ctxfed` CLI, Claude Code hooks, `connect`, `doctor` |
+| `src/cli.ts`, `src/main.ts`, `src/help.ts`, `src/hooks.ts`, `src/setup.ts` | The `ctxfed` CLI, its table of commands and options, Claude Code hooks, `connect`, `doctor` |
 | `src/skills/` | Shared skills: file rules, hashes, warnings and diffs; the store and review; the sync client and `ctxfed skills` |
 | `src/knowledge/` | Knowledge library: normalisation, chunking, store and sync engine, search tools, sources and their runner, the credential store, GitHub, Linear and Twenty profiles, PDF and HTML readers |
 | `src/library/` | Chat library: readers, redaction, store, imports, handoffs, the collector |

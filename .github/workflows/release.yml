@@ -1,6 +1,16 @@
 name: Release
 # Publishes ctxfed to npm when a version tag (v*) is pushed, with provenance (a signed link from the package to this
 # workflow run and commit). Needs the repository secret NPM_TOKEN: a granular npm token that can publish ctxfed.
+#
+# To do: trusted publishing, so there is no long-lived token to leak (needs an owner of the npm package):
+#   1. npmjs.com, ctxfed, Settings, Trusted publisher: GitHub Actions, organisation Context-Federation, repository
+#      ctxfed, workflow release.yml (add an environment there too if the job gets one).
+#   2. Here: remove the NODE_AUTH_TOKEN env below, and add before the publish step
+#        - run: npm install -g npm@11.5.1        # the first npm that signs in with the workflow's own identity
+#      The job already has id-token: write, which is all it needs, and provenance then comes by itself.
+#   3. After one release that way: delete the NPM_TOKEN secret, revoke the token, and set the package to
+#      "Require two-factor authentication and disallow tokens".
+# And protect v* tags (repository Settings, Rules, a tag ruleset), so only maintainers can start a release.
 on:
   push:
     tags: ["v*"]

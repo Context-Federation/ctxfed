@@ -6,6 +6,30 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `ctxfed --version`, `ctxfed help <command or topic>` and `ctxfed help all`. `ctxfed` on its own shows the everyday
+  commands. Unknown commands and options are named, with the closest one suggested.
+- `npm run app-commands`: runs every command the web app shows with the package npm would publish, in CI and in
+  `npm run regression`.
+- A test that keeps what tool definitions and instructions cost every session within today's size.
+
+### Changed
+- `ctxfed rules-file` on its own shows the block and writes nothing; `--for claude`, `--for codex` or `--file` writes.
+  `ctxfed skills` on its own lists skills instead of syncing.
+- `ctxfed confirm`, `reject` and `end` exit 1 when an id did nothing or none was given.
+- A new store prints no migration lines; an upgrade prints one, with where the copy from before is.
+- `ctxfed doctor` ends with "All good" or the first thing to fix. "Not checked" and "Needs authentication" are notes
+  with the next step, and hooks whose program is gone are reported.
+- Shorter tool descriptions.
+
+### Fixed
+- `--help` and `-h` never run a command. `connect claude-code --help` used to edit Claude Code's settings, and
+  `rules-file --help` wrote `~/.claude/CLAUDE.md`.
+- `ctxfed connect` reads `settings.json` before changing anything or asking for a key, and names the file and line it
+  can't read. It refuses to run through npx, whose temporary folder the hooks would point into.
+- `ctxfed sources add twenty --objects a,b` ignored the list and synced every object. Values with "=" in them, given
+  as `--option=value`, were cut at the second "=".
+
 ## [0.1.1] - 2026-12-17
 
 ### Added

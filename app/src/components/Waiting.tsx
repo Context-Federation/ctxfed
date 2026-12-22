@@ -132,7 +132,7 @@ export function MoveQuestion({ m, act }: { m: MoveAsk; act: Act }) {
       <p className="mt-2 text-sm font-medium">{effect(m)}</p>
       {m.one_way ? <p className="mt-1 text-sm text-graphite">You can't take {one || m.one_way === 1 ? "it" : "them"} back out by yourself.</p> : null}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button variant="primary" aria-describedby={at} disabled={!going} {...on(move, "Moving…")} onClick={() => press(move, () => api.decide(m, "confirm", { except: off }), (r) => { const { moved } = r as { moved?: Moved }; return moved ? result(moved, m, say) : { text: "Nothing moved." }; })} />
+        <Button variant="primary" aria-describedby={at} disabled={!going} {...on(move, "Moving…")} onClick={() => press(move, () => api.decide(m, "confirm", { except: off }), (r) => { const { moved } = r as { moved?: Moved }; return moved ? result(moved, { ...m, path: m.to, name: spaceName(m.to) }, say) : { text: "Nothing moved." }; })} />
         <Button aria-describedby={at} onClick={() => press("Keep", () => api.decide(m, "reject"), `${one ? "It stays" : "They stay"} in ${from.length > 3 ? `${from.length} spaces` : list(from)}.`)}>Keep {one ? "it" : "them"} {from.length === 1 ? `in ${from[0]}` : "where they are"}</Button>
       </div>
     </div>);

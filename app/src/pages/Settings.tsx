@@ -24,8 +24,8 @@ export function Settings({ me }: { me: Me }) {
       </div>
       <div className="mt-6 space-y-6">
         <Rows>
-          {(me.invitations ?? []).map((i) => <Row key={i.space} to="/spaces" title={`Invitation to ${i.space}`}>From {i.invited_by}</Row>)}
-          {sharing(me) ? null : <Row to="/spaces" title="Share with other people">Create a space for a family, a team or a company</Row>}
+          {(me.invitations ?? []).map((i) => <Row key={i.space} to="/spaces" title={`Invitation to ${i.name}`}>From {i.invited_by}</Row>)}
+          {sharing(me) ? null : <Row to="/share" title="Share with other people">Create a space for a family, a team or a company</Row>}
           {me.features.includes("plan") ? <Row to="/billing" title="Billing">Your plan, what you use, and payment</Row> : null}
           {me.features.includes("team") ? <Row to="/team" title="Team">Who has a seat. A seat does not add someone to a space.</Row> : null}
           <Row to="/settings/import" title="Bring things in">From ChatGPT, Claude, Gemini or a file</Row>

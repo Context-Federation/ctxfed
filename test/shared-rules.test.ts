@@ -485,7 +485,7 @@ describe("members, over the web API", () => {
     addMember(cf, "novapay/board", "bob", "reader");
     const { api, close } = await serve(cf);
     try {
-      const list = (await api("sarah", "/spaces")).body.spaces.find((s: { path: string }) => s.path === "novapay");
+      const list = (await api("sarah", "/spaces/novapay/overview")).body;
       // The restricted one Sarah isn't in is not named, here or in the answers.
       expect(list.members.find((m: { user: string }) => m.user === "bob").also_in).toEqual(["novapay/engineering"]);
       const first = await api("sarah", "/spaces/novapay/members/bob", { method: "DELETE" });
@@ -507,8 +507,8 @@ describe("members, over the web API", () => {
     for (const t of ["We may sell.", "Talks start in May."]) await save(conn("mia", ["novapay/board", "~"]), { kind: "fact", text: t, space: "novapay/board" });
     const { api, close } = await serve(cf);
     try {
-      expect((await api("sarah", "/spaces")).body.spaces.find((s: { path: string }) => s.path === "novapay").items).toBe(2);      // the fact and NovaPay itself
-      expect((await api("sarah", "/spaces/novapay?confirm=novapay", { method: "DELETE" })).body.message).toBe("Deleted novapay, with 2 items.");
+      expect((await api("sarah", "/spaces/novapay/overview")).body.counts.records).toBe(2);      // the fact and NovaPay itself
+      expect((await api("sarah", "/spaces/novapay?confirm=novapay", { method: "DELETE" })).body.message).toBe("Deleted novapay.");
     } finally { close(); }
   });
 

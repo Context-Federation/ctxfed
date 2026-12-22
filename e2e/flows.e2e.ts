@@ -445,17 +445,16 @@ test.describe("settings pages", () => {
     const { addMember, createSharedSpace } = await import("../dist/hosted/accounts.js");
     createSharedSpace(world.cf, { path: "novapay/engineering", owner: "sarah" });
     addMember(world.cf, "novapay/engineering", "rob", "editor");
-    await nav(app, "Spaces");
-    await app.getByRole("button", { name: "Remove…" }).first().click();
+    // From the inner space alone he'd keep seeing it through the outer one, so the dialog says that instead.
+    await app.goto(`${world.base}/app/spaces/novapay/engineering#people`);
+    await app.getByRole("button", { name: "Remove…" }).click();
+    await expect(app.getByRole("alertdialog", { name: "Remove Rob Diaz from engineering?" })).toContainText("They still see engineering because they're also in novapay.");
+    await app.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await app.goto(`${world.base}/app/spaces/novapay#people`);
+    await app.getByRole("button", { name: "Remove…" }).click();
     const dialog = app.getByRole("alertdialog", { name: "Remove Rob Diaz from novapay?" });
     await expect(dialog.getByRole("listitem")).toHaveText(["novapay/engineering"]);
     await expect(dialog.getByLabel("Remove from this too")).toBeChecked();
-    // From the inner space alone he'd keep seeing it through the outer one, so the dialog says that instead.
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await app.getByRole("button", { name: "Remove…" }).last().click();
-    await expect(app.getByRole("alertdialog", { name: "Remove Rob Diaz from novapay/engineering?" })).toContainText("They still see novapay/engineering because they're also in novapay.");
-    await app.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
-    await app.getByRole("button", { name: "Remove…" }).first().click();
     await dialog.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(app.getByText("Removed Rob Diaz from novapay, novapay/engineering.")).toBeVisible();
     expect(world.cf.store.members().filter((m) => m.user === "rob")).toEqual([]);

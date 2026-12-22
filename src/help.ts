@@ -111,6 +111,7 @@ const SIGN_IN = `Hosted sign-in (environment):
   CF_OIDC_MICROSOFT_CLIENT_ID / _CLIENT_SECRET       "Continue with Microsoft"
   CF_OIDC_<ID>_ISSUER / _CLIENT_ID / _CLIENT_SECRET / _LABEL   any other OpenID Connect provider
   CF_SIGNUP=off|open|domains:example.com,...         who may create an account by signing in (default off)
+  CF_SPACE_INVITES=on|off|<number>                   an owner's invitation to a space opens an account, up to that many in 30 days
   CF_PASSWORD_LOGIN=0                                hide user + password sign-in`;
 
 const words = (path: string) => path.split(" ");

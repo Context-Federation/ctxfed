@@ -9,12 +9,13 @@ import { CF } from "../cf.js";
 import { CFError, type Connection, type Entity, type Memory } from "../types.js";
 import { isCurrent } from "../util.js";
 import { invitesForUser, spacesForUser } from "./accounts.js";
+import { grantsFor } from "./grants.js";
 import { mountSettingsApi, type SettingsApiOptions } from "./api-settings.js";
 import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
-import { moveSuggestions, STALE_DAYS, setSpaceDescription, spaceOverview, spacesHealth } from "./overview.js";
+import { moveSuggestions, STALE_DAYS, setSpaceDescription, spaceOverview } from "./overview.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountKnowledgeApi } from "./api-knowledge.js";
 import { mountSourcesApi } from "./api-sources.js";
@@ -136,7 +137,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       // For the one next step on Home.
       invitations: invitesForUser(cf, user), last_read: lastRead(user),
       tools: (opts.provider?.listConnections(user) ?? []).length + listHookKeys(cf, user).length,
-      spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
+      spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, name: s.path.startsWith("~") ? s.name : access.called(access.byPath(s.path)!.id), writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
       features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false,
     });
   });
@@ -465,18 +466,13 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   // One space at a glance (the space overview page) and its description (owners).
   router.get("/spaces/:path/overview", (req, res) => {
     try {
-      const stale = Number(req.query.stale_days);
-      res.json(spaceOverview(cf, me(res), String(req.params.path), { staleDays: Number.isFinite(stale) && stale > 0 ? stale : undefined,
-        connections: opts.provider ? (u) => [...opts.provider!.listConnections(u), ...listHookKeys(cf, u).map((k) => ({ granted: k.spaces }))] : undefined }));
+      const o = spaceOverview(cf, me(res), String(req.params.path)), g = grantsFor(cf, me(res));
+      // Whether any of their AI tools gets this space: the page says what those read.
+      res.json({ ...o, tools: toolsOf(me(res)).filter((t) => g.canRead(t.granted, o.space.path)).length });
     } catch (e) {
       if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : 400, e.message, e.code);
       throw e;
     }
-  });
-  // A compact health line per space for the Spaces list: the overview's own figures, counted the same way.
-  router.get("/spaces/health", (req, res) => {
-    const stale = Number(req.query.stale_days);
-    res.json(spacesHealth(cf, me(res), { staleDays: Number.isFinite(stale) && stale > 0 ? stale : undefined }));
   });
   // Personal items that look as if they belong in a shared space, for its owners to pick and move (nothing moves here).
   router.get("/spaces/:path/move-suggestions", (req, res) => {

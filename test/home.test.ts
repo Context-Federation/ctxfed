@@ -232,7 +232,7 @@ describe("Home's data", () => {
     linkIdentity(cf, "nina", { issuer: "https://id.example", subject: "n", email: "nina@example.org", emailVerified: true });
     inviteToSpace(cf, "novapay", "nina@example.org", "editor", "sarah");
     const nina = (await api("nina", "/me")).body;
-    expect(nina.invitations).toEqual([{ space: "novapay", role: "editor", invited_by: "Sarah Chen" }]);
+    expect(nina.invitations).toEqual([{ space: "novapay", name: "novapay", role: "editor", invited_by: "Sarah Chen" }]);
     expect(nina).toMatchObject({ tools: 0, last_read: null, counts: { decisions: 0, documents: 0, chats: 0 } });
     await tool("sarah", { kind: "rule", text: "Never deploy on Fridays." });
     const a = await tool("sarah", { kind: "fact", text: "The launch is in May." }), b = await tool("sarah", { kind: "fact", text: "Ada runs payroll." });

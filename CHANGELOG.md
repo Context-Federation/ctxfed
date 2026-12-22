@@ -49,6 +49,17 @@ All notable changes to this project are listed here. The format follows
 - A chat key belongs to a computer because they were set up together, not because the names match.
 
 ### Added
+- **Share with other people** (`/app/share`): one screen with a name, email addresses and Create, for a family, a team or a
+  company. The space keeps the name as typed (Apollo Labs) beside its short name (`apollo-labs`). `POST /api/v1/spaces` takes
+  `slug`, `areas` and `invite`, and makes all of it or nothing; a taken name comes with a free `suggestion`. It replaces the
+  company set-up in three steps, whose address leads here.
+- A space whose name could be mistaken for another one is shown with its short name, NovaPay (novapay-2), wherever you choose or
+  join a space; the app's own words (Personal, Only you) can't be a space's name.
+- **Copy invitation**: the text to send someone, with the space's name and where to sign in. The server still sends no email.
+- **An invitation to a shared space can open an account.** Where sign-up is off, a waiting invitation from an owner now lets
+  that verified address in, up to 20 new accounts per owner in 30 days, counting whom those people invite in turn. An invitation
+  older than 30 days, or for an address that has an account, opens none. **This is on after the upgrade**: set
+  `CF_SPACE_INVITES=off` (`invitesOpenAccounts: false`) to keep new accounts to Admin's invites, or a number to change the limit.
 - **Move in one go, with Undo** in the web app: from the edit panel, Context's Select and a space's page. The sheet says
   first who will see it, which rules wait for an owner, which AI tools stop seeing it and what stays; one tap moves.
   `POST /api/v1/move/preview`, and `confirm` with `seen` on `POST /api/v1/bulk`: bound to what was shown, only for the
@@ -81,6 +92,12 @@ All notable changes to this project are listed here. The format follows
   value that came with it, and is refused with 409 (`changed`) when it changed since. New: action `undo`, which takes
   an acceptance back. `GET /review` groups moves by what was asked. `GET /brief` also returns `sections`. `GET /me` has
   `invitations`, `last_read`, `tools` and `counts.decisions`, and no longer `onboarding`.
+- **A space's page fits on a screen**: who is in it, one line when something needs you, where things stand, what it knows, and
+  rows only for what exists. Inviting, roles, leaving and deleting moved there from Spaces, which is now a plain list with
+  spaces inside indented. Figures, gaps, the six-step checklist and the empty boxes are gone; new owners get three first steps,
+  done on the page. The page of your own space leads to Context.
+- `GET /api/v1/spaces/<path>/overview` and `GET /api/v1/spaces` answer what these pages show; `GET /api/v1/spaces/health` and
+  `?stale_days=` are removed.
 - Connecting a tool: one list of steps for Claude, ChatGPT, Claude Code, Codex, Cursor and others, on a page that notices by
   itself when the tool is connected and has read your context. "I've added it", "Skip" and
   `POST /api/v1/connections/:id/setup` are gone. Claude Code and keeping its chats are one set-up with one command.

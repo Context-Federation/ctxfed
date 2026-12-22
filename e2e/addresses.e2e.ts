@@ -9,7 +9,7 @@ const OLD: [from: string, heading: string | RegExp, at?: RegExp][] = [
   ["/app/review", "Needs you"], ["/app/skills", "Skills"],
   ["/app/chats", "Chats"], ["/app/knowledge", "Documents"], ["/app/knowledge?space=novapay", "Documents"],
   ["/app/connections", "AI tools"], ["/app/connections#claude-code", "AI tools"], ["/app/connections#claude", "AI tools"], ["/app/connections#add", "AI tools"],
-  ["/app/spaces", "Spaces"], ["/app/spaces/novapay", "novapay"], ["/app/spaces/~", "Context", /\/context\?space=(~|%7E)$/], ["/app/setup/company", /company/i],
+  ["/app/spaces", "Spaces"], ["/app/spaces/novapay", "novapay"], ["/app/spaces/~", "Context", /\/context\?space=(~|%7E)$/], ["/app/setup/company", /Share/, /\/share$/],
   ["/app/settings", "Settings"], ["/app/settings#import", "Bring things in", /\/settings\/import$/], ["/app/settings#files", "Bring things in", /\/settings\/import#files$/],
   ["/app/settings#delete", "Delete account", /\/settings\/delete$/], ["/app/settings#plan", "Billing", /\/billing$/],
   ["/app/billing", "Billing"], ["/app/billing?upgraded=1", "Billing"], ["/app/team", "Team"], ["/app/admin", "Admin"],

@@ -1,12 +1,13 @@
-import { ChevronRight, FileText, History, Import, ListChecks, MessagesSquare, Network, Plus, ScrollText, Search, SlidersHorizontal, X } from "lucide-react";
+import { ChevronRight, Ellipsis, FileText, History, Import, ListChecks, MessagesSquare, Network, Plus, ScrollText, Search, SlidersHorizontal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, KINDS, kindName, type EntityItem, type Me, type MemoryItem } from "../api";
 import { Editor } from "../components/Editor";
 import { sharing } from "../components/Layout";
+import { ActionMenu, type MenuItem } from "../components/ActionMenu";
 import { DockBar, useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
-import { ActionMenu, ContextTabs, type MenuItem } from "../components/Nav";
+import { ContextTabs } from "../components/Nav";
 import { Button, day, inputCls, KindMark, LoadError, plural, Sheet, spaceName } from "../components/ui";
 
 const TYPE: Record<string, string> = { you: "You", person: "Person", organization: "Organisation", project: "Project", repo: "Repository",
@@ -20,7 +21,10 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const q = params.get("q") ?? "", kind = params.get("kind") ?? "", space = params.get("space") ?? "", about = params.get("about") ?? "", old = params.get("old") ?? "";
   const [data, setData] = useState<{ memories: MemoryItem[]; entities: EntityItem[] } | null>(null);
   const [failed, setFailed] = useState("");
-  const { setNotice } = useMessages();
+  const { setNotice, say } = useMessages(), navigate = useNavigate();
+  // Opened from a shared space's page to add something there: that is where it is saved, and where they go back to.
+  const [into, setInto] = useState(params.get("add") && me.spaces.some((s) => s.path === space && s.writable) ? space : "~");
+  const back = () => { setEditing(null); if (!into.startsWith("~")) navigate(`/spaces/${into}`, { replace: true }); else setInto("~"); };
   const [editing, setEditing] = useState<MemoryItem | "new" | null>(params.get("add") ? "new" : null);
   const [search, setSearch] = useState(q);
   // Selecting many items to move or tag at once (spec §5.4.4.1).
@@ -47,7 +51,10 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   // Saving makes a new version: the focus goes to its row, once the list shows it.
   const saved = useRef("");
   useLayoutEffect(() => { const row = saved.current && document.getElementById(`m-${saved.current}`); if (row) { saved.current = ""; row.focus({ preventScroll: true }); } }, [data]);
-  const done = (msg: string, id?: string) => { saved.current = id ?? ""; setNotice(msg); setEditing(null); load(); onChange(); };
+  const done = (msg: string, id?: string, where = "~") => {
+    if (!into.startsWith("~") && editing === "new") { back(); say({ text: msg, link: { to: `/context?space=${encodeURIComponent(where)}`, label: "See it" } }); onChange(); return; }
+    saved.current = id ?? ""; setNotice(msg); setEditing(null); load(); onChange();
+  };
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const n = new Set(cur); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; });
   // The button that was pressed is gone: the focus goes to the one that took its place.
   const top = useRef<HTMLDivElement>(null), chips = useRef<HTMLDivElement>(null), was = useRef(false);
@@ -97,7 +104,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
         <h1 className="text-[28px] font-semibold tracking-tight">Context</h1>
         <div ref={top} className="flex shrink-0 gap-2">
           {selecting ? <Button key="done" onClick={stopSelecting}>Done</Button> : <>
-            <Button variant="primary" onClick={() => setEditing("new")}><Plus size={16} aria-hidden />Add</Button><ActionMenu label="More" items={more} /></>}
+            <Button variant="primary" onClick={() => setEditing("new")}><Plus size={16} aria-hidden />Add</Button><div className="relative"><ActionMenu label="More" icon={<Ellipsis size={16} aria-hidden />} items={more} /></div></>}
         </div>
       </div>
       <ContextTabs me={me} on="memories" />
@@ -193,7 +200,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
         all={data.memories.filter((m) => m.writable).map((m) => m.id)} onAll={(ids) => pick(ids, true)} onClear={() => setSelected(new Set())}
         onMove={() => setMoving([...selected])} onDone={(msg) => { setNotice(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
 
-      <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} onClose={() => setEditing(null)} onDone={done} onMove={(id) => setMoving([id])} />
+      <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} defaultSpace={into} onClose={editing === "new" ? back : () => setEditing(null)} onDone={done} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => { setEditing(null); stopSelecting(); }} />
     </div>
   );

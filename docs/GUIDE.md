@@ -78,38 +78,32 @@ one) and Settings.
 Someone who shares nothing sees no roles, members or space pickers. Addresses from before (`/app/review`,
 `/app/connections#claude-code`, `/app/settings#import`, …) keep working.
 
-### Space overview
+### A space's page
 
-Each space has an overview page (`/app/spaces/<path>`, from Spaces): one space at a
-glance instead of one view of everything. It shows the description (owners edit it), members and roles, four
-figures (freshness, gaps, review, library), where things stand (the same status, next-step and decision lines the
-space-focused brief gives agents, with statuses older than 30 days flagged), what the space knows about grouped by
-type with when each group was last updated, gaps (statuses older than 30 days, projects without a status, things
-without a description or a link, each a list), knowledge (documents, newest documents and, for editors and owners,
-sources with their sync state and last error), what waits for your review, shared skills, the map limited to the space
-(`/app/map?space=<path>`, with neighbours one link away in other spaces drawn faded) and recent changes
-(`/app/timeline?space=<path>`).
+Each shared space has one page (`/app/spaces/<path>`, from Spaces or Home), with only what is there:
+who is in it, one line when something needs you, where things stand (statuses, next steps and decisions; statuses older than
+30 days say **Needs an update**), what it knows (people and projects), then rows for documents, skills and spaces inside it,
+and **What AI tools read about** it. A source that stopped working is a line in red. Your own space has no such page: its
+address opens Context filtered to Personal.
 
-Everything counts only what you can read: the space and the sub-spaces you can read. A restricted sub-space you
+- **People**: tap the row to see everyone and what they can do. Owners invite by email there, change what someone can do
+  (**Can read**, **Can add and edit**, **Owner**; more when the space around it gives them more), remove people, and copy or cancel a waiting invitation. Nobody else sees
+  email addresses or invitations.
+- **Add**: a memory, documents, or things you already have in Personal (ticked by you, then the Move sheet says who will
+  see them). Never suggested: things already waiting to move, you and memories mainly about you, and your family.
+- **More**: the description (owners; AI tools read it when they choose where to save), map, history, a new space inside it,
+  leave and delete (its name typed out).
+
+For its first two weeks an owner also sees three first steps, each done on the page: move in what you already know, invite
+people, let your AI tools use it.
+
+Everything counts only what you can read: the space and the spaces inside it that you can read. A restricted one you
 aren't a member of isn't counted, listed or named. Readers don't see sources, as on the Documents page.
 
-Shared spaces also get a short checklist, ticked from what is really there: describe the space, invite people, bring
-in documents (a source or uploads), draft memories from them (a source set to draft where the server drafts, or the
-`propose_from_knowledge` prompt in your own AI tool), review the first proposals, and connect an AI tool that can see
-the space. Each person can hide it. When a product's plan doesn't include the knowledge library, those steps and the
-Knowledge section say so instead of failing.
-
-Owners of a new shared space also see **Move what you already have**: things in their personal space that look as if
-they belong there (named like the space or its parent, linked to such a thing, saved about one of them, or found by a
-search on the space's name). Nothing is ticked or moved on its own: the owner ticks things, sees who will be able to
-read them and moves them in one go. Never suggested: things already waiting to move, you and memories mainly about
-you, and your family with what is saved about them.
-
-JSON API: `GET /api/v1/spaces/<path>/overview` (`?stale_days=` changes the 30 days), `PATCH /api/v1/spaces/<path>`
-with `{ "description": "…" }` (owners, up to 200 characters), `GET /api/v1/graph?space=<path>`,
-`GET /api/v1/spaces/health` (one line per space: freshness, gaps, what waits for you and documents, counted like the
-overview) and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with a slash are URL-encoded
-(`novapay%2Fengineering`).
+JSON API: `GET /api/v1/spaces` (each space with its people, invitations and what needs you, and `no_more`: why you can't make
+another one), `GET /api/v1/spaces/<path>/overview`, `PATCH /api/v1/spaces/<path>` with `{ "description": "…" }` (owners, up to
+200 characters), `GET /api/v1/graph?space=<path>` and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with a slash
+are URL-encoded (`novapay%2Fengineering`).
 
 ### Moving things to another space
 
@@ -145,23 +139,24 @@ web app.
 
 The policy is in `src/policy.ts`; the rules behind it are in the spec, §4.7.4 and §8.1.
 
-### Set up your company
+### Share with other people
 
-**Set up your company** (on Spaces, and offered to anyone without a shared space yet) makes a company's spaces in
-three short steps: the company's name (its space name is suggested from it), the spaces inside it (suggested:
-`<company>/engineering`, `<company>/go-to-market` and, off by default, a restricted `<company>/leadership`; each with
-an editable description, untick any, add others), and invites per space with a role. It then opens the company
-space's overview and its checklist. Everyone in the company space also sees the spaces inside it, except restricted
-ones, which only the people added to them see. If something fails part-way (a taken name, a plan limit), it says
-where it stopped and Try again carries on from there.
+**New space** (`/app/share`) is one screen: a name, the email addresses of who should be in it, and Create. The name can be
+anything; AI tools and links use a short name made from it (Apollo Labs becomes `apollo-labs`), which you can change before
+you create it, not after. When a name could be mistaken for another space's, the app shows the short name with it: NovaPay
+(novapay-2). Words the app uses itself (Personal, Only you, Everything) can't be a name. Separate areas inside it (engineering, go-to-market, and leadership for only the people you add) are
+there if you open them, and off. Either all of it is made or nothing is.
 
-It uses the same calls as the Spaces page: `POST /api/v1/spaces` with `{ "name", "description" }` makes a top-level
-space (a product's `beforeCreateSpace` may refuse it), and with `"parent": "<path>"` (owners of the parent) and
-optionally `"restricted": true` a space inside another; `POST /api/v1/spaces/<path>/invites` invites. Owners of a
-space own the spaces inside it that aren't restricted, so they can invite to them too.
+The server sends no email: **Copy invitation** gives you the text to send, with the space's name and where to sign in and
+nothing about what is in it. The person signs in with that address and presses Join. While `CF_SIGNUP=off`, a waiting
+invitation from an owner also lets that verified address open an account, for 30 days after it was written (`CF_SPACE_INVITES`,
+below). Whom those new people invite in turn counts towards the same owner's number.
 
-The Spaces list shows a health line under each space (how many active projects have a current status, gaps, what
-waits for your review, documents), each linking to that part of the overview.
+JSON API: `POST /api/v1/spaces` with `{ "name", "slug"?, "description"?, "areas"?: [{ "name", "slug"?, "description"?, "restricted"? }],
+"invite"?: ["ana@example.com"] }`, all in one transaction. With `"parent": "<path>"` (its owners) it goes inside another space, and
+`"restricted": true` keeps the parent's members out. A taken short name answers 400 with `error: "taken"` and a free
+`suggestion`; a name, short name or address that can't be used says which with `field`. A product's `beforeCreateSpace` may refuse a new top-level space; its message is shown when the screen opens.
+`POST /api/v1/spaces/<path>/invites` invites one more person.
 
 **Protocol details**
 
@@ -193,13 +188,16 @@ CF_OIDC_GOOGLE_CLIENT_ID=…  CF_OIDC_GOOGLE_CLIENT_SECRET=…        # "Continu
 CF_OIDC_MICROSOFT_CLIENT_ID=…  CF_OIDC_MICROSOFT_CLIENT_SECRET=…  # "Continue with Microsoft" (any tenant)
 CF_OIDC_OKTA_ISSUER=https://acme.okta.com  CF_OIDC_OKTA_CLIENT_ID=…  CF_OIDC_OKTA_CLIENT_SECRET=…  CF_OIDC_OKTA_LABEL="Acme SSO"
 CF_SIGNUP=off                 # off (default): invited people only | open: anyone | domains:example.com: verified emails there
+CF_SPACE_INVITES=20           # an owner's invitation to a space opens an account: on, off, or how many per owner in 30 days (default: 20 while CF_SIGNUP=off, else off)
 CF_ADMIN_EMAILS=you@example.com
 CF_TRUST_PROXY=1              # the number of reverse proxies in front (default: none)
 CF_PASSWORD_LOGIN=0           # optional: providers only
 ```
 
 Who gets in, in order: someone who signed in before (matched on the provider's subject, never on email), then an
-invite (verified email only, used once), then sign-up if `CF_SIGNUP` allows it. Authorization code with PKCE,
+invite (verified email only, used once), then sign-up if `CF_SIGNUP` allows it, then a waiting invitation to a shared space
+(verified email only, no older than 30 days, within the owner's `CF_SPACE_INVITES`, and not for an address that has an account
+already; they still choose whether to join). Authorization code with PKCE,
 `state` tied to a browser cookie, `nonce`; the ID token is checked for issuer, audience and expiry. Only
 provider-verified emails are ever used.
 

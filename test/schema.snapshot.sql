@@ -2,6 +2,7 @@ CREATE INDEX activity_daily_user ON activity_daily (user);
 CREATE INDEX hook_keys_user ON hook_keys (user);
 CREATE INDEX identities_email ON identities (email);
 CREATE INDEX identities_user ON identities (user);
+CREATE INDEX invited_signups_by ON invited_signups (invited_by, created_at);
 CREATE INDEX kn_chunks_hash ON kn_chunks (doc, hash);
 CREATE INDEX kn_chunks_space ON kn_chunks (space);
 CREATE INDEX kn_credentials_source ON kn_credentials (source);
@@ -31,6 +32,7 @@ CREATE TABLE emb_chunks (id INTEGER PRIMARY KEY, model TEXT NOT NULL, vec BLOB N
 CREATE TABLE emb_records (id TEXT PRIMARY KEY, model TEXT NOT NULL, hash TEXT NOT NULL, updated TEXT NOT NULL, vec BLOB NOT NULL);
 CREATE TABLE hook_keys (id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, user TEXT NOT NULL, label TEXT NOT NULL, created_at TEXT NOT NULL, last_used TEXT, spaces TEXT NOT NULL DEFAULT '["~"]');
 CREATE TABLE identities (issuer TEXT NOT NULL, subject TEXT NOT NULL, user TEXT NOT NULL, email TEXT, created_at TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (issuer, subject));
+CREATE TABLE invited_signups (user TEXT PRIMARY KEY, invited_by TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE invites (email TEXT PRIMARY KEY, user TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE kn_chunks (id INTEGER PRIMARY KEY, doc TEXT NOT NULL, space TEXT NOT NULL, n INTEGER NOT NULL, hash TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, tokens INTEGER NOT NULL, heading_path TEXT NOT NULL, heading TEXT NOT NULL, text TEXT NOT NULL, UNIQUE (doc, n));
 CREATE TABLE kn_credentials (id TEXT PRIMARY KEY, source TEXT NOT NULL, owner_user TEXT NOT NULL, iv BLOB NOT NULL, tag BLOB NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL);

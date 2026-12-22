@@ -12,7 +12,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { createOAuthMetadata, getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { CF } from "../cf.js";
 import { buildServer } from "../mcp.js";
-import { addUser, checkPassword, takeInvite } from "./accounts.js";
+import { addUser, checkPassword, countInvitedSignup, invitedSignup, takeInvite } from "./accounts.js";
 import { grantsFor } from "./grants.js";
 import { lockMessage, PasswordGuard, type PasswordGuardOptions } from "./password-guard.js";
 import { CFOAuthProvider, type PendingAuthorization, txnFromBrowser } from "./oauth.js";
@@ -44,8 +44,12 @@ export interface HostedOptions {
   signup?: SignupPolicy;
   /** Lets someone sign up when the policy alone wouldn't, e.g. a product's invite list. Only asked for verified emails. */
   allowSignup?: (identity: Identity) => boolean | Promise<boolean>;
-  /** A brake on open sign-up: at most this many new accounts per day (UTC) through the sign-up policy (default 100). Invites don't count. */
+  /** A brake on open sign-up: at most this many new accounts per day (UTC) through the sign-up policy or an invitation to a space (default 100). Accounts an admin made don't count. */
   maxSignupsPerDay?: number;
+  /** Whether an invitation to a shared space also opens an account, for the invited address once its provider verified it,
+   *  while the invitation waits and its sender owns the space. `perOwner`: accounts one owner's invitations open in 30 days
+   *  (default 20). On unless said otherwise when `signup` is "off", where people come by invitation only. */
+  invitesOpenAccounts?: boolean | { perOwner: number };
   /** What a person without an account sees after signing in with a provider (default: a short refusal). */
   noAccountMessage?: string;
   /** The server's terms and privacy policy (absolute URLs), linked on the sign-in pages. */
@@ -90,7 +94,10 @@ export interface HostedOptions {
   allowInsecureIssuer?: boolean;
 }
 
-class SignupCapped extends Error {}
+/** No account now, and why, in words for the person. */
+class SignupRefused extends Error {
+  constructor(message = "We're letting a limited number of people in each day, and today's places are taken. Please try again tomorrow.", readonly status = 429) { super(message); }
+}
 
 /** A path with ids and other variable parts masked, so logs and counters group by route. */
 export function routeName(path: string): string {
@@ -312,10 +319,9 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
         return;
       }
       const noAccount = opts.noAccountMessage ?? (`There is no account for ${result.identity.email ?? "this account"} on this server. Ask its admin for an invite.`);
-      const capped = "We're letting a limited number of people in each day, and today's places are taken. Please try again tomorrow.";
       if ("returnTo" in result.target) {
         let user: string | undefined;
-        try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupCapped)) throw e; res.status(429).type("html").send(webLogin(result.target.returnTo, capped)); return; }
+        try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupRefused)) throw e; res.status(e.status).type("html").send(webLogin(result.target.returnTo, e.message)); return; }
         if (!user) { res.status(403).type("html").send(webLogin(result.target.returnTo, noAccount)); return; }
         sessions.start(res, user);
         res.redirect(302, result.target.returnTo);
@@ -324,7 +330,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
       const txn = browserTxn(req, result.target.txn);
       if (!txn) { res.status(400).type("html").send(expired); return; }
       let user: string | undefined;
-      try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupCapped)) throw e; res.status(429).type("html").send(login(txn, capped)); return; }
+      try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupRefused)) throw e; res.status(e.status).type("html").send(login(txn, e.message)); return; }
       if (!user) { res.status(403).type("html").send(login(txn, noAccount)); return; }
       txn.user = user; txn.signed_in = true;
       provider.saveTxn(txn);
@@ -333,7 +339,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     });
   }
 
-  /** Existing link, then a matching invite (verified email only), then sign-up if the policy allows it. Space invites wait on /spaces. */
+  /** Existing link, then a matching invite (verified email only), then sign-up if the policy, the product or an invitation to a space allows it. Joining that space stays their choice. */
   async function resolveUser(id: Identity): Promise<string | undefined> {
     const user = await findOrCreateUser(id);
     if (user) {
@@ -341,6 +347,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     }
     return user;
   }
+  const invites = (opts.invitesOpenAccounts ?? (opts.signup ?? "off") === "off") && { perOwner: 20, ...(typeof opts.invitesOpenAccounts === "object" ? opts.invitesOpenAccounts : {}) };
   const signupsToday = () => (cf.store.db.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM metrics_hourly WHERE kind = 'signup' AND hour >= ?")
     .get(`${new Date().toISOString().slice(0, 10)}T00:00`) as { n: number }).n;
   async function findOrCreateUser(id: Identity): Promise<string | undefined> {
@@ -350,16 +357,25 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     if (invited && cf.store.user(invited)) return invited;
     const byPolicy = signupAllowed(opts.signup ?? "off", id);
     const allowed = byPolicy || (!!id.email && id.emailVerified && !!(await opts.allowSignup?.(id)));
-    if (!allowed) { log("INFO", "sign-in refused: no account", { event: "signin_refused", issuer: id.issuer }); return undefined; }
-    if (byPolicy && signupsToday() >= (opts.maxSignupsPerDay ?? 100)) {
+    // Someone invited to a space may come in to join it.
+    const byInvite = allowed || !invites || !id.email || !id.emailVerified ? undefined : invitedSignup(cf, id.email, invites.perOwner);
+    if (byInvite === "full") {
+      log("WARNING", "sign-up refused: this owner's invitations opened their share of accounts", { event: "signup_invites_full", issuer: id.issuer });
+      throw new SignupRefused("You're invited, but the person who invited you has brought in as many new people as this server allows for now. Ask them to talk to its admin, or try again in a few weeks.");
+    }
+    if (byInvite === "known") throw new SignupRefused("You already have an account here with this address. Sign in the way you did before, and the invitation is waiting there.", 403);
+    if (byInvite === "old") throw new SignupRefused("Your invitation is more than 30 days old, so it no longer opens an account. Ask the person who invited you to invite you again.", 403);
+    if (!allowed && !byInvite) { log("INFO", "sign-in refused: no account", { event: "signin_refused", issuer: id.issuer }); return undefined; }
+    if ((byPolicy || byInvite) && signupsToday() >= (opts.maxSignupsPerDay ?? 100)) {
       log("WARNING", "sign-up refused: daily cap reached", { event: "signup_capped", issuer: id.issuer });
-      throw new SignupCapped();
+      throw new SignupRefused();
     }
     const user = newUserId();
     addUser(cf, user, id.name ?? id.email ?? user);
+    if (byInvite) countInvitedSignup(cf, user, byInvite.by);
     linkIdentity(cf, user, id);
+    count(cf.store.db, "signup", id.issuer);            // before anything that takes time: the next one must see it
     await opts.onSignup?.(user, id);
-    count(cf.store.db, "signup", id.issuer);
     log("INFO", "sign-up", { event: "signup", user, issuer: id.issuer });
     return user;
   }

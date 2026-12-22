@@ -44,8 +44,9 @@ Caddy gets a Let's Encrypt certificate on the first request. Open `https://<your
 
 ### Inviting people
 
-Admin → Invites: add the email they'll sign in with, then send them your server's address. Or let people in
-without invites: `CF_SIGNUP=open` (anyone who can reach the server) or `CF_SIGNUP=domains:example.com`.
+Admin → Invites: add the email they'll sign in with, then send them your server's address. Anyone who owns a shared space can
+also invite people to it: that lets them open an account too, for 30 days after the invitation and up to 20 per owner in 30 days,
+counting whom those people invite in turn (`CF_SPACE_INVITES=off` stops it, a number changes it). Or let people in without invites: `CF_SIGNUP=open` (anyone who can reach the server) or `CF_SIGNUP=domains:example.com`.
 
 ### Connecting AI tools
 
@@ -68,6 +69,7 @@ cache that gets cleared (`connect` refuses to run from there).
 | `CF_DOMAIN` | | The public domain (compose sets `CF_BASE_URL=https://$CF_DOMAIN`) |
 | `CF_ADMIN_EMAILS` | | Comma-separated emails that may sign up and see Admin |
 | `CF_SIGNUP` | `off` | `off` (invites only), `open`, or `domains:a.com,b.com` |
+| `CF_SPACE_INVITES` | `20` while `CF_SIGNUP=off`, else `off` | Whether an owner's invitation to a shared space also opens an account: `on`, `off`, or how many per owner in 30 days |
 | `CF_PASSWORD_LOGIN` | `1` | `0` turns off username + password sign-in |
 | `CF_OIDC_GOOGLE_CLIENT_ID` / `_SECRET` | | "Continue with Google" |
 | `CF_OIDC_MICROSOFT_CLIENT_ID` / `_SECRET` | | "Continue with Microsoft" |

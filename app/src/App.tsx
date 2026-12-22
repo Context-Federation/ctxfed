@@ -4,7 +4,7 @@ import { api, type ApiError, type Me } from "./api";
 import { Layout } from "./components/Layout";
 import { MessagesProvider } from "./components/Messages";
 import { useGivesBack } from "./components/focus";
-import { Button, LoadError } from "./components/ui";
+import { Button, LoadError, nameSpaces } from "./components/ui";
 import { Context } from "./pages/Context";
 import { Home } from "./pages/Home";
 import { Review } from "./pages/Review";
@@ -16,7 +16,7 @@ import { Connections } from "./pages/Connections";
 import { BringIn, DeleteAccount, Settings } from "./pages/Settings";
 import { Spaces } from "./pages/Spaces";
 import { SpaceOverviewPage } from "./pages/SpaceOverview";
-import { CompanySetup } from "./pages/CompanySetup";
+import { Share } from "./pages/Share";
 import { Admin } from "./pages/Admin";
 import { SkillPage, SkillReviewPage, Skills } from "./pages/Skills";
 import { Knowledge } from "./pages/Knowledge";
@@ -29,7 +29,7 @@ const MapMissing = () => <div className="mx-auto max-w-[880px] px-4 py-10"><h1 c
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
-  const refresh = useCallback(() => { api.me().then((m) => { setMe(m); setError(null); }, (e: ApiError) => setError(e)); }, []);
+  const refresh = useCallback(() => { api.me().then((m) => { nameSpaces(m.spaces); setMe(m); setError(null); }, (e: ApiError) => setError(e)); }, []);
   useEffect(refresh, [refresh]);
   // Only when there is nothing to show yet: losing the connection later never takes the page away.
   if (error && !me) return <NoStart error={error} retry={refresh} />;
@@ -52,8 +52,9 @@ export function App() {
           <Route path="/skills/:id" element={<SkillPage />} />
           <Route path="/skills/:id/versions/:version" element={<SkillReviewPage onChange={refresh} />} />
           <Route path="/connections" element={<Connections me={me} onChange={refresh} />} />
-          <Route path="/spaces" element={<Spaces onChange={refresh} />} />
-          <Route path="/setup/company" element={<CompanySetup me={me} onChange={refresh} />} />
+          <Route path="/spaces" element={<Spaces me={me} onChange={refresh} />} />
+          <Route path="/share" element={<Share me={me} onChange={refresh} />} />
+          <Route path="/setup/company" element={<Navigate to="/share" replace />} />
           {/* A space path can have slashes (novapay/engineering): the rest of the URL is the path. */}
           <Route path="/spaces/*" element={<Space me={me} onChange={refresh} />} />
           <Route path="/settings" element={<Settings me={me} />} />

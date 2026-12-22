@@ -9,8 +9,8 @@ export interface Me { user: string; label: string; email: string | null; csrf: s
   documents_in?: string | null;
   /** The newest moment an AI tool read this person's context, and how many are connected. */
   last_read?: { name: string; at: string } | null; tools?: number;
-  spaces: { path: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean }
-export interface Invitation { space: string; role: "owner" | "editor" | "reader"; invited_by: string }
+  spaces: { path: string; name?: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean }
+export interface Invitation { space: string; name: string; role: "owner" | "editor" | "reader"; invited_by: string }
 export interface MemoryItem { id: string; kind: Kind; text: string; detail: string | null; space: string; state: "proposed" | "confirmed";
   writable: boolean; about: { id: string; label: string; me: boolean }[]; from: string; created_at: string; updated_at: string;
   /** Not in force yet: whether this person can accept it. */
@@ -29,7 +29,7 @@ export interface MoveAsk { id: string; to: string; by: string | null; more: Peop
 /** What moving some things to each space would mean (POST /move/preview, src/hosted/moving.ts); `seen` goes back with the move. */
 export interface People { count: number; names: string[] }
 export interface Stay { id: string; text: string; why: string }
-export interface MoveSpace { path: string; moves: number; here: number; memories: number; memories_here: number; subjects: string[]; sees: People; more: People; fewer: People; writers: People; invited: number;
+export interface MoveSpace { path: string; name: string; moves: number; here: number; memories: number; memories_here: number; subjects: string[]; sees: People; more: People; fewer: People; writers: People; invited: number;
   rules: { in_force: number; wait: number; owners: string[]; yours: boolean }; tools_lose: string[]; one_way: number; stay: number; stays: Stay[]; seen: string }
 export interface MoveOffer { ids: string[]; what: "subject" | "memories"; label: string; type: string; texts: string[]; ticked: boolean }
 export interface MoveThing { id: string; what: "memory" | "subject" | "link"; text: string; detail: string | null; aliases: string[]; saved: { name: string; value: string }[] }
@@ -187,12 +187,16 @@ export const kindName = (k: string) => KINDS.find((x) => x.id === k)?.one ?? k;
 export interface Connection { id: string; name: string; site: string; granted: string[]; saves_to: string | null; since: string; family: "claude" | "claude-code" | "chatgpt" | "codex" | "cursor" | "other";
   last_read: string | null; last_save: string | null; untracked: boolean }
 /** A space a tool can be given. `comes_with`: the spaces that bring it along; a restricted one is never brought along. */
-export interface ToolSpace { path: string; description: string; writable: boolean; restricted: boolean; comes_with: string[];
+export interface ToolSpace { path: string; /** In words. */ name: string; description: string; writable: boolean; restricted: boolean; comes_with: string[];
   /** Someone else is in it: they see what is saved there, and may have written rules. */
   others: boolean }
 export interface ConnectionsData { mcpUrl: string; useLine: string; spaces: ToolSpace[]; connections: Connection[] }
-export interface SpaceInfo { path: string; description: string; personal: boolean; restricted: boolean; writable: boolean; role: string; inherited: boolean;
-  members?: { user: string; label: string; role: string; email: string | null; you: boolean; also_in: string[]; through?: string | null }[]; invites?: { email: string; role: string }[]; items?: number }
+/** A row of the Spaces page (GET /spaces). `people`: the others in it, the first three by name. */
+export interface SpaceInfo { path: string; name: string; description: string; personal: boolean; restricted: boolean; writable: boolean; role: SpaceRole; inherited: boolean;
+  people: { count: number; names: string[] }; invited: number; needs_you: number }
+/** `no_more`: why this person can't make another shared space (a plan's limit), in words for them. */
+export interface SpacesData { spaces: SpaceInfo[]; invitations: { space: string; name: string; role: SpaceRole; invited_by: string }[]; no_more: string | null }
+export type SpaceRole = "reader" | "editor" | "owner";
 export interface HookKey { id: string; label: string; created_at: string; last_used: string | null; spaces: string[] }
 export interface PlanInfo { plan: { id: string; label: string; price?: string; commercialUse: boolean }; status: string; usage: { label: string; used: number; max: number | null; unit?: string }[];
   plans?: { id: string; label: string; price: string; features: string[]; current: boolean; purchasable: boolean }[];
@@ -208,38 +212,26 @@ export interface HealthData { hours: { hour: string; requests: number; errors: n
   routes: { name: string; count: number; errors: number; avg_ms: number; max_ms: number }[]; tools: HealthData["routes"];
   signins: number; signups: number; schema: Record<string, number>; uptime_s: number; node: string }
 
-export interface OverviewEntity { id: string; label: string; type: string; space: string; updated_at: string }
-export interface OverviewSource { id: string; kind: string; name: string; summary: string; space: string; state: "active" | "paused" | "error" | "disabled"; running: boolean;
-  documents: number; last_ok_at: string | null; last_run: { finished_at: string; outcome: "ok" | "partial" | "failed"; errors: { code: string; message: string }[] } | null;
-  propose: "off" | "manual" | "on_change"; current: boolean }
+/** Something that brings documents into a space. `current`: its last sync worked and is recent enough. */
+export interface OverviewSource { id: string; name: string; space: string; state: "active" | "paused" | "error" | "disabled"; running: boolean; current: boolean; last_ok_at: string | null;
+  last_run: { finished_at: string; outcome: "ok" | "partial" | "failed"; errors: { code: string; message: string }[] } | null }
 export interface TimelineEvent { at: string; type: "added" | "changed" | "ended";
   record: { kind: "memory" | "entity" | "link"; id: string; text: string; type: string; space: string; about?: string }; by: string; replaces?: { id: string; text: string } }
-export type ChecklistStep = { id: "describe" | "invite" | "knowledge" | "drafting" | "review" | "tools"; done: boolean; available: boolean };
+/** Someone in a space. `role`: what they can do, wherever it comes from; `direct`: what was set here, which can be less. `through`: the space around it that lets them in as well. Email and `also_in` (spaces inside where they have a place of their own): owners only. */
+export interface SpaceMember { user: string; label: string; role: SpaceRole; direct: SpaceRole | null; you: boolean; inherited: boolean; through: { name: string; role: SpaceRole } | null; email?: string | null; also_in?: string[] }
+/** `parent`: the path of the space around it, when they can see that; `outer`: what it is called. `tools`: how many of their AI tools read this space. */
 export interface SpaceOverview {
-  space: { path: string; name: string; description: string; personal: boolean; restricted: boolean; parent: string | null; created_at: string };
-  you: { role: "reader" | "editor" | "owner"; can_edit: boolean; can_write: boolean };
-  members: { user: string; label: string; role: string; inherited: boolean; you: boolean; email: string | null }[];
-  invites: { email: string; role: string }[]; sub_spaces: { path: string; description: string }[];
-  standing: { id: string; kind: string; text: string; space: string; about: string | null; updated_at: string | null; stale: boolean }[];
-  decisions: { id: string; text: string; space: string; updated_at: string | null }[]; stale_days: number;
-  health: { freshness: { active_projects: number; fresh: number; stale_statuses: number }; coverage: { no_description: number; no_status: number; no_links: number };
-            review: { for_you: number; proposed: number; oldest_at: string | null } };
-  counts: { entities: number; memories: number; links: number };
-  types: { type: string; count: number; last_updated: string; items: (OverviewEntity & { memories: number })[] }[];
-  gaps: { no_description: { count: number; items: OverviewEntity[] }; no_status: { count: number; items: OverviewEntity[] }; no_links: { count: number; items: OverviewEntity[] };
-          stale_status: { count: number; items: (OverviewEntity & { status: { id: string; text: string; updated_at: string } })[] } };
+  space: { path: string; name: string; description: string; personal: boolean; restricted: boolean; parent: string | null; outer: string | null; created_at: string };
+  you: { role: SpaceRole; can_edit: boolean; can_write: boolean };
+  members: SpaceMember[]; invites: { email: string; role: SpaceRole }[]; sub_spaces: { path: string; name: string; description: string; restricted: boolean }[]; tools: number;
+  standing: { id: string; kind: Kind; text: string; about: { id: string; label: string } | null; by: string; updated_at: string; stale: boolean }[];
+  things: { id: string; label: string; type: string; memories: number; stale: boolean }[];
   review: { items: { id: string; what: "proposal" | "move" | "skill"; text: string; kind: string; space: string; at: string; from_document: boolean; version?: number }[]; total: number };
-  knowledge: { available: false; message: string; details?: Record<string, unknown> } | { available: true; documents: number; bytes: number; writable: boolean;
-    newest: { id: string; title: string; space: string; source_kind: string; updated_at: string }[];
-    sources: null | { enabled: boolean; server_proposals: boolean; items: OverviewSource[]; not_current: number; last_sync_at: string | null } };
-  skills: { id: string; name: string; description: string; space: string; confirmed: { version: number; by: string; at: string } | null; pending: number[] }[];
-  graph: { nodes: number; neighbours: number; edges: number };
-  recent: TimelineEvent[];
-  checklist: ChecklistStep[] | null;
-  you_connected: number | null;
+  knowledge: { available: false; message: string; details?: { upgrade_to?: string } } | { available: true; documents: number; updated_at: string | null; writable: boolean;
+    sources: null | { enabled: boolean; items: OverviewSource[] } };
+  skills: { id: string; name: string; confirmed: { version: number; by: string } | null; pending: number[] }[];
+  counts: { entities: number; memories: number; records: number };
 }
 
-/** One compact health line per space for the Spaces list (GET /spaces/health): the overview's figures. */
-export interface SpaceHealth { path: string; freshness: { active_projects: number; fresh: number; stale_statuses: number }; gaps: number; review: number; documents: number | null }
 /** A personal item that looks as if it belongs in a shared space (GET /spaces/:path/move-suggestions). */
-export interface MoveSuggestion { id: string; record: "entity" | "memory"; type: string; text: string; space: string; reason: string; updated_at: string }
+export interface MoveSuggestion { id: string; record: "entity" | "memory"; type: string; text: string; space: string; reason: string; /** Only mentions the name. */ weak: boolean; updated_at: string }

@@ -10,7 +10,7 @@ const ENTRIES = [
   { to: "/", label: "Home", icon: House, pages: ["review"] },
   { to: "/context", label: "Context", icon: BookOpen, pages: ["context", "map", "timeline", "knowledge", "chats", "sessions", "skills"] },
   { to: "/connections", label: "AI tools", icon: Plug, pages: ["connections"] },
-  { to: "/spaces", label: "Spaces", icon: Users, pages: ["spaces", "setup"] },
+  { to: "/spaces", label: "Spaces", icon: Users, pages: ["spaces", "share"] },
   { to: "/settings", label: "Settings", icon: Cog, pages: ["settings", "billing", "team", "admin"] },
 ];
 /** Whether this person shares anything: without that, nothing in the app speaks of spaces or members. */

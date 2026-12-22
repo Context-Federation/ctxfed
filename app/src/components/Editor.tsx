@@ -5,7 +5,6 @@ import { More } from "./SpacePicker";
 import { Button, Confirm, day, inputCls, LoadError, Notice, Sheet, spaceName, Still } from "./ui";
 import { Suggestion, useAnswer } from "./Waiting";
 
-const DRAFT = "cf-draft-new";
 type Version = { id: string; text: string; from: string; created_at: string; ended_at: string | null };
 
 /** One that waits for this person: the same question as on Home, with the same answers. Nothing else puts it in force. */
@@ -22,13 +21,16 @@ function Waits({ id, onClose }: { id: string; onClose: () => void }) {
 
 /** One memory, or a new one, in a panel over the page: Context and Home open the same one. `words`: those of a new one, when
  *  the page has a field of its own for them. What is changed here is changed there, and there is no draft to keep. */
-export function Editor({ me, item, entities, defaultAbout = "", words, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout?: string; words?: { text: string; set: (t: string) => void };
-  onClose: () => void; onDone: (msg: string, id?: string) => void; onMove: (id: string) => void }) {
+export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "~", words, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout?: string; defaultSpace?: string; words?: { text: string; set: (t: string) => void };
+  onClose: () => void; onDone: (msg: string, id?: string, where?: string) => void; onMove: (id: string) => void }) {
   const isNew = item === "new";
   const m = isNew ? null : item;
   const [text, setText] = useState("");
   const [kind, setKind] = useState<Kind>("preference");
   const [space, setSpace] = useState("~");
+  const others = space.startsWith("~") ? "" : me.spaces.find((s) => s.path === space)?.name ?? space;     // seen by the people there, so the panel says so at the top
+  // Each space keeps its own unfinished words: what was begun for yourself never waits in a panel other people's space opens.
+  const DRAFT = defaultSpace === "~" ? "cf-draft-new" : `cf-draft-new:${defaultSpace}`;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
@@ -38,7 +40,7 @@ export function Editor({ me, item, entities, defaultAbout = "", words, onClose, 
   useEffect(() => {
     let draft: { text?: string; kind?: Kind } = {};
     if (isNew && !words) { try { draft = JSON.parse(localStorage.getItem(DRAFT) ?? "{}"); } catch { /* no draft */ } }
-    setText(m?.text ?? words?.text ?? draft.text ?? ""); setKind(m?.kind ?? draft.kind ?? (words ? "fact" : "preference")); setSpace(m?.space ?? "~"); setError(""); setTouched(false);
+    setText(m?.text ?? words?.text ?? draft.text ?? ""); setKind(m?.kind ?? draft.kind ?? (words || defaultSpace !== "~" ? "fact" : "preference")); setSpace(m?.space ?? defaultSpace); setError(""); setTouched(false);
     setAboutIds(m ? m.about.map((a) => a.id) : defaultAbout ? [defaultAbout] : []); setSplitting(null); setHistory(null);
   }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new memory survives closing the panel or reloading, until it's added.
@@ -47,10 +49,10 @@ export function Editor({ me, item, entities, defaultAbout = "", words, onClose, 
 
   const run = async <T,>(f: () => Promise<T>, msg: string | ((r: T) => string)) => {
     setBusy(true); setError("");
-    try { const r = await f(); if (isNew) { if (words) words.set(""); else try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { const r = await f(); if (isNew) { if (words) words.set(""); else try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id, space); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const save = () => isNew
-    ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. Your AI tools follow it once an owner of ${spaceName(space)} accepts it.` : "Added. Your AI tools see it from their next conversation.")
+    ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. Your AI tools follow it once an owner of ${spaceName(space)} accepts it.` : others ? `Added to ${others}.` : "Added. Your AI tools see it from their next conversation.")
     : run(() => api.edit(m!.id, { text, kind, about: aboutIds }), (r) => r.state === "proposed" && m!.state === "confirmed"
       ? `Saved as a suggestion. The rule stays as it was until an owner of ${spaceName(m!.space)} accepts yours.` : r.state === "proposed" ? `Saved. It still waits for an owner of ${spaceName(m!.space)} to accept it.` : "Saved.");
   const readOnly = !!m && !m.writable;
@@ -69,8 +71,8 @@ export function Editor({ me, item, entities, defaultAbout = "", words, onClose, 
 
   if (m?.state === "proposed" && m.yours_to_accept) return <Sheet open onOpenChange={(v) => { if (!v) onClose(); }} title="Waiting for you"><Waits id={m.id} onClose={onClose} /></Sheet>;
   return (
-    <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={isNew ? "Add a memory" : kindName(m?.kind ?? kind)}
-      description={m ? `From ${m.from}, ${day(m.created_at)}` : "Your AI tools see it from their next conversation."}>
+    <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={isNew ? (others ? `Add to ${others}` : "Add a memory") : kindName(m?.kind ?? kind)}
+      description={m ? `From ${m.from}, ${day(m.created_at)}` : others ? `Everyone in ${others} and their AI tools can see this.` : "Your AI tools see it from their next conversation."}>
       {m?.state === "proposed" ? <div className="mb-4"><Notice>{m.kind === "rule" ? "No AI tool follows this" : "No AI tool uses this"} until an owner of {spaceName(m.space)} accepts it.</Notice></div> : null}
       <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (empty) { document.getElementById("ed-text")?.focus(); return; } if (!readOnly) void save(); }} className="flex flex-col gap-4">
         <div>
@@ -80,7 +82,7 @@ export function Editor({ me, item, entities, defaultAbout = "", words, onClose, 
             className={`mt-2 w-full rounded-md border bg-sheet px-3 py-2 font-serif text-[17px] leading-snug ${touched && empty ? "border-danger" : "border-rule"}`} />
           <p id="ed-text-help" className={`mt-1 text-[13px] empty:hidden ${touched && empty ? "text-danger" : "text-graphite"}`}>{touched && empty
             ? "Write something first, e.g. \"Prefers aisle seats on short flights.\""
-            : isNew ? "So that it makes sense on its own, e.g. \"Prefers aisle seats on short flights.\"" : ""}</p>
+            : isNew ? `So that it makes sense on its own, e.g. "${others ? "Deploys go out on Tuesdays." : "Prefers aisle seats on short flights."}"` : ""}</p>
         </div>
         {isNew ? <>{kindField}
           {places.length > 1 ? <div>

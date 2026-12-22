@@ -228,6 +228,14 @@ export const CORE_MIGRATIONS: Migration[] = [
       addColumn(db, "lib_devices", "computer", "TEXT");
     },
   },
+  {
+    // Accounts opened by an invitation to a shared space, and whose it was: each owner's invitations open a limited number.
+    id: 15, name: "accounts opened by invitation",
+    up: (db) => db.exec(`
+      CREATE TABLE IF NOT EXISTS invited_signups (user TEXT PRIMARY KEY, invited_by TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS invited_signups_by ON invited_signups (invited_by, created_at);
+    `),
+  },
 ];
 
 function ensureTable(db: DatabaseSync) {

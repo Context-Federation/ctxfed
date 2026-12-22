@@ -19,6 +19,7 @@ const accessible = async (page: Page) => {
 };
 const propose = async (w: World, user: string, text: string, granted = ["~"], kind = "rule") =>
   ((await w.cf.callTool(agent(user, granted), "remember", { memories: [{ kind, text }] })).structuredContent as { created: { id: string }[] }).created[0].id;
+const shot = async (page: Page, n: string) => { if (process.env.SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-${n}.png` }); } };
 const comeBack = (page: Page) => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 /** A finger that taps the same spot again, whatever is there by then. */
 const tapTwice = async (page: Page, button: import("@playwright/test").Locator, wait: number) => {
@@ -389,6 +390,33 @@ test.describe("an invitation", () => {
     await expect(said(page)).toContainText("Claude can use choir now.");
     await expect(page.getByRole("button", { name: "Let Claude use choir" })).toHaveCount(0);
     expect(world.hosted.provider.listConnections("ivy")[0].granted).toContain("choir");
+  });
+
+  test("a space is called what its owner typed: in the invitation, on the way to a tool, in the filter; and Settings leads to sharing", async ({ page, world, errors }) => {
+    void errors; invited(world); connect(world, "ivy", "Claude", ["~"], 5);
+    createSharedSpace(world.cf, { path: "apollo-labs", owner: "rob", name: "Apollo Labs" });
+    world.cf.store.db.prepare("DELETE FROM space_invites").run();
+    inviteToSpace(world.cf, "apollo-labs", "ivy@example.org", "editor", "rob");
+    await signIn(page, world.base, "ivy");
+    await menu(page).getByRole("link", { name: "Settings" }).click();
+    await main(page).getByRole("link", { name: /^Share with other people/ }).click();
+    await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+    await main(page).getByRole("link", { name: "Settings" }).click();
+    await menu(page).getByRole("link", { name: /^Home/ }).click();
+    await shot(page, "invite");
+    await page.getByRole("button", { name: "Join Apollo Labs" }).click();
+    await expect(page.getByRole("button", { name: "Let Claude use Apollo Labs" })).toBeVisible();
+    await expect(said(page)).toContainText("You are in Apollo Labs now.");
+    await shot(page, "joined");
+    await accessible(page);
+    await page.getByRole("button", { name: "Not now" }).click();
+    await page.goto(`${world.base}/app/context?space=apollo-labs`);
+    await expect(page.getByRole("button", { name: "Remove filter: Apollo Labs" })).toBeVisible();
+    await page.goto(`${world.base}/app/spaces/apollo-labs`);
+    await expect(page.getByRole("heading", { level: 1, name: "Apollo Labs" })).toBeVisible();
+    await shot(page, "space");
+    await page.goto(`${world.base}/app/share`);
+    await shot(page, "share");
   });
 
   test("somebody who sends many fills one card, and a second tap on Join joins nothing more", async ({ page, world, errors }) => {

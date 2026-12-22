@@ -61,7 +61,7 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
   const joining = !!joined && !!me.tools && me.spaces.some((s) => s.path === joined);
   const now = joining ? <LetTools space={joined} focus once={(m) => { setJoined(""); if (m) { say(m); onChange(); } else setTimeout(() => focusPage({ lost: true })); }} />
     : invites ? <Invite key={invites[0].space} all={invites} more={more} onError={onChange} onLater={() => { say({ text: `Put away. You can still join from ${sharing(me) ? "Spaces" : "Settings"}.`, focus: true }); onChange(); }}
-        onJoined={(space) => { setJoined(space); say({ text: `You are in ${space} now.`, focus: !me.tools }); changed(); }} />
+        onJoined={(space, called) => { setJoined(space); say({ text: `You are in ${called} now.`, focus: !me.tools }); changed(); }} />
     : w.failed && !w.items ? <div className="mt-6"><LoadError message="We couldn't load what needs you." retry={() => void w.load()} /></div>
     : more && !w.items ? <div aria-busy className="mt-6 h-60 rounded-lg border border-rule bg-sheet"><span className="sr-only">Loading what needs you</span></div>
     : first ? (
@@ -115,7 +115,7 @@ function Lines({ brief, spaces, onOpen }: { brief: Brief; spaces: boolean; onOpe
   const line = (l: BriefLine) => (
     <li key={l.id}><button type="button" onClick={() => onOpen(l.id)} className="group flex min-h-11 w-full items-baseline justify-between gap-3 py-2.5 text-left">
       <span className="min-w-0 font-serif text-[17px] leading-snug [overflow-wrap:anywhere] group-hover:text-iris">{l.about && !names(l.text, l.about) ? <><span className="font-semibold">{l.about}:</span> </> : null}{l.text}</span>
-      {spaces && !l.space.startsWith("~") ? <span className="shrink-0 text-[13px] text-graphite">{l.space}</span> : null}</button></li>);
+      {spaces && !l.space.startsWith("~") ? <span className="shrink-0 text-[13px] text-graphite">{spaceName(l.space)}</span> : null}</button></li>);
   return <>
     {groups.map(([k, title]) => { const ls = brief.sections[k], full = all.includes(k) || ls.length <= SHOWN + 1; return (
       <section key={k} aria-labelledby={`b-${k}`} className="mt-5">
@@ -129,17 +129,17 @@ function Lines({ brief, spaces, onOpen }: { brief: Brief; spaces: boolean; onOpe
 
 const CAN = { reader: "You can read what is there.", editor: "You can read and save.", owner: "You can read, save and invite others." };
 /** All that one person invites to, one space at a time. "Not now" is about that person: it puts them all away. */
-function Invite({ all, more, onJoined, onLater, onError }: { all: Invitation[]; more: number; onJoined: (space: string) => void; onLater: () => void; onError: () => void }) {
+function Invite({ all, more, onJoined, onLater, onError }: { all: Invitation[]; more: number; onJoined: (space: string, called: string) => void; onLater: () => void; onError: () => void }) {
   const [i, ...others] = all;
   const [busy, setBusy] = useState(false);
   const { setError } = useMessages();
-  const join = async () => { setBusy(true); try { await api.post(`/invitations/${encodeURIComponent(i.space)}`, { answer: "accept" }); onJoined(i.space); } catch (e) { setError((e as Error).message); setBusy(false); onError(); } };
+  const join = async () => { setBusy(true); try { await api.post(`/invitations/${encodeURIComponent(i.space)}`, { answer: "accept" }); onJoined(i.space, i.name); } catch (e) { setError((e as Error).message); setBusy(false); onError(); } };
   return (
     <section aria-labelledby="inv-h" className={card}>
-      <h2 id="inv-h" className="text-[17px] font-semibold [overflow-wrap:anywhere]">{i.invited_by} invites you to {i.space}</h2>
+      <h2 id="inv-h" className="text-[17px] font-semibold [overflow-wrap:anywhere]">{i.invited_by} invites you to {i.name}</h2>
       <p className="mt-1 text-[15px] text-graphite">{CAN[i.role]} Its rules will reach the AI tools you allow.</p>
-      {others.length ? <p className="mt-1 text-sm text-graphite [overflow-wrap:anywhere]">{i.invited_by} also invites you to {list(others.length > 2 ? [others[0].space, `${others.length - 1} more spaces`] : others.map((x) => x.space))}.</p> : null}
-      <div className="mt-4 flex flex-wrap gap-2"><Button variant="primary" aria-busy={busy} onClick={() => { if (!busy) void join(); }}>Join {i.space}</Button>
+      {others.length ? <p className="mt-1 text-sm text-graphite [overflow-wrap:anywhere]">{i.invited_by} also invites you to {list(others.length > 2 ? [others[0].name, `${others.length - 1} more spaces`] : others.map((x) => x.name))}.</p> : null}
+      <div className="mt-4 flex flex-wrap gap-2"><Button variant="primary" aria-busy={busy} onClick={() => { if (!busy) void join(); }}>Join {i.name}</Button>
         <Button onClick={() => { for (const x of all) setLater(`invite:${x.space}`); onLater(); }}>Not now</Button></div>
       {more ? <p className="-mb-2 mt-1 text-sm"><Link to="/review" className="inline-flex min-h-11 items-center text-iris underline">{more === 1 ? "1 more thing needs you" : `${more} more things need you`}</Link></p> : null}
     </section>);

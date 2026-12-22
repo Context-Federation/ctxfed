@@ -249,10 +249,10 @@ async function main() {
       const baseUrl = String(flags["base-url"] ?? process.env.CF_BASE_URL ?? "");
       if (!baseUrl) throw new Error("--base-url (or CF_BASE_URL) is required: the public URL clients reach, e.g. https://cf.example.com");
       const { createHostedApp } = await import("./hosted/server.js");
-      const { providersFromEnv, signupPolicyFromEnv } = await import("./hosted/signin.js");
+      const { invitesOpenAccountsFromEnv, providersFromEnv, signupPolicyFromEnv } = await import("./hosted/signin.js");
       const port = Number(flags.port ?? process.env.PORT ?? 8787);
       const oidc = providersFromEnv();
-      const signup = signupPolicyFromEnv();
+      const signup = signupPolicyFromEnv(), invitesOpenAccounts = invitesOpenAccountsFromEnv();
       // CF_ADMIN_EMAILS: these verified emails may always sign in (even with sign-up off) and see the Admin page.
       const adminEmails = new Set((process.env.CF_ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean));
       const hcf = hostedCf(db);
@@ -264,7 +264,7 @@ async function main() {
       const { app, resource, finish } = createHostedApp(hcf, { baseUrl: new URL(baseUrl), allowInsecureCimd: !!process.env.CF_DEV_INSECURE_CIMD,
                                                                 allowSignup: (id) => !!id.email && adminEmails.has(id.email.toLowerCase()),
                                                                 appIsAdmin: (user) => adminEmails.has((primaryEmail(hcf, user) ?? "").toLowerCase()),
-                                                                passwordLogin: process.env.CF_PASSWORD_LOGIN !== "0", oidc, signup,
+                                                                passwordLogin: process.env.CF_PASSWORD_LOGIN !== "0", oidc, signup, invitesOpenAccounts,
                                                                 trustProxy: trustProxyFromEnv(process.env.CF_TRUST_PROXY),
                                                                 library: { archiveDir: process.env.CF_ARCHIVE_DIR ?? join(dirname(db), "archives") } });
       finish();

@@ -8,6 +8,7 @@ import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { Policy } from "../policy.js";
 import { CFError, isConfirmedRule, type AnyRecord, type Connection, type Entity, type Link, type Memory, type Space } from "../types.js";
+import { byPlace } from "../names.js";
 import { isCurrent } from "../util.js";
 import { pendingSpaceInvites } from "./accounts.js";
 import { webConnection } from "./review.js";
@@ -21,6 +22,8 @@ interface Stay { id: string; text: string; why: string }
 
 export interface Destination {
   path: string;
+  /** Its name as people typed it. */
+  name: string;
   /** How many would move there, and how many are there already; `memories` and `memories_here` are the memories among them. */
   moves: number; here: number; memories: number; memories_here: number;
   /** The people and projects that would move there. */
@@ -166,7 +169,7 @@ class View {
       for (const t of this.tools) if (t.sees.has(s) && !t.sees.has(to.id)) lose.add(t.name);
     }
     const owners = wait ? [...after].filter((u) => access.role(u, to.id) === "owner") : [];
-    return { stuck, dest: { path: access.path(to.id), moves, here, memories, memories_here, subjects, sees: this.people(after), more: this.people(more), fewer: this.people(fewer), writers: this.people(writers),
+    return { stuck, dest: { path: access.path(to.id), name: access.called(to.id), moves, here, memories, memories_here, subjects, sees: this.people(after), more: this.people(more), fewer: this.people(fewer), writers: this.people(writers),
       invited: newlyInvited.size, rules: { in_force, wait, owners: this.people(owners).names, yours: owners.includes(this.user) }, tools_lose: [...lose].sort(), one_way, stay: stuck.size, stays,
       seen: sha([this.user, to.id, [...after].sort(), invited, facts]) } };
   }
@@ -202,7 +205,7 @@ export function lookAtMove(cf: CF, user: string, ids: string[], opts: { offer?: 
   const offers = opts.offer ? view.offers(records) : [];
   if (offers.length) records = [...records, ...view.read(offers.filter((o) => o.ticked).flatMap((o) => o.ids))];
   const spaces = [...access.writable].map((id) => view.destination(access.byId.get(id)!, records).dest)
-    .sort((a, b) => Number(a.path.startsWith("~")) - Number(b.path.startsWith("~")) || a.path.localeCompare(b.path));
+    .sort((a, b) => Number(a.path.startsWith("~")) - Number(b.path.startsWith("~")) || byPlace(a.path, b.path));
   const memories = records.filter(isMemory).length;
   return { ids: records.map((r) => r.id), memories, others: records.length - memories,
            items: records.map(describe),

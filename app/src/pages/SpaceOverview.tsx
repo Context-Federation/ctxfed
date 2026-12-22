@@ -187,6 +187,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
         body={<ul className="list-disc space-y-1 pl-5">
           <li>Deletes {name}{" "}with everything in it{d.counts.memories ? ` (${plural(d.counts.memories, "memory", "memories")} you can see)` : ""}, and every space inside it, also one you can't see.</li>
           {others.length ? <li>{who(others.map((m) => m.label))} {others.length === 1 ? "loses" : "lose"} it right away.</li> : null}
+          <li>Chats kept there move to the Personal space of the person who saved them.</li>
           <li>This can't be undone. To keep a copy, download everything in Settings first.</li></ul>} />
     </div>
   );

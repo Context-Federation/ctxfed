@@ -6,15 +6,18 @@ import type { CF } from "../cf.js";
 import { ownWords } from "../names.js";
 import { CFError, type Role } from "../types.js";
 import { nowIso } from "../util.js";
-import { EMAIL } from "./accounts.js";
+import { EMAIL, withdrawInvites } from "./accounts.js";
 import { settleGrants } from "./grants.js";
 import { primaryEmail, verifiedEmails } from "./signin.js";
 
 export interface OwnedSpace { path: string; name: string; /** The space of theirs whose people are in this one too. */ comes_with: string | null }
-export interface PersonIn { path: string; name: string; role: Role; /** Invited, and didn't join yet. */ waiting: boolean }
+export interface PersonIn { path: string; name: string; role: Role; /** Invited, and didn't join yet. */ waiting: boolean; /** Who invited them, by name, when it wasn't this owner. */ invited_by?: string }
 /** `user` and `label` are null for an address that is only invited. `emails`: every address somebody who is in signs in with,
  *  so that a product finds them by the one it knows. Never show them all: `email` is the one the owner used, or else the newest. */
 export interface Person { user: string | null; label: string | null; email: string | null; emails: string[]; spaces: PersonIn[] }
+
+/** What went with somebody's role as an owner, said after it: the invitations they sent. */
+export const invitesGone = (n: number, you = false) => (!n ? "" : ` The ${n === 1 ? "invitation" : `${n} invitations`} ${you ? "you" : "they"} sent ${n === 1 ? "is" : "are"} cancelled.`);
 
 const accessOf = (cf: CF, user: string) => new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
 
@@ -31,7 +34,7 @@ function look(cf: CF, owner: string) {
     const p: Person = { user, label: cf.store.user(user)?.label ?? user, email: primaryEmail(cf, user)?.toLowerCase() ?? null, emails: verifiedEmails(cf, user), spaces };
     people.push(p); for (const e of p.emails) byEmail.set(e, p);
   }
-  const byId = new Map(mine.map((s) => [s.id, s])), asked = mine.length ? cf.store.db.prepare("SELECT email, space, role FROM space_invites ORDER BY created_at").all() as { email: string; space: string; role: Role }[] : [];
+  const byId = new Map(mine.map((s) => [s.id, s])), asked = mine.length ? cf.store.db.prepare("SELECT email, space, role, invited_by FROM space_invites ORDER BY created_at").all() as { email: string; space: string; role: Role; invited_by: string }[] : [];
   for (const i of asked) {
     const s = byId.get(i.space);
     if (!s) continue;
@@ -39,7 +42,7 @@ function look(cf: CF, owner: string) {
     if (!p) { p = { user: null, label: null, email: i.email, emails: [i.email], spaces: [] }; byEmail.set(i.email, p); people.push(p); }
     if (p.user && access.role(p.user, s.id)) continue;
     p.email = i.email;
-    if (!p.spaces.some((x) => x.path === s.path)) p.spaces.push({ path: s.path, name: s.name, role: i.role, waiting: true });
+    if (!p.spaces.some((x) => x.path === s.path)) p.spaces.push({ path: s.path, name: s.name, role: i.role, waiting: true, ...(i.invited_by === owner ? {} : { invited_by: cf.store.user(i.invited_by)?.label ?? i.invited_by }) });
   }
   return { access, mine, byEmail, people: people.sort((a, b) => (a.label ?? a.email ?? "").localeCompare(b.label ?? b.email ?? "")) };
 }
@@ -70,19 +73,22 @@ export function inviteToSpaces(cf: CF, by: string, email: string, paths: string[
 
 /**
  * Takes one person, by any address of theirs that peopleOf knows, out of every space `by` owns: all, or none and an error.
- * Every invitation to those spaces goes too, also one that isn't listed because they were in already. `still`: spaces they
- * are in through one that someone else owns.
+ * Every invitation to those spaces goes too, also one that isn't listed because they were in already, and the ones they sent
+ * as an owner (`withdrawn`: how many of those). `still`: spaces they are in through one that someone else owns.
  */
-export function takeOutOfSpaces(cf: CF, by: string, email: string): { out: string[]; still: string[] } {
+export function takeOutOfSpaces(cf: CF, by: string, email: string): { out: string[]; still: string[]; withdrawn: number } {
   const { mine, byEmail } = look(cf, by), e = email.trim().toLowerCase(), p = byEmail.get(e);
-  if (!p) return { out: [], still: [] };
+  if (!p) return { out: [], still: [], withdrawn: 0 };
   const { user } = p, ids = JSON.stringify(mine.map((s) => s.id)), db = cf.store.db;
   const emails = user ? (db.prepare("SELECT DISTINCT lower(email) AS email FROM identities WHERE user = ? AND email IS NOT NULL").all(user) as { email: string }[]).map((r) => r.email) : [e];
+  let withdrawn = 0;
   cf.store.tx(() => {
     db.prepare("DELETE FROM space_invites WHERE space IN (SELECT value FROM json_each(?)) AND email IN (SELECT value FROM json_each(?))").run(ids, JSON.stringify(emails));
     // `by` owns each of these without them, so none is left without an owner.
-    if (user) { db.prepare("DELETE FROM members WHERE user = ? AND space IN (SELECT value FROM json_each(?))").run(user, ids); settleGrants(cf, user); }
+    if (!user) return;
+    db.prepare("DELETE FROM members WHERE user = ? AND space IN (SELECT value FROM json_each(?))").run(user, ids); settleGrants(cf, user);
+    withdrawn = withdrawInvites(cf, user).filter((id) => mine.some((s) => s.id === id)).length;
   });
   const after = accessOf(cf, by), still = user ? mine.filter((s) => after.role(user, s.id) && !(s.outer && after.role(user, s.outer))).map((s) => s.name) : [];
-  return { out: p.spaces.map((s) => s.name).filter((n) => !still.includes(n)), still };
+  return { out: p.spaces.map((s) => s.name).filter((n) => !still.includes(n)), still, withdrawn };
 }

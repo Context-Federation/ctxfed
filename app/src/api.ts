@@ -225,7 +225,7 @@ export interface PlanInfo { plan: { id: string; label: string; price?: string; c
   notice?: string | null; /** Where to do something about it. */ notice_link?: { to: string; label: string } | null }
 /** The people on the page "Plan and people" (GET /team), for a plan with seats: those with a seat, and those in the spaces this person owns.
  *  `seat`: "unpaid" when there are more people with a seat than seats paid for. `label`: null while they haven't joined anything. */
-export interface TeamPerson { label: string | null; email: string | null; seat: "yes" | "unpaid" | null; spaces: { path: string; name: string; waiting: boolean }[] }
+export interface TeamPerson { label: string | null; email: string | null; seat: "yes" | "unpaid" | null; spaces: { path: string; name: string; waiting: boolean; /** What they are invited to be, and by whom when it wasn't you. */ role?: SpaceRole; invited_by?: string }[] }
 export interface OwnTeam { role: "owner"; seats: number; used: number; /** The fewest seats one can pay for. */ least: number; seat_price: string; seat_gives: string;
   spaces: { path: string; name: string; comes_with: string | null }[]; people: TeamPerson[] }
 export type TeamInfo = OwnTeam | { role: "member"; owner: string } | { role: null };
@@ -254,7 +254,7 @@ export interface SpaceMember { user: string; label: string; role: SpaceRole; dir
 export interface SpaceOverview {
   space: { path: string; name: string; description: string; personal: boolean; restricted: boolean; parent: string | null; outer: string | null; created_at: string };
   you: { role: SpaceRole; can_edit: boolean; can_write: boolean };
-  members: SpaceMember[]; invites: { email: string; role: SpaceRole }[]; sub_spaces: { path: string; name: string; description: string; restricted: boolean }[]; tools: number;
+  members: SpaceMember[]; invites: { email: string; role: SpaceRole; /** When it wasn't you. */ invited_by?: string }[]; sub_spaces: { path: string; name: string; description: string; restricted: boolean }[]; tools: number;
   standing: { id: string; kind: Kind; text: string; about: { id: string; label: string } | null; by: string; updated_at: string; stale: boolean }[];
   things: { id: string; label: string; type: string; memories: number; stale: boolean }[];
   review: { items: { id: string; what: "proposal" | "move" | "skill"; text: string; kind: string; space: string; at: string; from_document: boolean; version?: number }[]; total: number };

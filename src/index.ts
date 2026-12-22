@@ -11,7 +11,7 @@ export { createHostedApp, type HostedOptions } from "./hosted/server.js";
 export { CFOAuthProvider, clientLookupFailures, type PendingAuthorization, type StoredConnection } from "./hosted/oauth.js";
 export { addMember, addUser, deleteSharedSpace, answerSpaceInvite, invitesForUser, cancelSpaceInvite, checkPassword, createSharedSpace, deleteUser, inviteEmail, soleOwnerships, inviteToSpace, pendingSpaceInvites,
          setPassword, setSpaceRole, sharedSpaceByPath, spaceMembers, spacesForUser } from "./hosted/accounts.js";
-export { inviteToSpaces, type OwnedSpace, peopleOf, type Person, type PersonIn, takeOutOfSpaces } from "./hosted/people.js";
+export { invitesGone, inviteToSpaces, type OwnedSpace, peopleOf, type Person, type PersonIn, takeOutOfSpaces } from "./hosted/people.js";
 export { identitiesForUser, linkIdentity, type Identity, type OidcProviderConfig, PRESETS, providersFromEnv, type SignupPolicy,
          signupPolicyFromEnv, userByVerifiedEmail, userForIdentity, displayName, primaryEmail, verifiedEmails, newUserId } from "./hosted/signin.js";
 export { escapeHtml, renderMessage, renderPage } from "./hosted/pages.js";

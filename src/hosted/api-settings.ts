@@ -16,6 +16,7 @@ import { type Grants, grantsFor, placeList } from "./grants.js";
 import { type CFOAuthProvider, cleanName, clientFamily, type ListedConnection } from "./oauth.js";
 import { importPaste, isSecret, linksInWords, PASTE_PROMPT, type PastedContext, PasteError, parsePaste, undoImport, without } from "./paste.js";
 import { needsYou } from "./overview.js";
+import { invitesGone } from "./people.js";
 import { keep, kept, MAX_UNDO, type UndoImport, useUp } from "./previews.js";
 import { clientLabel } from "./review.js";
 import type { Sessions, WebSession } from "./sessions.js";
@@ -177,24 +178,26 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const sp = sharedSpaceByPath(cf, path), target = String(req.params.user);
     if (!sp || !cf.store.members().some((m) => m.space === sp.id && m.user === target)) return fail(res, 404, "They aren't a member of this space. Invite them by email instead.");
     try {
-      setSpaceRole(cf, path, target, role as Role);
+      const gone = setSpaceRole(cf, path, target, role as Role);
       // What they can do now: more than was picked, when the space around it gives them more.
       const now = new Access(cf.store, { user: target, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).role(target, sp.id)!, you = target === me(res), here = spaceWords(sp);
       const who = you ? "You" : cf.store.user(target)?.label ?? target, more = now === role ? undefined : sp.parent;
       const can = now === "owner" ? `${you ? "are" : "is"}${more ? " still" : ""} an owner of ${here}` : `can ${more ? "still " : ""}${now === "editor" ? "add and edit in" : "read"} ${here}`;
-      ok(res, more ? `${who} ${can}, through ${words(me(res), path.slice(0, path.lastIndexOf("/")))}.` : `${who} ${can} now.`);
+      ok(res, (more ? `${who} ${can}, through ${words(me(res), path.slice(0, path.lastIndexOf("/")))}.` : `${who} ${can} now.`) + invitesGone(gone, you));
     } catch (e) { fail(res, 400, (e as Error).message); }
   });
   router.delete("/spaces/:path/members/:user", (req, res) => {
     const path = String(req.params.path);
     const target = req.params.user === "me" ? me(res) : String(req.params.user);
     if (!owner(me(res), path) && target !== me(res)) return fail(res, 403, "Only owners can remove members.");
+    // The same answer for a space that isn't there and one they aren't in: leaving doesn't tell which spaces exist.
+    if (!spacesForUser(cf, me(res)).some((s) => s.path === path)) return fail(res, 404, "That space doesn't exist or you can't see it.");
     // ?inside=1: from the spaces inside it too, where they have a membership of their own.
     try {
       const r = removeFromSpace(cf, me(res), path, target, req.query.inside === "1");
       const you = target === me(res), who = cf.store.user(target)?.label ?? target;
       const left = r.still_in.length ? ` ${you ? "You" : who} still ${you ? "see" : "sees"} ${r.still_in.slice(0, 5).map((p) => words(me(res), p)).join(", ")}${r.still_in.length > 5 ? ` and ${r.still_in.length - 5} more` : ""}.` : "";
-      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.map((p) => words(me(res), p)).join(", ")}.${left}`, { still_in: r.still_in });
+      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.map((p) => words(me(res), p)).join(", ")}.${left}${invitesGone(r.withdrawn, you)}`, { still_in: r.still_in });
     } catch (e) { fail(res, 400, (e as Error).message); }
   });
   router.post("/invitations/:path", json, (req, res) => {

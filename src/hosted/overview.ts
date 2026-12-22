@@ -151,7 +151,7 @@ export function spaceOverview(cf: CF, user: string, path: string) {
       ...(own ? { email: primaryEmail(cf, u.id) ?? null, also_in: membershipsInside(access, space.id, u.id, all) } : {}) }))
     // By name, so that nobody changes places when what they can do changes.
     .sort((a, b) => Number(b.you) - Number(a.you) || a.label.localeCompare(b.label) || a.user.localeCompare(b.user));
-  const invites = shared && own ? pendingSpaceInvites(cf, p).map((i) => ({ email: i.email, role: i.role })) : [];
+  const invites = shared && own ? pendingSpaceInvites(cf, p).map((i) => ({ email: i.email, role: i.role, ...(i.invited_by === user ? {} : { invited_by: cf.store.user(i.invited_by)?.label ?? i.invited_by }) })) : [];
 
   // What it knows: people, projects and things with what is saved about each, the fullest first.
   const meId = cf.store.user(user)!.me;

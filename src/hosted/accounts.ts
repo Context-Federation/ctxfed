@@ -11,6 +11,7 @@ import { byPlace, isOurs, nameRefusal, SHORT_NAME, shortName, spaceWords, typedN
 import { newId, nowIso } from "../util.js";
 import { withoutScope } from "../write.js";
 import { grantees, settleGrants } from "./grants.js";
+import { CHATS_HOME } from "./purge.js";
 import { userByVerifiedEmail, verifiedEmails } from "./signin.js";
 
 /** An email address as people write it; not the brackets, quotes or names a mail app copies along, which could never match. */
@@ -84,6 +85,7 @@ export function createSharedSpace(cf: CF, opts: { path: string; owner: string; n
   if (parts.length) {
     parent = findShared(cf, parts.join("/"));
     if (!parent) throw new Error(`No shared space "${parts.join("/")}"`);
+    if (new Access(cf.store, { user: opts.owner, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).full(parent.id)) throw new Error("There are too many spaces here already.");
   }
   if (findShared(cf, opts.path)) throw new Error(`Space "${opts.path}" already exists`);
   const now = nowIso();
@@ -246,7 +248,20 @@ export function countInvitedSignup(cf: CF, user: string, by: string) {
   cf.store.db.prepare("INSERT OR REPLACE INTO invited_signups (user, invited_by, created_at) VALUES (?, ?, ?)").run(user, by, nowIso());
 }
 
-/** Invitations waiting for this user: to any of their verified emails, for spaces they're not in yet. */
+/**
+ * Deletes the invitations this person sent for spaces they don't own any more: taking somebody's role away takes back what
+ * they handed out with it. Returns the spaces, one for each invitation.
+ */
+export function withdrawInvites(cf: CF, user: string): string[] {
+  const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
+  const rows = (cf.store.db.prepare("SELECT email, space FROM space_invites WHERE invited_by = ?").all(user) as { email: string; space: string }[]).filter((r) => access.role(user, r.space) !== "owner");
+  const drop = cf.store.db.prepare("DELETE FROM space_invites WHERE email = ? AND space = ?");
+  for (const r of rows) drop.run(r.email, r.space);
+  return rows.map((r) => r.space);
+}
+
+/** Invitations waiting for this user: to any of their verified emails, for spaces they're not in yet, from someone who still
+ *  owns the space (an invitation gives away what its sender has, and no more). */
 export function invitesForUser(cf: CF, user: string): { space: string; name: string; role: Role; invited_by: string }[] {
   let emails: string[] = [];
   try { emails = (cf.store.db.prepare("SELECT DISTINCT email FROM identities WHERE user = ? AND verified = 1 AND email IS NOT NULL").all(user) as { email: string }[]).map((r) => r.email.toLowerCase()); }
@@ -256,7 +271,7 @@ export function invitesForUser(cf: CF, user: string): { space: string; name: str
     .all(...emails) as { space: string; role: Role; invited_by: string }[];
   const probe = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
   const seen = new Set<string>();
-  return rows.filter((r) => probe.byId.has(r.space) && !probe.role(user, r.space) && !seen.has(r.space) && seen.add(r.space))
+  return rows.filter((r) => probe.byId.has(r.space) && probe.role(r.invited_by, r.space) === "owner" && !probe.role(user, r.space) && !seen.has(r.space) && seen.add(r.space))
     .map((r) => ({ space: probe.path(r.space), name: spaceWords(probe.byId.get(r.space)!), role: r.role, invited_by: cf.store.user(r.invited_by)?.label ?? r.invited_by }));
 }
 
@@ -271,13 +286,17 @@ export function answerSpaceInvite(cf: CF, user: string, path: string, accept: bo
   return true;
 }
 
-/** Changes or removes a direct membership. Refuses to leave a space without an owner. */
-export function setSpaceRole(cf: CF, path: string, user: string, role: Role | null) {
+/** Changes or removes a direct membership, and takes back the invitations they sent as an owner. Refuses to leave a space
+ *  without an owner. Returns how many invitations went. */
+export function setSpaceRole(cf: CF, path: string, user: string, role: Role | null): number {
   const s = findShared(cf, path);
   if (!s) throw new Error(`No shared space "${path}"`);
   if (role !== "owner" && !otherOwner(cf, s.id, user)) throw new Error("A space needs at least one owner. Make someone else owner first.");
-  if (role === null) { cf.store.removeMember(s.id, user); settleGrants(cf, user); }
-  else cf.store.setMember(s.id, user, role);
+  return cf.store.tx(() => {
+    if (role === null) { cf.store.removeMember(s.id, user); settleGrants(cf, user); }
+    else cf.store.setMember(s.id, user, role);
+    return withdrawInvites(cf, user).length;
+  });
 }
 
 /** Whether someone besides this user owns the space, directly or through a parent it inherits from. When this user
@@ -298,24 +317,26 @@ export function membershipsInside(access: Access, space: string, user: string, m
 /**
  * Removes someone from a shared space, and with `inside` from the spaces inside it too, wherever `by` may: their
  * membership of an inner space is their own, so it outlives the outer one. Invitations of theirs that are still open for
- * the same spaces go too. `still_in` says where they can still read, as far as `by` can see.
+ * the same spaces go too, and so do the ones they sent as an owner (`withdrawn`: how many of those `by` could see).
+ * `still_in` says where they can still read, as far as `by` can see.
  */
-export function removeFromSpace(cf: CF, by: string, path: string, user: string, inside: boolean): { removed: string[]; still_in: string[] } {
+export function removeFromSpace(cf: CF, by: string, path: string, user: string, inside: boolean): { removed: string[]; still_in: string[]; withdrawn: number } {
   const s = findShared(cf, path);
   if (!s) throw new Error(`No shared space "${path}"`);
   const access = () => new Access(cf.store, { user: by, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
   let emails: string[] = [];
   try { emails = (cf.store.db.prepare("SELECT DISTINCT email FROM identities WHERE user = ? AND email IS NOT NULL").all(user) as { email: string }[]).map((r) => r.email.toLowerCase()); }
   catch { /* no provider sign-in on this server */ }
-  const removed: string[] = [];
+  const removed: string[] = [], before = access();
+  let withdrawn = 0;
   cf.store.tx(() => {
-    const before = access();
     const inner = !inside ? [] : cf.store.members()
       .filter((m) => m.user === user && m.space !== s.id && before.isDescendantOrSelf(m.space, s.id) && (user === by || before.role(by, m.space) === "owner"));
-    setSpaceRole(cf, path, user, null);
-    removed.push(path);
+    if (!otherOwner(cf, s.id, user)) throw new Error("A space needs at least one owner. Make someone else owner first.");
+    cf.store.removeMember(s.id, user); removed.push(path);
     for (const m of inner) if (otherOwner(cf, m.space, user)) { cf.store.removeMember(m.space, user); removed.push(before.path(m.space)); }
-    if (inner.length) settleGrants(cf, user);
+    settleGrants(cf, user);
+    withdrawn = withdrawInvites(cf, user).filter((id) => before.role(by, id)).length;
     // Also an invitation to a space inside that they were in anyway: nobody saw it, and it would let them back in.
     const shut = [...before.byId.values()].filter((x) => x.id === s.id || (x.kind === "shared" && before.isDescendantOrSelf(x.id, s.id) && (inside || before.role(user, x.id)) && (before.role(by, x.id) === "owner" || (user === by && before.role(by, x.id))))).map((x) => x.id);
     const drop = cf.store.db.prepare("DELETE FROM space_invites WHERE email = ? AND space = ?");
@@ -323,7 +344,7 @@ export function removeFromSpace(cf: CF, by: string, path: string, user: string, 
   });
   const after = access();
   const still = [...after.byId.values()].filter((x) => x.kind === "shared" && after.isDescendantOrSelf(x.id, s.id) && after.role(by, x.id) && after.role(user, x.id));
-  return { removed, still_in: still.map((x) => after.path(x.id)).sort() };
+  return { removed, still_in: still.map((x) => after.path(x.id)).sort(), withdrawn };
 }
 
 // ---- deleting an account ---------------------------------------------------------------
@@ -424,6 +445,7 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
     tryRun("DELETE FROM merge_dismissed WHERE user = ?", user);
     tryRun("DELETE FROM activity_daily WHERE user = ?", user);
     db.prepare("DELETE FROM users WHERE id = ?").run(user);
+    tryRun(CHATS_HOME);                                                  // of others, who had left a space that goes with this account
   });
   return { deletedSpaces };
 }
@@ -431,7 +453,7 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
 /**
  * Deletes a shared space, its sub-spaces and everything in them, for every member. Only an owner can.
  * Records elsewhere that pointed into it lose the reference (their content stays); connections and Claude Code keys
- * that were granted it stop seeing it. The spaces and records in the answer are the ones this owner could see: the space may
+ * that were granted it stop seeing it; chats kept in it go to the Personal space of whoever saved them. The spaces and records in the answer are the ones this owner could see: the space may
  * hold restricted spaces they aren't in, which go too.
  */
 export function deleteSharedSpace(cf: CF, user: string, path: string): { spaces: string[]; records: number } {
@@ -464,6 +486,7 @@ export function deleteSharedSpace(cf: CF, user: string, path: string): { spaces:
     db.prepare(`DELETE FROM pending_moves WHERE to_space IN (${q})`).run(...ids);
     tryRun(`DELETE FROM space_invites WHERE space IN (${q})`, ...ids);
     db.prepare(`DELETE FROM spaces WHERE id IN (${q})`).run(...ids);
+    tryRun(CHATS_HOME);
     // Whatever was granted the space forgets it. With nothing left it reads nothing, until the person says otherwise.
     for (const u of grantees(cf, paths)) settleGrants(cf, u);
   });

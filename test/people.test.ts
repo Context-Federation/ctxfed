@@ -58,7 +58,7 @@ describe("people in the spaces somebody owns", () => {
     expect(peopleOf(cf, "sarah").people).toEqual([]);
     expect(waiting("novapay/board")).toEqual([]);
     expect(peopleOf(cf, "eve").people.map((p) => p.label)).toContain("Rob");
-    expect(takeOutOfSpaces(cf, "sarah", "ana@example.com")).toEqual({ out: [], still: [] });
+    expect(takeOutOfSpaces(cf, "sarah", "ana@example.com")).toEqual({ out: [], still: [], withdrawn: 0 });
   });
 });
 
@@ -78,7 +78,7 @@ describe("nobody gets back in, or stays in, unseen", () => {
   it("taking somebody out leaves nothing to accept, also when an invitation wasn't listed", () => {
     inviteToSpace(cf, "novapay/payments/api", "rob@example.com", "editor", "sarah");         // from the space's own page, or from before
     expect(peopleOf(cf, "sarah").people[0].spaces.map((s) => s.path)).toEqual(["novapay"]);
-    expect(takeOutOfSpaces(cf, "sarah", "rob@example.com")).toEqual({ out: ["NovaPay"], still: [] });
+    expect(takeOutOfSpaces(cf, "sarah", "rob@example.com")).toEqual({ out: ["NovaPay"], still: [], withdrawn: 0 });
     expect(invites()).toEqual([]);
     expect(invitesForUser(cf, "rob")).toEqual([]);
     // The same on the space's own page.
@@ -89,7 +89,7 @@ describe("nobody gets back in, or stays in, unseen", () => {
 
   it("says where they still are only when somebody else owns the space around it", () => {
     addMember(cf, "secret", "sarah", "editor"); createSharedSpace(cf, { path: "secret/plans", owner: "eve", name: "Plans" }); addMember(cf, "secret/plans", "sarah", "owner");
-    expect(takeOutOfSpaces(cf, "sarah", "rob@example.com")).toEqual({ out: ["NovaPay"], still: [expect.stringContaining("Plans")] });
+    expect(takeOutOfSpaces(cf, "sarah", "rob@example.com")).toEqual({ out: ["NovaPay"], still: [expect.stringContaining("Plans")], withdrawn: 0 });
   });
 
   it("finds somebody by any address of theirs that was checked, and shows the one the owner used", () => {

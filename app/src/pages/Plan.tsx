@@ -7,6 +7,7 @@ import { checkEmails, readEmails } from "../components/emails";
 import { CopyInvitation } from "../components/Invitation";
 import { useMessages } from "../components/Messages";
 import { Back } from "../components/Nav";
+import { CAN } from "../components/PeopleSheet";
 import { More } from "../components/SpacePicker";
 import { Button, Confirm, inputCls, list, LoadError, Notice, plural, Section, Sheet, TextButton } from "../components/ui";
 
@@ -203,6 +204,8 @@ const stale = (e: unknown) => code(e) === "price_changed", askAgain = (e: unknow
 
 const who = (p: TeamPerson) => p.label ?? p.email ?? "";
 const inside = (p: TeamPerson, waiting: boolean) => p.spaces.filter((s) => s.waiting === waiting).map((s) => s.name);
+/** "NovaPay (owner, invited by Rob)": what an invitation that waits gives, so that nobody else's goes unseen. */
+const invitedTo = (p: TeamPerson) => p.spaces.filter((s) => s.waiting).map((s) => { const what = [s.role ? CAN[s.role].toLowerCase() : "", s.invited_by ? `invited by ${s.invited_by}` : ""].filter(Boolean).join(", "); return what ? `${s.name} (${what})` : s.name; });
 const box = "mt-0.5 h-5 w-5 shrink-0 accent-[var(--color-iris)]";
 type Open = { what: "add"; person?: TeamPerson } | { what: "seats" } | { what: "seat" | "spaces"; person: TeamPerson; from: HTMLElement | null } | null;
 
@@ -238,7 +241,7 @@ function People({ t, mail, money: pays, changed }: { t: OwnTeam; mail?: string |
         <li className="px-4 py-3"><p className="text-[15px] font-medium">You</p><p className="text-[13px] text-graphite">Has a seat, and pays for everyone's</p></li>
         {t.people.map((x) => <li key={x.email ?? x.label} data-person={x.email ?? undefined} className="relative flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 py-3">
           <div className="min-w-0 flex-1 basis-52 [overflow-wrap:anywhere]"><p className="text-[15px] font-medium">{who(x)}</p>{x.label && x.email ? <p className="text-[13px] text-graphite">{x.email}</p> : null}
-            <p className="mt-0.5 text-[13px] text-graphite">{[x.seat === "yes" ? "Has a seat." : x.seat ? "" : "No seat.", inside(x, false).length ? `In ${list(inside(x, false))}.` : "", inside(x, true).length ? `Invited to ${list(inside(x, true))}.` : ""].filter(Boolean).join(" ")}
+            <p className="mt-0.5 text-[13px] text-graphite">{[x.seat === "yes" ? "Has a seat." : x.seat ? "" : "No seat.", inside(x, false).length ? `In ${list(inside(x, false))}.` : "", inside(x, true).length ? `Invited to ${list(invitedTo(x))}.` : ""].filter(Boolean).join(" ")}
               {x.seat === "unpaid" ? <span className="text-danger"> No paid seat left for them.</span> : null}</p></div>
           <div className="flex items-start gap-2">{x.email && (inside(x, true).length || (x.seat && !x.label)) ? <CopyInvitation names={inside(x, true)} to={x.email} seat={!!x.seat} /> : null}
             {x.email ? <ActionMenu label={<>Change<span className="sr-only"> {who(x)}</span></>} items={[

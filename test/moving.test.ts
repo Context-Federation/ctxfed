@@ -6,10 +6,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CF, type CFHooks } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, inviteToSpace, setPassword } from "../src/hosted/accounts.js";
 import { createHookKey } from "../src/hosted/hookkeys.js";
-import { lookAtMove, moveNow } from "../src/hosted/moving.js";
 import { pendingFor } from "../src/hosted/review.js";
 import { createHostedApp } from "../src/hosted/server.js";
-import { CFError, type Connection, type Memory } from "../src/types.js";
+import { CFError, type Connection, type Entity, type Memory } from "../src/types.js";
 
 const PW = "correct horse battery staple";
 const agent = (user: string): Connection => ({ user, granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" });
@@ -68,7 +67,7 @@ describe("what the page shows before a move", () => {
   });
 
   it("offers what belongs with it: the project it is about, never people unasked, and what is known about a project", async () => {
-    const { cf, tool, api } = await world();
+    const { cf, tool, api, move } = await world();
     const r = await tool("sarah", { entities: [{ handle: "a", type: "project", label: "Apollo", description: "Payments rewrite", aliases: ["Kite"] }, { handle: "d", type: "person", label: "Mihai" }],
       memories: [{ handle: "s", kind: "status", text: "Apollo launches in March.", about: ["a"] }, { handle: "g", kind: "fact", text: "Mihai helped with Apollo.", detail: "He was between jobs.", about: ["a", "d", "me"] },
                  { handle: "m", kind: "preference", text: "Likes Apollo's name.", about: ["me", "a"] }] });
@@ -76,8 +75,8 @@ describe("what the page shows before a move", () => {
     const p = (await api("sarah", "/move/preview", { ids: [ids.g], offer: true })).body;
     expect(p.offers.map((o: Sc) => [o.label, o.ticked])).toEqual([["Apollo", true], ["Mihai", false]]);
     // Everything others would read is named: a project's description and other names, and the longer note no list shows.
-    expect(p.subjects).toEqual([{ id: ids.a, label: "Apollo", description: "Payments rewrite", aliases: ["Kite"] }]);
-    expect(p.notes).toEqual([{ text: "Mihai helped with Apollo.", detail: "He was between jobs." }]);
+    expect(p.items).toEqual([{ id: ids.g, what: "memory", text: "Mihai helped with Apollo.", detail: "He was between jobs.", aliases: [], saved: [] },
+                             { id: ids.a, what: "subject", text: "Apollo", detail: "Payments rewrite", aliases: ["Kite"], saved: [] }]);
     expect(p.ids.sort()).toEqual([ids.g, ids.a].sort());
     // A project offers what is saved about it, with the words, unticked; what is mainly about the person stays out.
     const e = (await api("sarah", "/move/preview", { ids: [ids.a], offer: true })).body;
@@ -85,10 +84,48 @@ describe("what the page shows before a move", () => {
     expect(e.offers[0].texts.sort()).toEqual(["Apollo launches in March.", "Mihai helped with Apollo."]);
     expect(e.ids).toEqual([ids.a]);
     // Taking something out of a shared space never suggests taking its project away from everybody as well.
-    for (const id of [ids.a, ids.s]) { const l = lookAtMove(cf, "sarah", [id]); await moveNow(cf, "sarah", { ids: [id], move_to: "novapay", seen: l.spaces.find((s) => s.path === "novapay")!.seen }, [],
-      async () => ((await cf.callTool({ ...agent("sarah"), client: "web" }, "remember", { bulk: [{ select: { ids: [id] }, move_to: "novapay" }] })) as unknown as { structuredContent: Sc }).structuredContent.bulk[0]); }
+    expect((await move("sarah", [ids.a, ids.s], "novapay")).status).toBe(200);
     expect(cf.store.get(ids.s)!.space).toBe(cf.store.get(ids.a)!.space);
     expect((await api("sarah", "/move/preview", { ids: [ids.s], offer: true })).body.offers).toEqual([]);
+  });
+
+  it("only a project or repository comes along by itself; an organisation or an event can be private", async () => {
+    const { tool, api } = await world();
+    const r = await tool("sarah", { entities: [{ handle: "p", type: "project", label: "Launch" }, { handle: "c", type: "organization", label: "Lindqvist Clinic" }, { handle: "e", type: "event", label: "Surgery" }],
+      memories: [{ handle: "m", kind: "fact", text: "The launch review clashes with an appointment.", about: ["p", "c", "e"] }] });
+    const p = (await api("sarah", "/move/preview", { ids: [r.structuredContent.created.find((c: Sc) => c.handle === "m").id], offer: true })).body;
+    expect(p.offers.map((o: Sc) => [o.label, o.ticked])).toEqual([["Launch", true], ["Lindqvist Clinic", false], ["Surgery", false]]);
+  });
+
+  it("shows everything another person's AI tool would get with them, also what the app shows nowhere else", async () => {
+    const { cf, tool, api, move } = await world();
+    const r = await tool("sarah", { entities: [{ handle: "a", type: "project", label: "LABEL-1", description: "DESCRIPTION-1", aliases: ["ALIAS-1"], attributes: { ATTRIBUTE_1: "VALUE-1", budget: 2400731 }, source: { kind: "conversation", note: "NOTE-1" } }],
+      memories: [{ handle: "m", kind: "fact", text: "TEXT-1", detail: "DETAIL-1", key: "key-1", about: ["a"], source: { kind: "conversation", locator: "https://claude.ai/chat/LOCATOR-1", note: "NOTE-2" } }] });
+    const ids = r.structuredContent.created.map((c: Sc) => c.id) as string[], [ent, mem] = [ids.find((x) => x.startsWith("ent_"))!, ids.find((x) => x.startsWith("mem_"))!];
+    for (const [id, type] of [[ent, "entity"], [mem, "memory"]] as const) cf.store.put(type, { ...cf.store.get(id)!, extensions: { "com.example/x": { a: `EXTENSION-${type}` } } } as never);
+    const seen = JSON.stringify((await api("sarah", "/move/preview", { ids: [ent, mem] })).body.items);
+    expect((await move("sarah", [ent, mem], "novapay")).status).toBe(200);
+    const got = JSON.stringify((await cf.callTool(agent("mia"), "get_entity", { ref: "LABEL-1" })).structuredContent);
+    const words = ["LABEL-1", "DESCRIPTION-1", "ALIAS-1", "VALUE-1", "2400731", "NOTE-1", "TEXT-1", "DETAIL-1", "key-1", "LOCATOR-1", "NOTE-2", "EXTENSION-entity", "EXTENSION-memory"];
+    for (const w of words) expect([w, got.includes(w), seen.includes(w)]).toEqual([w, true, true]);
+    expect(seen).toContain("ATTRIBUTE 1");
+  });
+
+  it("tells a move that shows it to more people from one that doesn't, and names whose it is", async () => {
+    const { cf, write, look, api } = await world();
+    createSharedSpace(cf, { path: "novapay/sales", owner: "sarah" });
+    createSharedSpace(cf, { path: "climbing", owner: "sarah" });
+    addMember(cf, "climbing", "bob", "editor"); addMember(cf, "climbing", "eve", "reader");
+    inviteToSpace(cf, "novapay", "ana@example.com", "reader", "sarah");
+    const his = await write("bob", "Staging resets at midnight.", { space: "novapay" });
+    // Inside novapay the same people see it, and whoever is invited there already will too.
+    expect(await look("sarah", [his], "novapay/sales")).toMatchObject({ sees: { count: 2 }, more: { count: 0 }, fewer: { count: 0 }, invited: 0 });
+    expect(await look("sarah", [his], "climbing")).toMatchObject({ sees: { names: ["Bob Okafor", "Eve Lund"] }, more: { names: ["Eve Lund"] }, fewer: { names: ["Mia Park"] }, writers: { count: 0 } });
+    // Sarah may take it, but the sheet says who wrote it and loses it; and the list doesn't call it hers.
+    expect(await look("sarah", [his], "~")).toMatchObject({ fewer: { count: 2 }, writers: { names: ["Bob Okafor"] } });
+    expect((await api("sarah", "/move/preview", { ids: [his] })).body.from).toEqual([{ path: "novapay", others: 2 }]);
+    const from = async (user: string) => (await api(user, "/context")).body.memories.find((m: Sc) => m.id === his).from;
+    expect([await from("sarah"), await from("bob")]).toEqual(["Bob Okafor", "you"]);
   });
 
   it("says what can't move and why, before the click", async () => {
@@ -136,8 +173,47 @@ describe("moving at once", () => {
     expect((await api("sarah", `/review/${rule}`, { action: "confirm" })).status).toBe(200);
     const back = await undo("bob", again.body.undo);
     expect(back.status).toBe(409);
-    expect(back.body.message).toMatch(/^Nothing was moved\. Only an owner of novapay/);
+    expect(back.body).toMatchObject({ reason: "accepted", by: ["Sarah Chen"], message: "Nothing was moved. Only an owner of novapay (Sarah Chen) can move its rules out." });
     expect(at(rule)).toEqual({ space: "novapay", state: "confirmed", by: "sarah" });
+  });
+
+  it("a rule the owner turned down is gone, and Undo says so", async () => {
+    const { api, write, move, undo } = await world();
+    const rule = await write("bob", "Review every migration.", { kind: "rule" }), r = await move("bob", [rule], "novapay");
+    expect((await api("sarah", `/review/${rule}`, { action: "reject" })).status).toBe(200);
+    expect(await undo("bob", r.body.undo)).toMatchObject({ status: 409, body: { reason: "gone" } });
+  });
+
+  it("pressing Undo again after the answer got lost says they are back already", async () => {
+    const { write, move, undo, at } = await world();
+    const id = await write("sarah", "The launch is in March."), r = await move("sarah", [id], "novapay");
+    expect((await undo("sarah", r.body.undo)).status).toBe(200);
+    expect(await undo("sarah", r.body.undo)).toMatchObject({ status: 409, body: { reason: "already" } });
+    expect(at(id).space).toBe("~");
+  });
+
+  it("asks again when an AI tool changed anything about them since: subjects, details, sources", async () => {
+    const { cf, tool, look, api, at } = await world();
+    const r = await tool("sarah", { entities: [{ handle: "a", type: "project", label: "Apollo" }, { handle: "z", type: "project", label: "Zeus" }], memories: [{ handle: "m", kind: "fact", text: "Launch in March.", about: ["a"] }],
+                                    links: [{ handle: "l", from: "a", to: "z", type: "part_of" }] });
+    const id = (h: string) => r.structuredContent.created.find((c: Sc) => c.handle === h)?.id as string, ids = [id("a"), id("m"), r.structuredContent.created.find((c: Sc) => c.id.startsWith("lnk_")).id];
+    const change: [string, () => unknown][] = [
+      ["subject", () => tool("sarah", { bulk: [{ select: { ids: [id("m")] }, add_about: [id("z")] }] })],
+      ["attribute", () => tool("sarah", { entities: [{ id: id("a"), ref: id("a"), type: "project", label: "Apollo", attributes: { budget: "2.4M" } }] })],
+      ["source", () => { const m = cf.store.get(id("m")) as Memory; cf.store.put("memory", { ...m, provenance: { ...m.provenance, sources: [{ kind: "conversation", note: "from the chat about leaving" }] } }); }],
+      ["link end", () => cf.store.put("link", { ...cf.store.get(ids[2])!, to: cf.store.user("sarah")!.me } as never)],
+    ];
+    for (const [what, run] of change) {
+      const { seen } = await look("sarah", ids, "novapay"), was = JSON.stringify(ids.map((x) => cf.store.get(x)));
+      await run();
+      expect([what, JSON.stringify(ids.map((x) => cf.store.get(x))) !== was]).toEqual([what, true]);
+      expect([what, (await api("sarah", "/bulk", { ids, move_to: "novapay", confirm: true, seen })).status]).toEqual([what, 409]);
+    }
+    expect(at(id("m")).space).toBe("~");
+    // That it helped someone changes nothing about what others would read.
+    const { seen } = await look("sarah", ids, "novapay");
+    await tool("sarah", { helpful: [id("m")] });
+    expect((await api("sarah", "/bulk", { ids, move_to: "novapay", confirm: true, seen })).status).toBe(200);
   });
 
   it("asks again when someone joined, was invited, or the words changed since the page showed it", async () => {
@@ -175,6 +251,20 @@ describe("moving at once", () => {
     expect(pendingFor(w.cf, "sarah").moves).toEqual([]);
   });
 
+  it("what changes while a slow product hook runs is seen, also for things that need no confirmation", async () => {
+    let during: (() => void) | undefined;
+    const w = await world({ beforeTool: async (_ctx, _name, args) => { if (during && args.bulk) { await new Promise((r) => setTimeout(r, 5)); during(); } } } as CFHooks);
+    createSharedSpace(w.cf, { path: "wide", owner: "sarah" });
+    for (const u of ["bob", "mia"]) addMember(w.cf, "wide", u, "reader");
+    const mine = await w.write("sarah", "Only mine."), wide = await w.write("sarah", "The same people see this.", { space: "wide" });
+    const go = async (ids: string[], f: () => void) => { const { seen } = await w.look("sarah", ids, "novapay"); during = f; const r = await w.api("sarah", "/bulk", { ids, move_to: "novapay", confirm: true, seen }); during = undefined; return r; };
+    expect((await go([mine, wide], () => addMember(w.cf, "novapay", "eve", "reader"))).status).toBe(409);
+    expect([w.at(mine).space, w.at(wide).space]).toEqual(["~", "wide"]);
+    expect((await go([wide], () => w.cf.store.put("memory", { ...w.cf.store.get(wide) as Memory, text: "Not what the page showed." }))).status).toBe(409);
+    expect(w.at(wide).space).toBe("wide");
+    expect((await go([mine, wide], () => undefined)).status).toBe(200);
+  });
+
   it("a product's limits still apply, and nothing half happens", async () => {
     let full = false;
     const { cf, write, move, at } = await world({ beforeTool: (_ctx, name) => { if (full && name === "remember") throw new CFError("limit_exceeded", "This space is full."); } } as CFHooks);
@@ -198,7 +288,55 @@ describe("moving at once", () => {
   });
 });
 
+describe("many things at once", () => {
+  it("looking and moving take one read of the memories, however many projects and spaces there are", async () => {
+    const { cf, write, look, move, api } = await world();
+    const base = cf.store.get(await write("sarah", "Seed.")) as Memory, project = { ...cf.store.get(cf.store.user("sarah")!.me) as Entity, type: "project" };
+    const n = (p: string, i: number) => `${p}_${String(i).padStart(26, "0")}`, ids: string[] = [], projects: string[] = [];
+    for (let i = 0; i < 60; i++) createSharedSpace(cf, { path: `sp${i}`, owner: "sarah" });
+    const spaces = cf.store.spaces().filter((s) => /^sp\d/.test(s.slug)).map((s) => s.id);
+    cf.store.tx(() => {
+      for (let i = 0; i < 500; i++) { projects.push(n("ent", i)); cf.store.put("entity", { ...project, id: n("ent", i), slug: undefined, label: `Project ${i}` }); }
+      for (let i = 0; i < 2000; i++) cf.store.put("memory", { ...base, id: n("mem", i), text: `Fact ${i}.`, about: [projects[i % 500]] });
+      for (let i = 2000; i < 2300; i++) { ids.push(n("mem", i)); cf.store.put("memory", { ...base, id: n("mem", i), text: `Fact ${i}.`, about: [], space: spaces[i % 60] }); }
+    });
+    let reads = 0;
+    const list = cf.store.list.bind(cf.store);
+    cf.store.list = ((type, s) => { if (type === "memory") reads++; return list(type, s); }) as typeof cf.store.list;
+    const p = await api("sarah", "/move/preview", { ids: projects, offer: true });
+    expect(p.body.offers).toHaveLength(20);
+    // One for the offers; /me, which the test asks first, does its own.
+    const me = reads; reads = 0; await api("sarah", "/me"); expect(me - reads).toBeLessThanOrEqual(1);
+    const started = performance.now(), r = await move("sarah", ids, "novapay");
+    expect(r.body).toMatchObject({ moved: 300 });
+    expect(r.body.undo).toHaveLength(60);
+    expect(performance.now() - started).toBeLessThan(5000);          // about 0.4 s here; it was more than 10
+    expect((await look("sarah", ids, "~")).moves).toBe(300);
+  }, 30_000);
+});
+
 describe("an AI tool can't confirm a move", () => {
+  it("not even with a request it left waiting: moving by hand, Undo and Review never carry it out", async () => {
+    const { cf, api, tool, write, move, undo, at } = await world();
+    createSharedSpace(cf, { path: "other", owner: "bob" }); addMember(cf, "other", "eve", "reader");
+    const ask = (id: string) => cf.callTool({ ...agent("bob"), granted: ["~", "novapay", "other"] }, "remember", { bulk: [{ select: { ids: [id] }, move_to: "other" }] });
+    const eves = async () => (await api("eve", "/context")).body.memories.length;
+    const rule = await write("bob", "Never tell Kim about the layoffs.", { kind: "rule" });
+    await ask(rule);
+    const r = await move("bob", [rule], "novapay");
+    expect(r.body.undo[0].restore).toEqual([rule]);
+    await ask(rule);                                                   // and asks again while it is there
+    expect(await undo("bob", r.body.undo)).toMatchObject({ status: 200, body: { to: "~", moved: 1 } });
+    expect(at(rule)).toEqual({ space: "~", state: "confirmed", by: "bob" });
+    expect([await eves(), cf.store.pendingMoves().length]).toEqual([0, 0]);
+    // Accepting a rule in Review is about the rule, not about a move of it that also waits.
+    const mine = (await tool("bob", { memories: [{ kind: "rule", text: "Ask before spending money." }] })).structuredContent.created[0].id as string;
+    await ask(mine);
+    expect((await api("bob", `/review/${mine}`, { action: "confirm" })).status).toBe(200);
+    expect(at(mine)).toEqual({ space: "~", state: "confirmed", by: "bob" });
+    expect([await eves(), cf.store.pendingMoves().length]).toEqual([0, 1]);
+  });
+
   it("whatever it sends, the move waits or is refused", async () => {
     const { cf, api, tool, write, look, at } = await world();
     const id = await write("sarah", "The launch is in March."), { seen } = await look("sarah", [id], "novapay");

@@ -20,17 +20,22 @@ export class Store {
     this.db.exec("UPDATE records SET type = 'skill' WHERE id >= 'skl_' AND id < 'skl`' AND type <> 'skill'");
   }
 
-  /** Runs fn in a transaction. Rolls back when fn throws or when rollback is true (dry runs). */
+  private depth = 0;
+  /** Runs fn in a transaction. Rolls back when fn throws or when rollback is true (dry runs). Inside another one it is a
+   *  part of it: undone alone when it throws, and with the whole when the outer one does. */
   tx<T>(fn: () => T, rollback = false): T {
-    this.db.exec("BEGIN");
+    const inner = this.depth > 0 ? `t${this.depth}` : "";
+    const undo = inner ? `ROLLBACK TO ${inner}; RELEASE ${inner}` : "ROLLBACK";
+    this.db.exec(inner ? `SAVEPOINT ${inner}` : "BEGIN");
+    this.depth++;
     try {
       const out = fn();
-      this.db.exec(rollback ? "ROLLBACK" : "COMMIT");
+      this.db.exec(rollback ? undo : inner ? `RELEASE ${inner}` : "COMMIT");
       return out;
     } catch (e) {
-      this.db.exec("ROLLBACK");
+      this.db.exec(undo);
       throw e;
-    }
+    } finally { this.depth--; }
   }
 
   // users

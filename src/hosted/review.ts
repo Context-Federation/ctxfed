@@ -4,7 +4,7 @@
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { Policy } from "../policy.js";
-import { isConfirmedRule, type Connection, type Memory } from "../types.js";
+import { isConfirmedRule, type AnyRecord, type Connection, type Memory } from "../types.js";
 import { spacesForUser } from "./accounts.js";
 import { displayName } from "./signin.js";
 import { resolveCitation } from "../knowledge/tools.js";
@@ -33,10 +33,14 @@ export function clientLabel(cf: CF, client: string): string {
   try { return /^https?:\/\//.test(client) ? new URL(client).host : client; } catch { return client; }
 }
 
-/** Who wrote a memory, for people: the server's own name for its drafts (Knowledge Library §9.1), else the tool. */
-export function writerLabel(cf: CF, m: Memory): string {
-  const a = m.provenance.actor;
-  return a.kind === "system" ? a.name ?? "this server" : clientLabel(cf, a.client ?? a.kind);
+/** Who wrote something, for the person looking: the server's own name for its drafts (Knowledge Library §9.1), somebody
+ *  else's name when they wrote it in the web app, else the tool. */
+export function writerLabel(cf: CF, access: Access, r: Pick<AnyRecord, "provenance" | "space">): string {
+  const a = r.provenance.actor;
+  if (a.kind === "system") return a.name ?? "this server";
+  const by = clientLabel(cf, a.client ?? a.kind);
+  if (by !== "you" || a.user === access.conn.user || access.byId.get(r.space)?.kind !== "shared") return by;
+  return (a.user && cf.store.user(a.user)?.label) || "someone";
 }
 
 const PASSAGE_CHARS = 1500;
@@ -81,7 +85,7 @@ export function pendingFor(cf: CF, user: string) {
   const proposed = cf.store.memories(access.readable)
     .filter((m: Memory) => m.state === "proposed" && !m.valid_to && cf.mayDecide(user, m))
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, m), at: m.created_at,
+    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: m.created_at,
                    ...proposalContext(cf, access, m) }));
   const moves = cf.store.pendingMoves().flatMap((mv) => {
     const rec = cf.store.get(mv.record);

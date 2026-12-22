@@ -86,7 +86,10 @@ export class Policy {
     const { access, who } = this;
     recordType(rec.id);
     if (rec.space === to.id) return { ask: false, widens: false, takes: false };
-    if (isConfirmedRule(rec) && this.shared(rec.space)) { const r = this.retireRefusal(rec.space); if (r) return { refuse: r }; }
+    if (isConfirmedRule(rec) && this.shared(rec.space)) {
+      const r = this.retireRefusal(rec.space);
+      if (r) return { refuse: who.person ? `Only an owner of ${this.name(rec.space)} can move its rules out.` : r };
+    }
     const before = access.audience(rec.space, this.users), after = access.audience(to.id, this.users);
     const widens = [...after].some((u) => !before.has(u));
     const taken = [...before].some((u) => u !== who.user && !after.has(u));

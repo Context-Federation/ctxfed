@@ -219,11 +219,12 @@ describe("company set-up, health lines and moving personal items", () => {
     const { cf, api, close } = await setup();
     await cf.callTool(conn("sarah", ["~"]), "remember", {
       entities: [{ handle: "n", type: "organization", label: "NovaPay Ltd" }, { handle: "l", type: "project", label: "Ledger" }, { handle: "g", type: "project", label: "Garden" }, { handle: "w", type: "topic", label: "Invoices" },
-                 { handle: "p", type: "person", label: "Jonas" }, { handle: "s", type: "person", label: "Ida" }],
-      links: [{ from: "l", type: "part_of", to: "n" }, { from: "p", type: "partner_of", to: "me" }, { from: "s", type: "sibling_of", to: "p" }, { from: "s", type: "works_at", to: "n" }],
+                 { handle: "p", type: "person", label: "Jonas" }, { handle: "s", type: "person", label: "Ida" }, { handle: "k", type: "person", label: "Kai" }, { handle: "h", type: "person", label: "Vera" }, { handle: "b", type: "person", label: "Omar" }],
+      links: [{ from: "k", type: "Son_of", to: "me" }, { from: "me", type: "sister_in_law_of", to: "h" }, { from: "b", type: "business_partner_of", to: "me" }, { from: "l", type: "part_of", to: "n" }, { from: "p", type: "partner_of", to: "me" }, { from: "s", type: "sibling_of", to: "p" }, { from: "s", type: "works_at", to: "n" }],
       memories: [{ kind: "status", text: "Ledger is waiting for the audit.", about: ["l"] }, { kind: "fact", text: "The garden needs new soil.", about: ["g"] },
                  { kind: "preference", text: "Prefers short stand-ups.", about: ["me"] }, { kind: "fact", text: "Novapay invoices are paid within 30 days.", about: ["w"] },
-                 { kind: "fact", text: "Ida got the NovaPay discount.", about: ["w", "s"] }, { kind: "fact", text: "The company picnic is in June.", about: ["g"] }] });
+                 { kind: "fact", text: "Ida got the NovaPay discount.", about: ["w", "s"] }, { kind: "fact", text: "The company picnic is in June.", about: ["g"] },
+                 { kind: "fact", text: "Kai's school is next to NovaPay.", about: ["k"] }, { kind: "fact", text: "Vera applied at NovaPay.", about: ["h"] }, { kind: "fact", text: "Omar knows NovaPay well.", about: ["b"] }] });
     const r = await api("sarah", "/spaces/novapay/move-suggestions");
     expect(r.status).toBe(200);
     const texts = r.body.items.map((i: { text: string }) => i.text);
@@ -234,7 +235,8 @@ describe("company set-up, health lines and moving personal items", () => {
     expect(r.body.items.find((i: { text: string }) => i.text === "Ledger").reason).toBe("Linked to NovaPay Ltd");
     // Nobody asked to share the partner's sister, though she works there; and words of the space's description ("the
     // company …") pull nothing in.
-    for (const t of ["Jonas", "Ida", "Ida got the NovaPay discount.", "The company picnic is in June."]) expect(texts).not.toContain(t);
+    expect(texts).toContain("Omar knows NovaPay well.");
+    for (const t of ["Jonas", "Ida", "Ida got the NovaPay discount.", "The company picnic is in June.", "Kai's school is next to NovaPay.", "Vera applied at NovaPay."]) expect(texts).not.toContain(t);
     // Owners only; never someone else's personal items.
     expect((await api("rob", "/spaces/novapay/move-suggestions")).status).toBe(403);
     expect((await api("eve", "/spaces/novapay/move-suggestions")).status).toBe(404);

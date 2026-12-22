@@ -34,7 +34,7 @@ function matchesQuery(q: string, text: string): boolean {
   return want.length > 0 && want.every((w) => words.has(w) || (w.length >= 5 && [...words].some((x) => x.length >= 5 && oneEdit(w, x))));
 }
 import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, mergeEntities } from "./merge.js";
-import { clientLabel, pendingFor } from "./review.js";
+import { clientLabel, pendingFor, writerLabel } from "./review.js";
 import { Policy } from "../policy.js";
 import { listHookKeys } from "./hookkeys.js";
 import { lookAtMove, moveNow } from "./moving.js";
@@ -148,7 +148,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       .map((m) => ({
         id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), state: m.state,
         writable: access.writable.has(m.space), about: m.about.filter((a) => byId.has(a)).map((a) => ({ id: a, label: label(a), me: a === meId })),
-        from: clientLabel(cf, m.provenance.actor.client ?? m.provenance.actor.kind), created_at: m.created_at, updated_at: m.updated_at,
+        from: writerLabel(cf, access, m), created_at: m.created_at, updated_at: m.updated_at,
       }));
     const counts = new Map<string, number>();
     for (const m of cf.store.memories(access.readable).filter((x: Memory) => isCurrent(x))) for (const a of m.about) counts.set(a, (counts.get(a) ?? 0) + 1);
@@ -241,7 +241,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const seen = new Set<string>();
     while (cur && cur.id.startsWith("mem_") && access.readable.has(cur.space) && !seen.has(cur.id) && versions.length < 50) {
       seen.add(cur.id);
-      versions.push({ id: cur.id, kind: cur.kind, text: cur.text, from: clientLabel(cf, cur.provenance.actor.client ?? cur.provenance.actor.kind),
+      versions.push({ id: cur.id, kind: cur.kind, text: cur.text, from: writerLabel(cf, access, cur),
                       created_at: cur.created_at, ended_at: cur.valid_to ?? null });
       cur = cur.supersedes ? cf.store.get(cur.supersedes) as Memory | undefined : undefined;
     }
@@ -294,7 +294,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
         try { cf.editProposal(user, id, { text: body.text, detail: body.detail }); }
         catch (e) { return fail(res, 400, e instanceof CFError ? e.message : "Couldn't save that wording.", e instanceof CFError ? e.code : undefined); }
       }
-      const ok = cf.confirm(user, id);
+      const ok = rule ? cf.confirmMemory(user, id) : cf.confirm(user, id);
       if (!ok) return fail(res, 403, "You can't confirm this one.", "forbidden_space");
       res.json({ ok: true }); return;
     }
@@ -364,13 +364,8 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (b.confirm !== undefined) {
       if (b.confirm !== true || typeof b.seen !== "string" || typeof b.move_to !== "string" || b.add_about || b.remove_about || b.dry_run) return fail(res, 400, "To confirm a move, send ids, move_to and the preview's seen.");
       try {
-        const moved = await moveNow(cf, me(res), { ids, move_to: b.move_to, seen: b.seen, restore: Array.isArray(b.restore) ? b.restore.filter((x): x is string => typeof x === "string").slice(0, 500) : [] }, toolsOf(me(res)), async () => {
-          const r = await tool(res, "remember", { bulk: [{ ...item, move_to: b.move_to }] });
-          const sc = (r.structuredContent ?? {}) as { bulk?: { review_group?: string }[]; skipped?: { message: string }[] };
-          if (r.isError) throw new CFError("invalid_input", String(r.content?.[0]?.text ?? "Couldn't do that.").replace(/^[a-z_]+: /, ""));
-          if (sc.skipped?.length) throw new CFError("invalid_input", sc.skipped[0].message);
-          return sc.bulk?.[0] ?? {};
-        });
+        const restore = Array.isArray(b.restore) ? b.restore.filter((x): x is string => typeof x === "string").slice(0, 500) : [];
+        const moved = await moveNow(cf, conn(cf, me(res)), { ids, move_to: b.move_to, seen: b.seen, restore }, toolsOf(me(res)));
         if (moved.changed) { res.status(409).json({ error: "changed", ...moved }); return; }
         res.json(moved);
       } catch (e) { if (e instanceof CFError) return fail(res, 400, e.message, e.code); throw e; }

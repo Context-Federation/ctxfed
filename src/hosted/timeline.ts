@@ -3,7 +3,7 @@
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import type { Entity, Link, Memory } from "../types.js";
-import { clientLabel, webConnection } from "./review.js";
+import { webConnection, writerLabel } from "./review.js";
 
 export interface TimelineEvent {
   at: string;
@@ -25,8 +25,7 @@ export function timeline(cf: CF, user: string, opts: { before?: string; limit?: 
   const key = (e: TimelineEvent) => `${e.type}:${e.record.id}`;
   const ents = new Map((cf.store.entities(access.readable) as Entity[]).map((e) => [e.id, e]));
   const label = (id: string | undefined) => (id ? ents.get(id)?.label : undefined);
-  const by = (p: { actor?: { client?: string; kind?: string } } | undefined) =>
-    p?.actor?.kind === "import" ? "an import" : p?.actor?.kind === "system" ? "" : clientLabel(cf, p?.actor?.client ?? "web");
+  const by = (r: Entity | Memory | Link) => ({ import: "an import", system: "" } as Record<string, string>)[r.provenance?.actor?.kind] ?? (r.provenance?.actor ? writerLabel(cf, access, r) : "you");
   const events: TimelineEvent[] = [];
   const push = (e: TimelineEvent) => { if ((e.at < bAt || (e.at === bAt && key(e) > (bKey ?? ""))) && e.at <= now) events.push(e); };
 
@@ -36,21 +35,21 @@ export function timeline(cf: CF, user: string, opts: { before?: string; limit?: 
     const prev = m.supersedes ? (cf.store.get(m.supersedes) as Memory | undefined) : undefined;
     const old = prev && access.readable.has(prev.space) ? prev : undefined;          // the earlier text only if you may read it
     const rec = { kind: "memory" as const, id: m.id, text: m.text, type: m.kind, space: access.path(m.space), ...(label(m.about[0]) ? { about: label(m.about[0]) } : {}) };
-    push({ at: m.created_at, type: old ? "changed" : "added", record: rec, by: by(m.provenance), ...(old ? { replaces: { id: old.id, text: old.text } } : {}) });
+    push({ at: m.created_at, type: old ? "changed" : "added", record: rec, by: by(m), ...(old ? { replaces: { id: old.id, text: old.text } } : {}) });
     // An end that's just the other side of a new version is shown once, as "changed".
     if (m.valid_to && !superseded.has(m.id)) push({ at: m.valid_to, type: "ended", record: rec, by: "" });
   }
   for (const e of ents.values()) {
     if (!spaces.includes(e.space)) continue;
     const rec = { kind: "entity" as const, id: e.id, text: e.label, type: e.type, space: access.path(e.space) };
-    push({ at: e.created_at, type: "added", record: rec, by: by(e.provenance) });
+    push({ at: e.created_at, type: "added", record: rec, by: by(e) });
     if (e.valid_to) push({ at: e.valid_to, type: "ended", record: rec, by: "" });
   }
   for (const l of cf.store.links(spaces) as Link[]) {
     const a = label(l.from), b = label(l.to);
     if (!a || !b) continue;
     const rec = { kind: "link" as const, id: l.id, text: `${a} ${l.type.replace(/_/g, " ")} ${b}`, type: l.type, space: access.path(l.space) };
-    push({ at: l.created_at, type: "added", record: rec, by: by(l.provenance) });
+    push({ at: l.created_at, type: "added", record: rec, by: by(l) });
     if (l.valid_to) push({ at: l.valid_to, type: "ended", record: rec, by: "" });
   }
   events.sort((x, y) => y.at.localeCompare(x.at) || key(x).localeCompare(key(y)));

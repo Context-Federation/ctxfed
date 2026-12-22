@@ -129,14 +129,23 @@ export function spacesHealth(cf: CF, user: string, opts: { staleDays?: number } 
 }
 
 const SUGGEST_MAX = 100;
-const FAMILY = new Set(["partner_of", "spouse_of", "married_to", "parent_of", "child_of", "sibling_of", "relative_of"]);
+// Link types are free words for AI tools, so family is recognised by its words, whichever way the link points: wife_of,
+// son_of, sister_in_law_of. A type with any other word in it (business_partner_of) isn't family.
+const FAMILY = new Set(("partner spouse married wife husband engaged fiance fiancee fianc girlfriend boyfriend dating parent mother father mum mom dad child son daughter " +
+  "sibling brother sister twin grandparent grandmother grandfather grandma grandpa grandchild grandson granddaughter aunt uncle niece nephew cousin " +
+  "relative relatives family stepmother stepfather stepson stepdaughter stepbrother stepsister godmother godfather godparent godchild").split(" "));
+const FILLER = new Set("of to with is in law ex step half grand great foster related".split(" "));
+function isFamily(type: string): boolean {
+  const words = type.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  return words.some((w) => FAMILY.has(w)) && words.every((w) => FAMILY.has(w) || FILLER.has(w));
+}
 
 /** The person and everyone linked to them as family, also through each other (a partner's sister). */
 function familyOf(meId: string, links: Link[]): Set<string> {
-  const out = new Set([meId]);
+  const out = new Set([meId]), kin = links.filter((l) => isFamily(l.type));
   for (let n = 0; n < out.size;) {
     n = out.size;
-    for (const l of links) if (FAMILY.has(l.type) && out.has(l.from) !== out.has(l.to)) { out.add(l.from); out.add(l.to); }
+    for (const l of kin) if (out.has(l.from) !== out.has(l.to)) { out.add(l.from); out.add(l.to); }
   }
   return out;
 }

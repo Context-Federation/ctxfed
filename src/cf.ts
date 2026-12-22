@@ -420,10 +420,31 @@ export class CF {
       });
       return true;
     }
-    const m = rec as Memory;
-    if (!id.startsWith("mem_") || m.state !== "proposed" || !this.mayDecide(byUser, m)) return false;
-    this.store.tx(() => policy.confirm(m));
+    return this.confirmMemory(byUser, id);
+  }
+
+  /** Confirms a waiting memory where it is, and nothing else: a move of it that an AI tool asked for keeps waiting for its
+   *  own answer. False when it isn't waiting or this person can't decide on it. */
+  confirmMemory(byUser: string, id: string): boolean {
+    const m = this.store.get(id) as Memory | undefined;
+    if (!m || !id.startsWith("mem_") || m.state !== "proposed" || !this.mayDecide(byUser, m)) return false;
+    const access = new Access(this.store, { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" });
+    this.store.tx(() => new Policy(this.store, access, { user: byUser, person: true }).confirm(m));
     return true;
+  }
+
+  /**
+   * A `remember` call by a person in the web app that is decided in the same step (a move by hand, §8.1): the product's
+   * hooks first, as for any call, then `decide` in one transaction. `write` makes the call's changes; whatever `decide`
+   * throws undoes everything, and nothing can change between its checks and its writes. Never reached over MCP.
+   */
+  async decideNow<T>(conn: Connection, args: RememberIn, decide: (write: () => ReturnType<typeof remember>) => T): Promise<T> {
+    await this.hooks.beforeTool?.(this.ctx(conn), "remember", args as Record<string, unknown>);
+    this.beforeStore({ kind: "context", user: conn.user, bytes: JSON.stringify(args).length });
+    // A fresh view of the spaces: the hook may have taken a moment.
+    const out = this.store.tx(() => decide(() => remember(this.ctx(conn), args, new Map())));
+    this.semantic?.kick();
+    return out;
   }
 
   /** The document ids a memory cites (Knowledge Library §9.2). */
@@ -483,7 +504,7 @@ export class CF {
   decideDocument(byUser: string, docId: string, action: "confirm" | "reject", except: string[] = []): number {
     const waiting = this.proposalsCiting(docId).filter((m) => !except.includes(m.id) && (action === "reject" || m.kind !== "rule"));
     let n = 0;
-    for (const m of waiting) if (action === "confirm" ? this.confirm(byUser, m.id) : this.reject(byUser, m.id)) n++;
+    for (const m of waiting) if (action === "confirm" ? this.confirmMemory(byUser, m.id) : this.reject(byUser, m.id)) n++;
     return n;
   }
 

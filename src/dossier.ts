@@ -50,8 +50,8 @@ export async function dossier(ctx: Ctx, args: DossierArgs) {
 
   const res = resolver.focus(topicText);
   if (!res.ok && res.code === "ambiguous") {
-    const candidates = (res.candidates ?? []).map((e) => ({ id: e.id, label: e.label, type: e.type, space: sp(e.space) }));
-    const markdown = [`"${oneLine(topicText)}" matches more than one entity; ask which one, then call get_dossier with its id:`,
+    const candidates = res.candidates ?? [];
+    const markdown = [`"${oneLine(topicText)}" matches more than one thing; ask which one, then call get_dossier with its id:`,
                       ...candidates.map((c) => `- ${oneLine(c.label)} (${c.type} in ${c.space}): ${c.id}`)].join("\n");
     return { markdown, topic: null, topic_resolution: "ambiguous" as const, candidates, sections: [], citations: [],
              omitted: { count: 0 }, hidden: { count: hidden }, estimated_tokens: estimateTokens(markdown) };

@@ -1,0 +1,122 @@
+{
+  "id": "F35",
+  "title": "A space by its name",
+  "required": true,
+  "spec": [
+    "6.1",
+    "4.7.6"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "NovaPay"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "matched"
+        },
+        {
+          "path": "structuredContent.focus.type",
+          "equals": "space"
+        },
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$novapay"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "Nova Pay"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "matched"
+        },
+        {
+          "path": "structuredContent.focus.type",
+          "equals": "space"
+        },
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$novapay"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "space:NovaPay"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "matched"
+        },
+        {
+          "path": "structuredContent.focus.type",
+          "equals": "space"
+        },
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$novapay"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "Engineering"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "matched"
+        },
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$novapay_eng"
+        },
+        {
+          "path": "structuredContent.sections[name=rules].items[*].id",
+          "contains": "$rule_eng"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "Leadership"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus_resolution",
+          "equals": "not_found"
+        }
+      ]
+    }
+  ],
+  "notes": "People say a space's name, not its path. leadership is a restricted space sarah is not in."
+}

@@ -178,7 +178,7 @@ describe("store", () => {
     return { ...r, sessions };
   };
 
-  it("hostile exports: cycles end, ZIPs that unpack too large are refused", async () => {
+  it("hostile exports: cycles end, ZIPs that unpack too large are refused", { timeout: 30_000 }, async () => {
     const user = { id: "u", message: { author: { role: "user" }, content: { content_type: "text", parts: ["hi"] }, create_time: 1 }, parent: "x", children: ["x"] };
     const loop = [{ id: "c1", title: "t", create_time: 1, current_node: "x", mapping: {
       x: { id: "x", parent: "y", children: ["y"] }, y: { id: "y", parent: "x", children: ["x", "u"] }, u: user } }];

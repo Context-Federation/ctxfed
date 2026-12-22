@@ -166,7 +166,7 @@ export function keepMemory(cf: CF, user: string, keepId: string, dropId: string)
   if (!ok(keep) || !ok(drop) || keep.id === drop.id) throw new Error("Both must be current memories you can edit.");
   const no = new Policy(cf.store, access, { user, person: true }).retireRecordRefusal(drop);
   if (no) throw new Error(no);
-  if (isConfirmedRule(drop) && !isConfirmedRule(keep)) throw new Error("The one you'd keep isn't in force yet. Confirm it in Review first, or keep the other one.");
+  if (isConfirmedRule(drop) && !isConfirmedRule(keep)) throw new Error("The one you'd keep isn't in force yet. Accept it first, or keep the other one.");
   if (isConfirmedRule(drop) && access.byId.get(drop.space)?.kind === "shared" && keep.space !== drop.space) throw new Error(`The rule you'd keep doesn't apply in ${access.path(drop.space)}, so the people there would lose it.`);
   const now = nowIso();
   cf.store.tx(() => {

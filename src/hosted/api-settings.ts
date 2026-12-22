@@ -258,22 +258,22 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const refusal = await opts.beforeImport?.(user, report);
     res.json({ id: refusal ? null : stash(user, { kind: "bundle", bundle: req.body.bundle }), report, refusal: refusal ?? null });
   });
+  const counted = ({ created: c }: { created: { entities: number; memories: number } }) => [c.memories || !c.entities ? `${c.memories} new ${c.memories === 1 ? "memory" : "memories"}` : "",
+    c.entities ? `${c.entities} new ${c.entities === 1 ? "person or project" : "people or projects"}` : ""].filter(Boolean).join(" and ");
   router.post("/data/apply/:id", importLimit, room, async (req, res) => {
     const user = me(res);
     const p = take(user, String(req.params.id)) as { kind: "paste"; tool: string; ctx: PastedContext } | { kind: "bundle"; bundle: unknown } | undefined;
     if (!p) return fail(res, 410, "That preview expired. Start again.");
     if (p.kind === "paste") {
       const r = await importPaste(cf, user, p.ctx, p.tool);
-      const n = r.created.entities + r.created.memories + r.created.links;
-      return ok(res, [`Saved ${n} new item${n === 1 ? "" : "s"} from ${p.tool}.`, r.merged ? `${r.merged} were already known.` : "",
-                      r.proposed_rules ? `${r.proposed_rules} ${r.proposed_rules === 1 ? "rule waits" : "rules wait"} in Review.` : "",
+      return ok(res, [`Saved ${counted(r)} from ${p.tool}.`, r.merged ? `${r.merged} were already known.` : "",
+                      r.proposed_rules ? `${r.proposed_rules} ${r.proposed_rules === 1 ? "rule waits" : "rules wait"} for you to accept.` : "",
                       r.skipped.length ? `${r.skipped.length} skipped (${r.skipped.slice(0, 2).map((x) => x.reason).join("; ")}).` : ""].filter(Boolean).join(" "));
     }
     const refusal = await opts.beforeImport?.(user, importBundle(cf, user, p.bundle, { dryRun: true, client: "web-import" }));
     if (refusal) return fail(res, 403, refusal);
     const r = importBundle(cf, user, p.bundle, { client: "web-import" });
-    const n = r.created.entities + r.created.memories + r.created.links;
-    ok(res, `Imported ${n} new item${n === 1 ? "" : "s"}.${r.proposed_rules ? ` ${r.proposed_rules} ${r.proposed_rules === 1 ? "rule waits" : "rules wait"} in Review.` : ""}`);
+    ok(res, `Brought in ${counted(r)}.${r.proposed_rules ? ` ${r.proposed_rules} ${r.proposed_rules === 1 ? "rule waits" : "rules wait"} for you to accept.` : ""}`);
   });
 
   router.get("/account/deletion", (_req, res) => {

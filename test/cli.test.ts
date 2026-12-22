@@ -128,7 +128,7 @@ describe("mistakes are named, and nothing done is not a success", () => {
   it("says that ctxfed knowledge works on this computer's store when the space isn't there", () => {
     const r = machine().run(["knowledge", "import", root, "--space", "novapay"]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain("add the files on its Knowledge page");
+    expect(r.err).toContain("add the files on its Documents page");
   });
 
   it("on its own, rules-file and skills only look", () => {

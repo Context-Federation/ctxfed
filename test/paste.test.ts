@@ -168,7 +168,7 @@ describe("pasting context from another AI", () => {
     expect(preview.memories.map((m) => m.text)).toContain("Partner is Alex.");
     expect(all(cf)).toHaveLength(0);                                   // nothing saved yet
     const saved = await (await post(`/data/apply/${preview.id}`)).json() as { message: string };
-    expect(saved.message).toMatch(/Saved 9 new items from Gemini\. 1 rule waits in Review\. 1 skipped/);
+    expect(saved.message).toMatch(/Saved \d new memories and \d new people or projects from Gemini\. 1 rule waits for you to accept\. 1 skipped/);
     expect(all(cf)).toHaveLength(5);
     // A bad paste says what's wrong, so the box can show it next to the text.
     const bad = await post("/data/paste", { tool: "Gemini", text: '{ "memories": [ { "kind": "fact", "text": "half' });

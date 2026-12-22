@@ -23,7 +23,7 @@ type Topic = keyof typeof TOPICS;
 const ENTRIES: Entry[] = [
   { path: "connect claude-code", topic: "context", usage: 'connect claude-code [--name "Your name"] [--no-hooks] [--dry-run]\nconnect claude-code --hosted <https://server> [--no-hooks] [--dry-run]',
     flags: "name= no-hooks dry-run hosted= key=",
-    about: "Add the MCP server to Claude Code, and hooks that put your brief in every session.\nWith --hosted: use that server; asks for the key from the app (Connections, Claude Code).\n--dry-run: show what would change, change nothing." },
+    about: "Add the MCP server to Claude Code, and hooks that put your brief in every session.\nWith --hosted: use that server; asks for the key from the app (AI tools, Claude Code).\n--dry-run: show what would change, change nothing." },
   { path: "doctor", topic: "context", usage: "doctor", about: "Check the setup and show recent usage" },
   { path: "brief", topic: "context", usage: "brief [--focus <ref>]", flags: "focus=", about: "Print the brief your AI tools get (a focus can be a space: --focus space:~/travel)" },
   { path: "search", topic: "context", usage: "search <words>", about: "Search your context" },
@@ -41,7 +41,7 @@ const ENTRIES: Entry[] = [
   { path: "serve", topic: "context", usage: "serve [--http]", flags: "http", about: "Run the MCP server for this computer (stdio, or HTTP on 127.0.0.1)" },
   { path: "hook", topic: "context", usage: "hook session-start|prompt", flags: "remote", about: "Claude Code hook handlers (read JSON on stdin); connect sets them up" },
 
-  { path: "sessions login", topic: "sessions", usage: "sessions login --url <server>", flags: "url= key= label=", about: "Connect this computer; asks for the key from the app (Connections, Claude Code)" },
+  { path: "sessions login", topic: "sessions", usage: "sessions login --url <server>", flags: "url= key= label=", about: "Connect this computer; asks for the key from the app (AI tools, Claude Code)" },
   { path: "sessions sources", topic: "sessions", usage: "sessions sources", about: "What's on this computer, and what's sent" },
   { path: "sessions enable", topic: "sessions", usage: "sessions enable <claude-code|codex|gemini-cli> [--archives]", flags: "archives", about: "Start sending a tool's sessions\n--archives: keep the original files too, to resume them on another computer" },
   { path: "sessions disable", topic: "sessions", usage: "sessions disable <tool>", about: "Stop sending a tool's sessions" },
@@ -62,7 +62,7 @@ const ENTRIES: Entry[] = [
   { path: "skills reject", topic: "skills", usage: "skills reject <name> <version>", flags: "local", about: "Reject a proposed version (local store)" },
 
   { path: "knowledge import", topic: "knowledge", usage: "knowledge import <file|folder> --space <path> [--mirror]", flags: "space= mirror as=",
-    about: "Add Markdown, text, HTML and PDF files to the store on this computer; only changed\nfiles are stored again. On a hosted server, add files on its Knowledge page.\n--mirror: also delete uploads no longer in the folder" },
+    about: "Add Markdown, text, HTML and PDF files to the store on this computer; only changed\nfiles are stored again. On a hosted server, add files on its Documents page.\n--mirror: also delete uploads no longer in the folder" },
   { path: "knowledge list", topic: "knowledge", usage: "knowledge list [--space <path>]", flags: "space= as=", about: "List documents" },
   { path: "knowledge delete", topic: "knowledge", usage: "knowledge delete <doc_id>", flags: "as=", about: "Delete a document" },
   { path: "sources add", topic: "knowledge", usage: 'sources add github <owner/repo> --space <path> [--ref main] [--include "docs/**/*.md,README*"] [--every 360] [--token]\nsources add linear --team ENG [--project <name>] --space <path> [--every 360]\nsources add twenty <https://crm.example.com> --space <path> [--objects company,person,opportunity,note,task]',

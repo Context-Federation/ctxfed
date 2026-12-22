@@ -171,7 +171,7 @@ ${clientIdentity(txn)}
 <form method="post" action="/consent/approve" data-allow>
   <input type="hidden" name="txn" value="${e(txn.id)}"><input type="hidden" name="seen" value="" autocomplete="off">
   ${only ? "" : `<p class="what">It will read what you tick, and save new things you tell it.</p>`}${choices}
-  <p class="hint end">You can change this or disconnect it any time in the app, under Connections.</p>
+  <p class="hint end">You can change this or disconnect it any time in the app, under AI tools.</p>
   <div class="row"><button type="submit" name="decision" value="deny">Cancel</button><button class="primary" type="submit" name="decision" value="allow">Allow</button></div>
 </form><script src="/assets/allow.js?v=1"></script>`);
 }

@@ -71,7 +71,7 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
       if (input.state !== undefined && input.state !== "active" && input.state !== "paused") throw new CFError("invalid_input", "state is active or paused");
       const view = await sources().update(me(res), String(req.params.id), input);
       res.json({ source: view, message: input.state === "paused" ? "Paused. It won't sync until it's resumed." : input.state === "active" ? "Resumed."
-        : input.propose === "on_change" ? "Turned on. After each sync, the assistant drafts memories from new and changed documents; they wait in Review."
+        : input.propose === "on_change" ? "Turned on. After each sync, the assistant drafts memories from new and changed documents; they wait for you under Needs you."
         : input.propose !== undefined ? "Turned off. Nothing is drafted from this source."
         : input.secret !== undefined ? "Saved. The new credential works, and the source is syncing now." : "Saved." });
     } catch (e) { send(res, e); }
@@ -110,5 +110,5 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
 export function draftReply(a: { queued: number; skipped?: number; message?: string }) {
   const n = a.queued;
   return { queued: n, skipped: a.skipped ?? 0, message: a.message ??
-    (n ? `Drafting from ${n} document${n === 1 ? "" : "s"}. Proposals appear in Review in a few minutes.` : "Nothing new to draft: these versions were drafted from already.") };
+    (n ? `Drafting from ${n} document${n === 1 ? "" : "s"}. The suggestions appear under Needs you in a few minutes.` : "Nothing new to draft: these versions were drafted from already.") };
 }

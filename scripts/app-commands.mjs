@@ -140,7 +140,7 @@ async function main() {
     },
     "skills sync": async (cmd) => {
       const mine = (await get("/skills")).skills.find((s) => s.name === "release-notes");
-      if (mine) await post(`/skills/${mine.id}/versions/1`, { action: "confirm" });      // as its owner would in Review
+      if (mine) await post(`/skills/${mine.id}/versions/1`, { action: "confirm" });      // as its owner would under Needs you
       const r = sh(pc, cmd);
       check(cmd, r, r.code === 0 && existsSync(join(pc.home, ".agents/skills/release-notes/SKILL.md")));
     },

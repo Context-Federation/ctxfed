@@ -49,7 +49,7 @@ without invites: `CF_SIGNUP=open` (anyone who can reach the server) or `CF_SIGNU
 
 ### Connecting AI tools
 
-The app's **Connections** page shows the steps for each tool. The MCP endpoint is `https://<domain>/mcp`
+The app's **AI tools** page shows the steps for each tool. The MCP endpoint is `https://<domain>/mcp`
 (OAuth 2.1, discovered automatically). Claude Code: the app creates a key and shows these two commands; paste the key
 when it asks (never on the command line, so it stays out of shell history):
 

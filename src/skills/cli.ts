@@ -40,7 +40,7 @@ export function printResult(r: SaveResult) {
   console.log(`${r.merged ? "Unchanged" : r.state === "confirmed" ? "✓ Confirmed" : "✓ Proposed"}: ${r.skill.name} v${r.version} in ${r.skill.space}`);
   for (const [k, v] of [["added", d.added], ["changed", d.changed], ["removed", d.removed]] as const) if (v.length) console.log(`  ${k}: ${v.join(", ")}`);
   for (const w of r.warnings) console.log(`  warning ${w.code}${w.path ? ` (${w.path}${w.line ? `:${w.line}` : ""})` : ""}: ${w.message}`);
-  if (r.state === "proposed" && !r.merged) console.log("  It waits for an owner of the space to review the diff and confirm it (the app's Review page, or ctxfed skills review locally).");
+  if (r.state === "proposed" && !r.merged) console.log("  It waits for an owner of the space to read the changes and accept it (Needs you in the app, or ctxfed skills review locally).");
 }
 
 export async function skillsCommand(rest: string[], flags: Flags, open: () => { cf: CF; connection: Connection }) {
@@ -49,7 +49,7 @@ export async function skillsCommand(rest: string[], flags: Flags, open: () => { 
   const source = (): SkillSource => (hosted ? hostedSource(hosted.url, hosted.key) : (() => { const { cf, connection } = open(); return localSource(cf, connection); })());
 
   if (sub === "login") {
-    if (typeof flags.url !== "string") throw new Error("Usage: ctxfed skills login --url <server> (then paste a device key from the app: Connections, Claude Code, with \"Keep my chats\" ticked)");
+    if (typeof flags.url !== "string") throw new Error("Usage: ctxfed skills login --url <server> (then paste a device key from the app: AI tools, Claude Code, with \"Keep my chats\" ticked)");
     const key = String(flags.key ?? process.env.CF_KEY ?? "").trim();
     if (!key.startsWith("cfd_")) throw new Error("Set CF_KEY to a device key (it starts with cfd_), or run `ctxfed sessions login --url <server>`, which asks for it.");
     const n = (await hostedSource(flags.url, key).index()).length;
@@ -87,7 +87,7 @@ export async function skillsCommand(rest: string[], flags: Flags, open: () => { 
       printResult({ ...preview, state: "proposed", merged: preview.merged });
       if (preview.merged) return;
     }
-    if (flags.confirm && hosted) console.log("A device key can't confirm: the space owner confirms it in the app's Review page.");
+    if (flags.confirm && hosted) console.log("A device key can't accept it: the space's owner does, in the app under Needs you.");
     printResult(await src.push(input, { confirm: !!flags.confirm && !hosted }));
     return;
   }
@@ -97,9 +97,9 @@ export async function skillsCommand(rest: string[], flags: Flags, open: () => { 
     for (const s of skills) console.log(`${s.name.padEnd(28)} ${`${s.space} v${s.version}`.padEnd(26)} ${s.description.replace(/\s+/g, " ").slice(0, 90)}`);
     return;
   }
-  // Review at the terminal: local store only (hosted servers have the Review page).
+  // Review at the terminal: local store only (hosted servers have Needs you in the app).
   if (["review", "confirm", "reject"].includes(sub)) {
-    if (hosted && !flags.local) throw new Error("On a hosted server, review skills in the app (Review). Add --local for this computer's own store.");
+    if (hosted && !flags.local) throw new Error("On a hosted server, accept skills in the app, under Needs you. Add --local for this computer's own store.");
     const { cf, connection } = open();
     const access = new Access(cf.store, { ...connection, client: "cli" });
     const find = (ref: string) => skillRecords(cf.store, access.readable).find((s) => isCurrent(s) && (s.id === ref || s.name === ref));

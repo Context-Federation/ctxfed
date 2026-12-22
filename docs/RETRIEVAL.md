@@ -21,7 +21,7 @@ Ranking is not normative in the spec; this is what this server does.
 - **Exact duplicates** (same kind, subject, scope and text, ignoring case and spacing) are merged: no new memory, the
   new source is added to the existing one, reported in `merged` (spec §7.3).
 - **Near-duplicates** (same space, kind and main subject, ≥ 60% of words shared) are saved, with a warning naming the
-  existing memory and suggesting `supersedes`. They also show in Review → "Memories that say nearly the same thing",
+  existing memory and suggesting `supersedes`. They also show under Needs you, Tidy up ("These say nearly the same"),
   where keeping one ends the other (kept in history, `replaced_by` extension) and "Keep both" hides the pair.
 - **Slots:** status, handoff and keyed facts hold one current value per subject; a new one ends the old (`slot_replaced`).
 - **Collisions:** each `remember` call runs in one SQLite transaction, so parallel writes are serialized: ten identical

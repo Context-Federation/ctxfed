@@ -52,7 +52,7 @@ CREATE TABLE merge_dismissed (user TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NU
 CREATE TABLE metrics_hourly (hour TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, total_ms INTEGER NOT NULL DEFAULT 0, max_ms INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hour, kind, name));
 CREATE TABLE oauth_clients (client_id TEXT PRIMARY KEY, json TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE oauth_codes (hash TEXT PRIMARY KEY, connection TEXT NOT NULL, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, challenge TEXT NOT NULL, resource TEXT, expires INTEGER NOT NULL, used_at INTEGER);
-CREATE TABLE oauth_connections (id TEXT PRIMARY KEY, json TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT);
+CREATE TABLE oauth_connections (id TEXT PRIMARY KEY, json TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT, last_read_at TEXT, last_save_at TEXT);
 CREATE TABLE oauth_tokens (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, connection TEXT NOT NULL, client_id TEXT NOT NULL, resource TEXT, expires INTEGER NOT NULL, used_at INTEGER);
 CREATE TABLE oauth_txns (id TEXT PRIMARY KEY, json TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE pending_moves (id TEXT PRIMARY KEY, record TEXT NOT NULL, to_space TEXT NOT NULL, by_user TEXT NOT NULL, created_at TEXT NOT NULL, review_group TEXT);

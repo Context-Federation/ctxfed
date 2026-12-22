@@ -50,6 +50,13 @@ const fact = memory("fact"), rule = memory("rule");
 const confirmedRule = async (w: Where) => { const id = await rule(w); if (!cf.confirm("sarah", id)) throw new Error("not confirmed"); return id; };
 const confirmedSkill = async (w: Where) => { const id = await skill(w); if (!cf.confirmSkill("sarah", id, 1)) throw new Error("not confirmed"); return id; };
 
+/** An AI tool Sarah connected, allowed her own space. */
+const connected = () => {
+  const txn = { id: `t${++n}`, client_id: `app-${n}`, client_name: `CANARY-personal tool ${n}`, user: "sarah", params: { codeChallenge: "x", redirectUri: "http://127.0.0.1:9/cb" } };
+  hosted.provider.approve(txn, ["~"], "~", "http://127.0.0.1:1/");
+  return hosted.provider.listConnections("sarah").find((c) => c.client_id === `app-${n}`)!.id;
+};
+
 interface Row {
   method: string; route: string;
   /** What this row tries, when the route has more than one. */
@@ -130,7 +137,11 @@ const ROWS: Row[] = [
   { method: "DELETE", route: "/devices/:id", min: "owner", where: ["personal"], make: async () => hosted.library!.createDevice("sarah", `d${++n}`).id },
   ...([["GET", ""], ["GET", "/handoff"], ["GET", "/archive"], ["DELETE", ""]] as const).map(([method, rest]): Row => ({ method, route: `/sessions/:id${rest}`, min: "owner", where: ["personal"],
     make: async () => "ses_01JZZZZZZZZZZZZZZZZZZZZZZZ", skipAllowed: "covered in library.test.ts" })),
-  ...([["POST", "/setup"], ["DELETE", ""]] as const).map(([method, rest]): Row => ({ method, route: `/connections/:id${rest}`, min: "owner", where: ["personal"], make: async () => "con_nope", body: () => ({ done: true }), skipAllowed: "covered in hosted.test.ts" })),
+  { method: "PATCH", route: "/claude-code/keys/:id", min: "owner", where: ["personal"], make: async () => { createHookKey(cf, "sarah", `k${++n}`); return listHookKeys(cf, "sarah").find((k) => k.label === `k${n}`)!.id; }, body: () => ({ spaces: ["~", "novapay"] }) },
+  // Sarah's connected tools: only she says what they may use (spaces she isn't in: see connections.test.ts).
+  { method: "PATCH", route: "/connections/:id", min: "owner", where: ["personal"], make: async () => connected(), body: () => ({ spaces: ["~", "novapay"], saves_to: "novapay" }) },
+  { method: "PATCH", route: "/connections/:id", what: "one more space", min: "owner", where: ["personal"], make: async () => connected(), body: () => ({ add: "novapay/board" }) },
+  { method: "DELETE", route: "/connections/:id", min: "owner", where: ["personal"], make: async () => connected() },
   // Your own account; the limits and flows have their own tests. Signed out and without CSRF must be refused.
   ...["/claude-code/keys", "/devices", "/sessions/import", "/data/paste", "/data/import", "/data/apply/:id", "/account/delete"].map((route): Row => ({ method: "POST", route, min: "any", url: () => route.replace(":id", "x"), body: () => ({}), skipAllowed: "own data" })),
   // Admins only: for everyone else it doesn't exist.

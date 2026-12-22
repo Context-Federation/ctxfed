@@ -103,12 +103,12 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       user, label: u.label, email: primaryEmail(cf, user) ?? null, csrf: (res.locals.session as WebSession).csrf,
       counts: { memories: items, review: pending.proposed.length + pending.moves.length + skillsWaiting + changedSources,
                 skills: skillRecords(cf.store, access.readable).filter((s) => isCurrent(s)).length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
-                setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.setup_done_at).length },
-      // First-run checklist on Home: connect a tool, add the line, save something from a tool, a second tool, the library.
+                setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.last_read_at && !c.untracked).length },
+      // First-run checklist on Home: connect a tool, see it read, save something from a tool, a second tool, the library.
       onboarding: (() => {
         const conns = opts.provider?.listConnections(user) ?? [];
         const fromTools = cf.store.memories(access.readable).filter((m) => m.provenance.actor.kind === "agent" && !["web", "review_ui", "assistant", "library"].includes(m.provenance.actor.client)).length;
-        return { connected: conns.length, setup_done: conns.filter((c) => !!c.setup_done_at).length, saved_from_tools: fromTools,
+        return { connected: conns.length, setup_done: conns.filter((c) => !!c.last_read_at || c.untracked).length, saved_from_tools: fromTools,
                  devices: opts.library ? opts.library.devices(user).length : null };
       })(),
       spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),

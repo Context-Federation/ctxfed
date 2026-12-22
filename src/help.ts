@@ -41,7 +41,7 @@ const ENTRIES: Entry[] = [
   { path: "serve", topic: "context", usage: "serve [--http]", flags: "http", about: "Run the MCP server for this computer (stdio, or HTTP on 127.0.0.1)" },
   { path: "hook", topic: "context", usage: "hook session-start|prompt", flags: "remote", about: "Claude Code hook handlers (read JSON on stdin); connect sets them up" },
 
-  { path: "sessions login", topic: "sessions", usage: "sessions login --url <server>", flags: "url= key= label=", about: "Connect this computer; asks for the key from the app (Settings, Chat library)" },
+  { path: "sessions login", topic: "sessions", usage: "sessions login --url <server>", flags: "url= key= label=", about: "Connect this computer; asks for the key from the app (Connections, Claude Code)" },
   { path: "sessions sources", topic: "sessions", usage: "sessions sources", about: "What's on this computer, and what's sent" },
   { path: "sessions enable", topic: "sessions", usage: "sessions enable <claude-code|codex|gemini-cli> [--archives]", flags: "archives", about: "Start sending a tool's sessions\n--archives: keep the original files too, to resume them on another computer" },
   { path: "sessions disable", topic: "sessions", usage: "sessions disable <tool>", about: "Stop sending a tool's sessions" },

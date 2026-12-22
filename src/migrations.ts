@@ -15,6 +15,8 @@ export interface Migration {
   up: (db: DatabaseSync) => void;
 }
 
+export const LAST_USED_MIGRATION = "when connections were last used";
+
 /** Adds a column if it isn't there yet (older databases created it with a try/catch ALTER). */
 export function addColumn(db: DatabaseSync, table: string, column: string, decl: string) {
   const cols = (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
@@ -216,6 +218,11 @@ export const CORE_MIGRATIONS: Migration[] = [
                                               PRIMARY KEY (space, doc, text_hash));
       CREATE INDEX IF NOT EXISTS kn_rejected_doc ON kn_rejected (doc);
     `),
+  },
+  {
+    // When each connection last read context and last saved, to the minute: the proof on the AI tools page that a tool works.
+    id: 14, name: LAST_USED_MIGRATION,
+    up: (db) => { addColumn(db, "oauth_connections", "last_read_at", "TEXT"); addColumn(db, "oauth_connections", "last_save_at", "TEXT"); },
   },
 ];
 

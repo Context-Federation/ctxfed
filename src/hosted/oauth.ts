@@ -3,7 +3,7 @@
 // - Authorization: login + consent page that sets the connection's granted spaces and default write space.
 // - Tokens: opaque, stored as SHA-256 hashes, bound to this resource (audience), refresh tokens rotate.
 import { createHash, randomBytes } from "node:crypto";
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
 import { InvalidGrantError, InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
@@ -12,7 +12,8 @@ import type { OAuthClientInformationFull, OAuthTokenRevocationRequest, OAuthToke
 import type { CF } from "../cf.js";
 import type { Connection } from "../types.js";
 import { count } from "../metrics.js";
-import { nowIso } from "../util.js";
+import { LAST_USED_MIGRATION } from "../migrations.js";
+import { clock, nowIso } from "../util.js";
 import { guardedGetText } from "./netguard.js";
 import { renderLogin } from "./pages.js";
 
@@ -28,25 +29,38 @@ const token = () => randomBytes(32).toString("base64url");
 const nowS = () => Math.floor(Date.now() / 1000);
 
 /** Which kind of app a client is, for setup instructions and counts. */
-export type ClientFamily = "claude" | "claude-code" | "chatgpt" | "other";
+export type ClientFamily = "claude" | "claude-code" | "chatgpt" | "codex" | "cursor" | "other";
 export function clientFamily(clientId: string, name = ""): ClientFamily {
   const s = `${clientId} ${name}`.toLowerCase();
   if (/claude[ -]?code/.test(s)) return "claude-code";
   if (/claude|anthropic/.test(s)) return "claude";
+  if (/\bcodex/.test(s)) return "codex";
   if (/chatgpt|openai/.test(s)) return "chatgpt";
+  if (/\bcursor/.test(s)) return "cursor";
   return "other";
 }
 
 export interface StoredConnection {
   id: string;
-  /** When the person confirmed the "use Context Federation" line is in the app's settings (or said it isn't needed). */
-  setup_done_at?: string;
   user: string;
   client_id: string;
   client_name: string;
   granted: string[];
   default_write_space: string;
 }
+
+/** A connection with what we saw it do. */
+export interface ListedConnection extends StoredConnection {
+  created_at: string;
+  /** When it last read context and last saved something, to the minute. */
+  last_read_at: string | null;
+  last_save_at: string | null;
+  /** It was made before this server kept those times, so "never read" would be a guess. */
+  untracked: boolean;
+}
+
+/** Times are kept to about a minute, so a busy connection doesn't write on every request. */
+const USE_EVERY_MS = 60_000;
 
 export interface PendingAuthorization {
   id: string;
@@ -81,7 +95,8 @@ export class CFOAuthProvider implements OAuthServerProvider {
   constructor(
     private cf: CF,
     readonly resourceUrl: URL,
-    private opts: { allowInsecureCimd?: boolean; fetchImpl?: typeof fetch; loginPage?: (txn: PendingAuthorization) => string } = {},
+    private opts: { allowInsecureCimd?: boolean; fetchImpl?: typeof fetch; /** The first page of an authorization: sign-in, or the Allow page for someone who is signed in already. */
+      startPage?: (txn: PendingAuthorization, req: Request) => string } = {},
   ) {
   }
 
@@ -122,7 +137,6 @@ export class CFOAuthProvider implements OAuthServerProvider {
     return !!this.opts.allowInsecureCimd && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(id);
   }
 
-  /** Client ID Metadata Document: the client_id is an HTTPS URL serving the client's metadata. */
   /** Client ID Metadata Document: the client_id is an HTTPS URL serving the client's metadata. */
   private async fetchCimd(id: string): Promise<OAuthClientInformationFull | undefined> {
     const hit = this.cimdCache.get(id);
@@ -178,7 +192,7 @@ export class CFOAuthProvider implements OAuthServerProvider {
     this.saveTxn(txn);
     const secure = this.resourceUrl.protocol === "https:" ? "; Secure" : "";
     res.append("Set-Cookie", `${txnCookieName(txn.id)}=${secret}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${TXN_TTL_S}${secure}`);
-    res.status(200).type("html").send(this.opts.loginPage ? this.opts.loginPage(txn) : renderLogin(txn));
+    res.status(200).type("html").send(this.opts.startPage ? this.opts.startPage(txn, res.req) : renderLogin(txn));
   }
 
   saveTxn(txn: PendingAuthorization) {
@@ -275,18 +289,33 @@ export class CFOAuthProvider implements OAuthServerProvider {
     return row && JSON.parse(row.json);
   }
 
-  listConnections(user: string): (StoredConnection & { created_at: string })[] {
-    return (this.cf.store.db.prepare("SELECT json, created_at FROM oauth_connections WHERE revoked_at IS NULL").all() as { json: string; created_at: string }[])
-      .map((r) => ({ ...JSON.parse(r.json), created_at: r.created_at })).filter((c) => c.user === user);
+  listConnections(user: string): ListedConnection[] {
+    const since = this.usesKeptSince();
+    return (this.cf.store.db.prepare("SELECT json, created_at, last_read_at, last_save_at FROM oauth_connections WHERE revoked_at IS NULL ORDER BY created_at DESC").all() as
+      { json: string; created_at: string; last_read_at: string | null; last_save_at: string | null }[])
+      .map((r) => ({ ...(JSON.parse(r.json) as StoredConnection), created_at: r.created_at, last_read_at: r.last_read_at, last_save_at: r.last_save_at,
+        untracked: !r.last_read_at && r.created_at < since })).filter((c) => c.user === user);
   }
 
-  /** Records that the setup step for a connection is done (or undoes it). */
-  markSetup(id: string, done: boolean) {
-    const conn = this.connection(id);
-    if (!conn) return;
-    const next = { ...conn, setup_done_at: done ? nowIso() : undefined };
-    this.cf.store.db.prepare("UPDATE oauth_connections SET json = ? WHERE id = ?").run(JSON.stringify(next), id);
-    if (done && !conn.setup_done_at) count(this.cf.store.db, "onboarding", `setup_done_${clientFamily(conn.client_id, conn.client_name)}`);
+  /** When this database started keeping last read and last save: the time of that migration. */
+  private usesKeptSince(): string {
+    return (this.cf.store.db.prepare("SELECT applied_at FROM schema_migrations WHERE namespace = 'core' AND name = ?").get(LAST_USED_MIGRATION) as { applied_at: string } | undefined)?.applied_at ?? "";
+  }
+
+  /** Notes that a connection read or saved something, at most once a minute. The first read means its setup works. */
+  noteUse(id: string, kind: "read" | "save") {
+    const column = kind === "read" ? "last_read_at" : "last_save_at";
+    const row = this.cf.store.db.prepare(`SELECT ${column} AS at FROM oauth_connections WHERE id = ? AND revoked_at IS NULL`).get(id) as { at: string | null } | undefined;
+    if (!row || (row.at && clock.now().getTime() - Date.parse(row.at) < USE_EVERY_MS)) return;
+    this.cf.store.db.prepare(`UPDATE oauth_connections SET ${column} = ? WHERE id = ?`).run(nowIso(), id);
+    const conn = kind === "read" && !row.at ? this.connection(id) : undefined;
+    if (conn) count(this.cf.store.db, "onboarding", `setup_done_${clientFamily(conn.client_id, conn.client_name)}`);
+  }
+
+  /** Changes what a connection may use. It applies to tokens already issued, which name the connection, not its spaces. */
+  setGrant(id: string, granted: string[], savesTo: string) {
+    this.cf.store.db.prepare("UPDATE oauth_connections SET json = json_set(json, '$.granted', json(?), '$.default_write_space', ?) WHERE id = ? AND revoked_at IS NULL")
+      .run(JSON.stringify(granted), savesTo, id);
   }
 
   revokeConnection(id: string) {

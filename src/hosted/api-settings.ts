@@ -10,8 +10,9 @@ import { isDiskFull } from "../storage.js";
 import { CFError, type Role } from "../types.js";
 import { answerSpaceInvite, cancelSpaceInvite, createSharedSpace, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, membershipsInside, pendingSpaceInvites, removeFromSpace, setSpaceRole,
          sharedSpaceByPath, soleOwnerships, spaceMembers, spacesForUser } from "./accounts.js";
-import { createHookKey, listHookKeys, revokeHookKey } from "./hookkeys.js";
-import { type CFOAuthProvider, clientFamily } from "./oauth.js";
+import { createHookKey, listHookKeys, revokeHookKey, setHookKeySpaces } from "./hookkeys.js";
+import { canSaveTo, checkGrant, currentGrant, grantOptions, placeList } from "./grants.js";
+import { type CFOAuthProvider, clientFamily, type ListedConnection } from "./oauth.js";
 import { CONNECTED_PROMPT, importPaste, PASTE_PROMPT, type PastedContext, PasteError, parsePaste } from "./paste.js";
 import { clientLabel } from "./review.js";
 import type { Sessions, WebSession } from "./sessions.js";
@@ -51,20 +52,35 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     handler: (_req, res) => { res.status(429).json({ error: "rate_limited", message: "Too many imports in a short time. Wait a few minutes." }); } });
 
   // ---- connected tools -------------------------------------------------------------------------
+  const connectionView = (c: ListedConnection) => ({ id: c.id, name: c.client_name, site: clientLabel(cf, c.client_id), granted: currentGrant(cf, c.user, c.granted),
+    saves_to: canSaveTo(cf, c.user, c.granted, c.default_write_space) ? c.default_write_space : null, since: c.created_at, family: clientFamily(c.client_id, c.client_name), last_read: c.last_read_at, last_save: c.last_save_at, untracked: c.untracked });
+  /** The spaces a request asks for: the whole list, or what is there plus one. */
+  const pickedSpaces = (req: Request, now: string[]): string[] | undefined => {
+    const b = (req.body ?? {}) as { spaces?: unknown; add?: unknown };
+    if (typeof b.add === "string") return [...now, b.add];
+    return Array.isArray(b.spaces) && b.spaces.length && b.spaces.length <= 500 && b.spaces.every((x) => typeof x === "string") ? b.spaces as string[] : undefined;
+  };
   router.get("/connections", (_req, res) => {
     res.json({
       mcpUrl, useLine: USE_LINE,
-      connections: opts.provider.listConnections(me(res)).map((c) => ({ id: c.id, name: c.client_name, site: clientLabel(cf, c.client_id),
-        granted: c.granted, saves_to: c.default_write_space, since: c.created_at, family: clientFamily(c.client_id, c.client_name), setup_done: !!c.setup_done_at })),
+      spaces: grantOptions(cf, me(res)), connections: opts.provider.listConnections(me(res)).map(connectionView),
     });
   });
-  // The onboarding step after connecting: the person confirms the "use Context Federation" line is in the app's settings.
-  router.post("/connections/:id/setup", express.json({ limit: "4kb" }), (req, res) => {
+  // Change what a connected tool can use. Only its signed-in owner, here in the app: a tool has no way to widen its own
+  // access, and its token doesn't work on this API. It applies at once to the tokens the tool already has.
+  // { spaces, saves_to? } sets the whole choice; { add } gives it one more space and leaves the rest alone.
+  router.patch("/connections/:id", json, (req, res) => {
     const c = opts.provider.connection(String(req.params.id));
-    if (!c || c.user !== me(res)) return fail(res, 404, "That connection is gone.");
-    const done = (req.body as { done?: unknown } | undefined)?.done !== false;
-    opts.provider.markSetup(c.id, done);
-    ok(res, done ? `Done. ${c.client_name} now uses your context.` : "");
+    if (!c || c.user !== me(res)) return fail(res, 404, "That tool isn't connected any more.");
+    const spaces = pickedSpaces(req, currentGrant(cf, c.user, c.granted));
+    if (!spaces) return fail(res, 400, "Choose at least one space.");
+    const wants = (req.body as { saves_to?: unknown }).saves_to;
+    let r = checkGrant(cf, c.user, spaces, typeof wants === "string" ? wants : c.default_write_space);
+    // Adding a space to a tool whose old place to save is gone: it asks, rather than saving somewhere by itself.
+    if ("error" in r && wants === undefined && "add" in req.body) r = checkGrant(cf, c.user, spaces, "ask");
+    if ("error" in r) return fail(res, 400, r.error);
+    opts.provider.setGrant(c.id, r.granted, r.saves_to);
+    ok(res, `${c.client_name} can now use ${placeList(r.granted)}.`, { connection: connectionView(opts.provider.listConnections(c.user).find((x) => x.id === c.id)!) });
   });
   router.delete("/connections/:id", (req, res) => {
     const c = opts.provider.connection(String(req.params.id));
@@ -119,7 +135,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     try {
       createSharedSpace(cf, { path, owner: user, restricted, description: String(req.body?.description ?? "").replace(/\s+/g, " ").trim().slice(0, 200) });
       ok(res, parent ? `Created ${path}.${restricted ? ` Only the people you add see it, not everyone in ${parent}.` : ` Everyone in ${parent} sees it.`}`
-        : `Created ${name}. Invite people, then grant it to the tools that should see it.`);
+        : `Created ${name}. Only you are in it so far.`);
     } catch (e) { fail(res, 400, (e as Error).message.replace(/Space "(.*)" already exists/, "$1 is taken. Try another name")); }
   });
   router.delete("/spaces/:path", (req, res) => {
@@ -170,22 +186,33 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const path = String(req.params.path);
     const accept = req.body?.answer === "accept";
     if (!answerSpaceInvite(cf, me(res), path, accept)) return fail(res, 404, "That invitation is no longer there.");
-    ok(res, accept ? `You joined ${path}. Grant it to a connected tool to use it there.` : "Invitation declined.");
+    ok(res, accept ? `You joined ${path}.` : "Invitation declined.");
   });
 
   // ---- Claude Code keys ------------------------------------------------------------------------
-  router.get("/claude-code/keys", (_req, res) => { res.json({ keys: listHookKeys(cf, me(res)), origin: opts.baseUrl.origin }); });
+  router.get("/claude-code/keys", (_req, res) => { res.json({ keys: listHookKeys(cf, me(res)).map((k) => ({ ...k, spaces: currentGrant(cf, me(res), k.spaces) })), origin: opts.baseUrl.origin }); });
   router.post("/claude-code/keys", json, (req, res) => {
     const user = me(res);
-    const mine = new Set(spacesForUser(cf, user).map((x) => x.path));
-    const picked = (Array.isArray(req.body?.spaces) ? req.body.spaces : []).map(String).filter((p: string) => mine.has(p));
-    const { id, key } = createHookKey(cf, user, String(req.body?.label ?? "").trim() || "Claude Code", picked.length ? picked : ["~"]);
+    const r = checkGrant(cf, user, Array.isArray(req.body?.spaces) && req.body.spaces.length ? req.body.spaces.map(String) : ["~"], "ask");
+    if ("error" in r) return fail(res, 400, r.error);
+    const { id, key } = createHookKey(cf, user, String(req.body?.label ?? "").trim() || "Claude Code", r.granted);
     const origin = opts.baseUrl.origin;
     res.status(201).json({ id, key, command: `npm install -g ctxfed\nctxfed connect claude-code --hosted ${origin}` });   // asks for the key: kept out of shell history
   });
+  // What Claude Code on one computer can read: the same choices and checks as a connected tool, reading only.
+  router.patch("/claude-code/keys/:id", json, (req, res) => {
+    const user = me(res), k = listHookKeys(cf, user).find((x) => x.id === String(req.params.id));
+    if (!k) return fail(res, 404, "That computer isn't connected any more.");
+    const spaces = pickedSpaces(req, currentGrant(cf, user, k.spaces));
+    if (!spaces) return fail(res, 400, "Choose at least one space.");
+    const r = checkGrant(cf, user, spaces, "ask");
+    if ("error" in r) return fail(res, 400, r.error);
+    setHookKeySpaces(cf, user, k.id, r.granted);
+    ok(res, `Claude Code on ${k.label} can now read ${placeList(r.granted)}.`);
+  });
   router.delete("/claude-code/keys/:id", (req, res) => {
-    if (!revokeHookKey(cf, me(res), String(req.params.id))) return fail(res, 404, "That key was already gone.");
-    ok(res, "Key revoked. Hooks using it stop working now.");
+    if (!revokeHookKey(cf, me(res), String(req.params.id))) return fail(res, 404, "That computer was already removed.");
+    ok(res, "Removed. Claude Code on that computer no longer gets your context by itself.");
   });
 
   // ---- bring context in, take it out -------------------------------------------------------------

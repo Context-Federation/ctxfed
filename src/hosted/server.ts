@@ -12,11 +12,12 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { createOAuthMetadata, getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { CF } from "../cf.js";
 import { buildServer } from "../mcp.js";
-import { addUser, checkPassword, spacesForUser, takeInvite } from "./accounts.js";
+import { addUser, checkPassword, takeInvite } from "./accounts.js";
+import { checkGrant, grantOptions } from "./grants.js";
 import { lockMessage, PasswordGuard, type PasswordGuardOptions } from "./password-guard.js";
 import { CFOAuthProvider, type PendingAuthorization, txnFromBrowser } from "./oauth.js";
 import { ClientAssertionVerifier, ClientAuthError, JWT_BEARER, type KeyedClient, peekJwt, SUPPORTED_ALGS } from "./clientauth.js";
-import { escapeHtml, renderConsent, renderError, renderLogin, renderMessage, renderPage, renderWebLogin, type LoginOptions } from "./pages.js";
+import { renderConsent, renderError, renderLogin, renderMessage, renderPage, renderWebLogin, type LoginOptions } from "./pages.js";
 import { safeReturn, Sessions } from "./sessions.js";
 import { mountClaudeCodeHooks } from "./claudecode.js";
 import { mountApi } from "./api.js";
@@ -24,7 +25,7 @@ import { mountLibraryDeviceApi } from "./api-library.js";
 import { mountSkillsDeviceApi } from "./api-skills.js";
 import { Library, type LibraryLimits } from "../library/store.js";
 import type { ImportReport } from "../bundle.js";
-import { type Identity, linkIdentity, type OidcProviderConfig, OidcSignIn, SignInError, type SignupPolicy, signupAllowed, newUserId,
+import { type Identity, linkIdentity, primaryEmail, type OidcProviderConfig, OidcSignIn, SignInError, type SignupPolicy, signupAllowed, newUserId,
          type SignInTarget, userForIdentity } from "./signin.js";
 
 export interface HostedOptions {
@@ -106,7 +107,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   if (!passwordLogin && !signin) throw new Error("Enable password sign-in or configure at least one identity provider");
   const loginOpts: LoginOptions = { password: passwordLogin, providers: (opts.oidc ?? []).map((p) => ({ id: p.id, label: p.label })), legal: opts.legal };
   const login = (txn: PendingAuthorization, error?: string) => renderLogin(txn, error, loginOpts);
-  const provider = new CFOAuthProvider(cf, resource, { allowInsecureCimd: opts.allowInsecureCimd, fetchImpl: opts.fetchImpl, loginPage: (t) => login(t) });
+  const provider = new CFOAuthProvider(cf, resource, { allowInsecureCimd: opts.allowInsecureCimd, fetchImpl: opts.fetchImpl, startPage: (t, req) => start(t, req) });
   const app = express();
   app.set("trust proxy", opts.trustProxy ?? false);     // behind a reverse proxy, set the number of proxies (CF_TRUST_PROXY)
   app.disable("x-powered-by");
@@ -192,6 +193,16 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   const frameGuard: express.RequestHandler = (_req, res, next) => { res.set("X-Frame-Options", "DENY").set("Content-Security-Policy", "frame-ancestors 'none'; default-src 'self'; base-uri 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"); next(); };
 
   const sessions = new Sessions(cf, opts.baseUrl.protocol === "https:");
+  /** What someone sees when an AI tool asks for access: the Allow page if they are signed in here already, else sign-in. */
+  const start = (txn: PendingAuthorization, req: express.Request) => {
+    const user = sessions.get(req)?.user;
+    if (!user) return login(txn);
+    txn.user = user;
+    provider.saveTxn(txn);
+    return consent(txn);
+  };
+  const consent = (txn: PendingAuthorization, again?: { error: string; spaces: string[]; saves_to: string }) =>
+    renderConsent(txn, { name: cf.store.user(txn.user!)?.label ?? txn.user!, email: primaryEmail(cf, txn.user!) }, grantOptions(cf, txn.user!), again);
   /** A pending authorization, only for the browser that started it (stops one person approving another's sign-in). */
   const browserTxn = (req: express.Request, id: unknown) => {
     const txn = provider.getTxn(String(id ?? ""));
@@ -229,7 +240,15 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     txn.user = user;
     provider.saveTxn(txn);
     sessions.start(res, user);
-    res.type("html").send(renderConsent(txn, spacesForUser(cf, user)));
+    res.type("html").send(consent(txn));
+  });
+  // "Not you? Switch account": sign in again for the same authorization.
+  app.get("/consent/switch", frameGuard, (req, res) => {
+    const txn = browserTxn(req, req.query.txn);
+    if (!txn) { res.status(400).type("html").send(expired); return; }
+    delete txn.user;
+    provider.saveTxn(txn);
+    res.type("html").send(login(txn));
   });
 
   // … and for the web pages (review, account).
@@ -310,7 +329,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
       txn.user = user;
       provider.saveTxn(txn);
       sessions.start(res, user);
-      res.type("html").send(renderConsent(txn, spacesForUser(cf, user)));
+      res.type("html").send(consent(txn));
     });
   }
 
@@ -350,20 +369,13 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     // Same browser, and signed in there as the person the transaction belongs to.
     if (!txn?.user || sessions.get(req)?.user !== txn.user) { res.status(400).type("html").send(expired); return; }
     if (req.body.decision !== "allow") { res.redirect(302, provider.deny(txn, issuer.href)); return; }
-    const mine = new Set(spacesForUser(cf, txn.user).map((s) => s.path));
-    const granted = [req.body.grant ?? []].flat().map(String).filter((p) => mine.has(p));
-    const def = String(req.body.default ?? "~");
-    const inGrant = (p: string) => granted.some((g) => p === g || p.startsWith(`${g}/`));
-    if (!granted.length || (def !== "ask" && !(mine.has(def) && inGrant(def)))) {
-      res.status(400).type("html").send(renderConsent(txn, spacesForUser(cf, txn.user)).replace("</form>", `<p class="err">Pick at least one space, and a save location inside what you granted.</p></form>`));
-      return;
-    }
+    // An error comes back at the top of the page, with what they had ticked still ticked.
+    const spaces = [req.body.grant ?? []].flat().map(String), saves_to = String(req.body.default ?? "~");
+    const picked = checkGrant(cf, txn.user, spaces, saves_to);
+    if ("error" in picked) { res.status(400).type("html").send(consent(txn, { error: picked.error, spaces, saves_to })); return; }
     const refusal = await opts.beforeConnect?.(txn.user, txn.client_id);
-    if (refusal) {
-      res.status(403).type("html").send(renderConsent(txn, spacesForUser(cf, txn.user)).replace("</form>", `<p class="err">${escapeHtml(refusal)}</p></form>`));
-      return;
-    }
-    res.redirect(302, provider.approve(txn, granted, def, issuer.href));
+    if (refusal) { res.status(403).type("html").send(consent(txn, { error: refusal, spaces, saves_to })); return; }
+    res.redirect(302, provider.approve(txn, picked.granted, picked.saves_to, issuer.href));
   });
 
   // The MCP endpoint. Stateless: a fresh server per request, bound to the token's connection.
@@ -374,7 +386,8 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     message: { jsonrpc: "2.0", error: { code: -32000, message: "Too many requests from this connection; slow down and retry in a minute." }, id: null } });
   app.post("/mcp", bearer, mcpLimit, express.json({ limit: "1mb" }), async (req, res) => {
     const conn = provider.connectionFor(req.auth!);
-    const server = buildServer(cf, () => conn, { sharedSpaces: true, library });
+    const id = String(req.auth!.extra!.connection);
+    const server = buildServer(cf, () => conn, { sharedSpaces: true, library, onUse: (kind) => provider.noteUse(id, kind) });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on("close", () => { void transport.close(); void server.close(); });
     await server.connect(transport);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { api, type ApiError, type Moved, type MoveLook, type MoveSpace, type MoveThing, type MoveUndo, type NotMoved, type People, type Stay } from "../api";
 import { announceChange, useMessages, type Message } from "./Messages";
 import { Button, inputCls, list, LoadError, Notice, plural, Sheet, spaceName } from "./ui";
@@ -223,8 +224,10 @@ function result(r: Moved, s: MoveSpace, say: (m: Message) => void): Message {
     : `${one ? "It is a rule, so it waits" : r.wait === 1 ? "1 is a rule and waits" : `${r.wait} are rules and wait`} for ${r.owners.length && r.owners.length <= 3 ? list(r.owners, "or") : "an owner"} to accept ${r.wait === 1 ? "it" : "them"}.`) : "";
   const text = [own ? `Moved. Only you can see ${one ? "it" : "them"} now.` : `${all.charAt(0).toUpperCase()}${all.slice(1)} ${one ? "is" : "are"} now in ${r.to}.`, waits,
     r.stay ? `${staying(r.stay, r.stays)} stayed behind.` : "",
-    s.tools_lose.length && !own ? `${list(s.tools_lose)} can't see ${r.to} yet.` : ""].filter(Boolean).join(" ");
-  return { text, keep: true, short: own ? "Moved. Only you can see it now.".replace("it", one ? "it" : "them") : `${one ? "Moved" : `${r.moved} moved`} to ${r.to}.`, link: seeThem(r),
+  ].filter(Boolean).join(" ");
+  // The one thing left to do, on the space's page: it offers each tool with one tap.
+  const lose = own ? [] : s.tools_lose;
+  return { text: lose.length ? <>{text} {list(lose)} can't see {r.to} yet. <Link to={`/spaces/${r.to}#let-tools`} className="relative font-semibold underline underline-offset-4 after:absolute after:-inset-x-1 after:-inset-y-3">Let {lose.length === 1 ? "it" : "them"} use {r.to}</Link></> : text, keep: true, short: own ? "Moved. Only you can see it now.".replace("it", one ? "it" : "them") : `${one ? "Moved" : `${r.moved} moved`} to ${r.to}.`, link: seeThem(r),
     ...(r.undo.length ? { action: { label: "Undo", run: takeBack(r, s.more.count > 0, say, r.undo, 0) } } : {}) };
 }
 const seeThem = (r: Moved) => ({ to: `/context?space=${encodeURIComponent(r.to)}`, label: r.moved === 1 ? "See it" : "See them" });

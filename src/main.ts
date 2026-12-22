@@ -72,11 +72,11 @@ async function main() {
       if (rest[0] !== "claude-code") throw new Error("Only `ctxfed connect claude-code` sets a tool up for you so far. In other AI tools, add an MCP server: the command `ctxfed serve`, or your server's /mcp address.");
       checkConnect({ hooks: !flags["no-hooks"], hosted: typeof flags.hosted === "string" });   // before asking for a key or changing anything
       if (typeof flags.hosted === "string") {
-        const key = await keyFrom(flags, "cfk_", "Claude Code key", "Create one on the server's Claude Code page.");
+        const key = await keyFrom(flags, "cfk_", "Claude Code key", "The app makes one: Connections, Claude Code, Set up this computer.");
         const probe = await remoteHook("session-start", {}, { url: flags.hosted, key }, 10_000);
         const check = await fetch(new URL("/hooks/session-start", flags.hosted), { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: "{}" })
           .then((r) => r.status).catch(() => 0);
-        if (check === 401) throw new Error("The server doesn't accept that key. Create a new one on its Claude Code page.");
+        if (check === 401) throw new Error("The server doesn't accept that key. Make a new one in the app: Connections, Claude Code, Set up this computer.");
         if (check === 0) throw new Error(`Can't reach ${flags.hosted}.`);
         console.log(`✓ Key works${probe ? " (your brief came back)" : ""}`);
         connectClaudeCode({ db, hooks: !flags["no-hooks"], dryRun: !!flags["dry-run"], hosted: { url: flags.hosted, key } });
@@ -351,7 +351,7 @@ async function main() {
       const sub = rest[0];
       if (sub === "login") {
         if (typeof flags.url !== "string") throw new Error("Usage: ctxfed sessions login --url <server> (then paste the key from the app)");
-        const key = await keyFrom(flags, "cfd_", "device key", "Create one in the app: Settings, Chat library.");
+        const key = await keyFrom(flags, "cfd_", "device key", "The app makes one: Connections, Claude Code, with \"Keep my chats\" ticked.");
         await lib.login(flags.url, key, typeof flags.label === "string" ? flags.label : undefined); return;
       }
       if (sub === "sources" || !sub) { console.log(lib.sourcesReport()); return; }
@@ -366,7 +366,7 @@ async function main() {
     case "skills": {
       const { skillsCommand } = await import("./skills/cli.js");
       if (!rest.length) rest.push("list");             // on its own it only looks, like the other groups
-      if (rest[0] === "login") flags.key = await keyFrom(flags, "cfd_", "device key", "Create one in the app: Settings, Chat library.");
+      if (rest[0] === "login") flags.key = await keyFrom(flags, "cfd_", "device key", "The app makes one: Connections, Claude Code, with \"Keep my chats\" ticked.");
       await skillsCommand(rest, flags, () => openLocal(db));
       return;
     }

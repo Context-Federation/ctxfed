@@ -88,8 +88,8 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   });
   const me = (res: Response) => (res.locals.session as WebSession).user;
   const fail = (res: Response, status: number, message: string, error = "invalid_input") => res.status(status).json({ error, message });
-  const tool = async (res: Response, name: string, args: Record<string, unknown>) => {
-    const r = await cf.callTool(conn(cf, me(res)), name, args);
+  const tool = async (res: Response, name: string, args: Record<string, unknown>, as: Partial<Connection> = {}) => {
+    const r = await cf.callTool({ ...conn(cf, me(res)), ...as }, name, args);
     return r as { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { text?: string }[] };
   };
 
@@ -108,12 +108,12 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
                 waiting: { rules: pending.proposed.filter((p) => p.kind === "rule").length, memories: pending.proposed.filter((p) => p.kind !== "rule").length,
                            moves: pending.moves.length, skills: skillsWaiting, sources: changedSources },
                 skills: skillRecords(cf.store, access.readable).filter((s) => isCurrent(s)).length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
-                setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.setup_done_at).length },
-      // First-run checklist on Home: connect a tool, add the line, save something from a tool, a second tool, the library.
+                setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.last_read_at && !c.untracked).length },
+      // First-run checklist on Home: connect a tool, see it read, save something from a tool, a second tool, the library.
       onboarding: (() => {
         const conns = opts.provider?.listConnections(user) ?? [];
         const fromTools = cf.store.memories(access.readable).filter((m) => m.provenance.actor.kind === "agent" && !["web", "review_ui", "assistant", "library"].includes(m.provenance.actor.client)).length;
-        return { connected: conns.length, setup_done: conns.filter((c) => !!c.setup_done_at).length, saved_from_tools: fromTools,
+        return { connected: conns.length, setup_done: conns.filter((c) => !!c.last_read_at || c.untracked).length, saved_from_tools: fromTools,
                  devices: opts.library ? opts.library.devices(user).length : null };
       })(),
       spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
@@ -122,6 +122,14 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   });
 
   router.get("/brief", async (req, res) => {
+    // ?paste=1: to copy by hand where a tool can't be connected. Only from their own space, so that nothing shared or
+    // restricted leaves unnoticed; without the lines that only a connected tool can act on. "" when nothing is saved yet.
+    if (req.query.paste === "1") {
+      const b = (await tool(res, "get_context_brief", {}, { granted: ["~"], default_write_space: "~" })).structuredContent as { markdown: string; sections: { name: string }[] };
+      const says = b.sections.some((s) => !["owner", "spaces", "skills"].includes(s.name));
+      res.json({ markdown: says ? b.markdown.split("\n").filter((l) => !/^(Spaces you can save to: |Skills you can load with get_skill|_.*Use search for more; )/.test(l)).join("\n").trim() : "" });
+      return;
+    }
     const focus = typeof req.query.focus === "string" && req.query.focus.trim() ? req.query.focus.trim().slice(0, 200) : undefined;
     const r = await tool(res, "get_context_brief", focus ? { focus } : {});
     res.json({ markdown: String((r.structuredContent as { markdown?: string } | undefined)?.markdown ?? r.content?.[0]?.text ?? "") });
@@ -400,7 +408,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     try {
       const stale = Number(req.query.stale_days);
       res.json(spaceOverview(cf, me(res), String(req.params.path), { staleDays: Number.isFinite(stale) && stale > 0 ? stale : undefined,
-        connections: opts.provider ? (u) => opts.provider!.listConnections(u) : undefined }));
+        connections: opts.provider ? (u) => [...opts.provider!.listConnections(u), ...listHookKeys(cf, u).map((k) => ({ granted: k.spaces }))] : undefined }));
     } catch (e) {
       if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : 400, e.message, e.code);
       throw e;

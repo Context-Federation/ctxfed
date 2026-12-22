@@ -107,23 +107,35 @@ describe("/mcp rate limit", () => {
   });
 });
 
-describe("onboarding step", () => {
-  it("knows the app family, marks setup done once, and counts it", async () => {
+describe("proof that a tool works", () => {
+  it("knows the app family, keeps last read and last save to the minute, and counts the first read once", async () => {
     const { clientFamily } = await import("../src/hosted/oauth.js");
+    const { clock } = await import("../src/util.js");
     expect(clientFamily("https://claude.ai/oauth/mcp-oauth-client-metadata", "Claude")).toBe("claude");
     expect(clientFamily("dcr_abc", "Claude Code (cf)")).toBe("claude-code");
     expect(clientFamily("dcr_x", "ChatGPT")).toBe("chatgpt");
-    expect(clientFamily("dcr_y", "Cursor")).toBe("other");
+    expect(clientFamily("dcr_y", "Cursor")).toBe("cursor");
+    expect(clientFamily("dcr_z", "Codex")).toBe("codex");
+    expect(clientFamily("dcr_z", "Zed")).toBe("other");
     const { cf, provider, connect } = setup();
     const t = await provider.exchangeAuthorizationCode(client("app-a"), connect());
     const id = String((await provider.verifyAccessToken(t.access_token)).extra!.connection);
-    expect(provider.connection(id)!.setup_done_at).toBeUndefined();
-    provider.markSetup(id, true); provider.markSetup(id, true);
-    expect(provider.connection(id)!.setup_done_at).toBeTruthy();
+    const one = () => provider.listConnections("sarah")[0];
+    expect(one()).toMatchObject({ last_read_at: null, last_save_at: null, untracked: false });
+    const real = clock.now, t0 = Date.now();
+    try {
+      clock.now = () => new Date(t0); provider.noteUse(id, "read");
+      expect(one()).toMatchObject({ last_read_at: new Date(t0).toISOString(), last_save_at: null });
+      clock.now = () => new Date(t0 + 59_000); provider.noteUse(id, "read"); provider.noteUse(id, "save");
+      expect(one()).toMatchObject({ last_read_at: new Date(t0).toISOString(), last_save_at: new Date(t0 + 59_000).toISOString() });   // no second write within a minute
+      clock.now = () => new Date(t0 + 61_000); provider.noteUse(id, "read");
+      expect(one().last_read_at).toBe(new Date(t0 + 61_000).toISOString());
+    } finally { clock.now = real; }
     const n = (name: string) => (cf.store.db.prepare("SELECT SUM(count) n FROM metrics_hourly WHERE kind = 'onboarding' AND name = ?").get(name) as { n: number }).n;
     expect(n("connected_other")).toBe(1);
     expect(n("setup_done_other")).toBe(1);
-    provider.markSetup(id, false);
-    expect(provider.connection(id)!.setup_done_at).toBeUndefined();
+    // Connected before the server kept these times: "never read" would be a guess, so it says it doesn't know.
+    cf.store.db.prepare("UPDATE oauth_connections SET last_read_at = NULL, created_at = '2026-01-01T00:00:00.000Z'").run();
+    expect(one().untracked).toBe(true);
   });
 });

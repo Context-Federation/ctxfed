@@ -207,7 +207,7 @@ const ANNOTATIONS = {
  * Builds an MCP server for one connection. `connection` is resolved from the authenticated
  * request (the OAuth grant in hosted mode, local config otherwise), never from tool arguments.
  */
-export function buildServer(cf: CF, connection: () => Connection, opts: { sharedSpaces?: boolean; library?: Library } = {}) {
+export function buildServer(cf: CF, connection: () => Connection, opts: { sharedSpaces?: boolean; library?: Library; onUse?: (kind: "read" | "save") => void } = {}) {
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
@@ -236,7 +236,11 @@ export function buildServer(cf: CF, connection: () => Connection, opts: { shared
       async (args: Record<string, unknown>) => {
         const base = connection();
         const conn = { ...base, elicitation: base.elicitation && !!server.server.getClientCapabilities()?.elicitation };
-        return (await cf.callTool(conn, name, args, elicit)) as never;
+        const res = await cf.callTool(conn, name, args, elicit);
+        // Reading context, or saving to it: what the AI tools page shows as "Read your context 5 minutes ago".
+        const saved = res.structuredContent as { ok?: boolean; created?: unknown[] };            // everything skipped is not a save
+        if (!res.isError && !args.dry_run && name !== "forget" && (saved.ok !== false || saved.created?.length)) opts.onUse?.(ANNOTATIONS[name].readOnlyHint ? "read" : "save");
+        return res as never;
       },
     );
   }
@@ -245,6 +249,7 @@ export function buildServer(cf: CF, connection: () => Connection, opts: { shared
 
   const read = (uri: string) => {
     const r = cf.readResource(connection(), uri);
+    if (uri.startsWith("cf://brief")) opts.onUse?.("read");
     return { contents: [r] };
   };
   for (const [name, uri, description] of [

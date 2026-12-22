@@ -75,7 +75,7 @@ describe("deleting a shared space", () => {
     const bobs = cf.store.memories(all(cf)).find((m: Memory) => m.text === "Bob plays black.")!;
     expect(bobs.about).not.toContain(ent);                                               // Bob's note stays, without the dangling reference
     const c = JSON.parse((cf.store.db.prepare("SELECT json FROM oauth_connections WHERE id = 'con_b'").get() as { json: string }).json);
-    expect(c).toMatchObject({ granted: ["~"], default_write_space: "~" });
+    expect(c).toMatchObject({ granted: ["~"], default_write_space: "ask" });      // no other place is chosen for him
     expect(listHookKeys(cf, "bob")[0].spaces).toEqual(["~"]);
   });
 });

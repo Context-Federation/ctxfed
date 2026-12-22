@@ -2,6 +2,7 @@ import { Check, ChevronRight, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { api, ApiError, kindName, type ChecklistStep, type Me, type MoveSuggestion, type OverviewEntity, type SpaceOverview } from "../api";
+import { LetTools } from "../components/LetTools";
 import { useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
 import { Button, inputCls, KindMark, LoadError, Notice, plural, spaceName } from "../components/ui";
@@ -54,6 +55,7 @@ export function SpaceOverviewPage({ me, onChange }: { me: Me; onChange: () => vo
   const load = () => api.get<SpaceOverview>(`/spaces/${enc(path)}/overview`).then((d) => { setData(d); setError(null); },
     (e: ApiError) => setError({ message: e.message, status: e.status }));
   const location = useLocation();
+  const created = !!(location.state as { created?: boolean } | null)?.created;      // just made: offer it to their AI tools
   useChanges(() => { void load(); onChange(); });
   useEffect(() => { setData(null); setError(null); void load(); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
   // Links from the Spaces list point at a section (#gaps, #review): go there once the page has drawn.
@@ -93,8 +95,8 @@ export function SpaceOverviewPage({ me, onChange }: { me: Me; onChange: () => vo
         + (d.space.personal ? "" : ` · ${plural(d.members.length, "member")}`)}</p>
       <div className="mt-4 flex flex-wrap gap-2">
         <Link to={`/?focus=${enc(`space:${d.space.path}`)}`} className={`${btnLink} bg-iris text-white dark:text-paper`}>Ask about this space</Link>
-        <Link to="/connections#add" className={`${btnLink} border border-rule bg-sheet`}>Connect a tool</Link>
       </div>
+      {d.space.personal ? null : <LetTools id="let-tools" space={d.space.path} show={created ? "offer" : d.checklist?.find((s) => s.available && !s.done)?.id === "tools" ? "asked" : "line"} onDone={() => void load()} />}
 
       {d.checklist ? <Checklist d={d} me={me} onDescribe={() => { setDescribing(true); window.scrollTo({ top: 0 }); }} /> : null}
       {d.you.can_edit && !d.space.personal ? <MoveYourItems path={d.space.path} /> : null}
@@ -293,7 +295,7 @@ const STEP: Record<ChecklistStep["id"], { title: string; body: string; cta: stri
                to: (d) => `/knowledge?space=${enc(d.space.path)}` },
   drafting: { title: "Draft memories from the documents", body: "", cta: "Turn on drafting", to: (d) => `/knowledge?space=${enc(d.space.path)}` },
   review: { title: "Review the first proposals", body: "Nothing drafted reaches AI tools until a person confirms it.", cta: "Open Review", to: () => "/review" },
-  tools: { title: "Connect your AI tools to this space", body: "Claude, ChatGPT, Claude Code or any app with MCP connectors.", cta: "Connect a tool", to: () => "/connections#add" },
+  tools: { title: "Let your AI tools use this space", body: "You say which ones. Everyone here does this for their own.", cta: "Choose", to: () => "#let-tools" },
 };
 
 function Checklist({ d, me, onDescribe }: { d: SpaceOverview; me: Me; onDescribe: () => void }) {

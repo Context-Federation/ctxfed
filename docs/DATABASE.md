@@ -23,7 +23,7 @@ database from newer code, so a rollback after a migration needs the backup, not 
 | `skill_versions`, `skill_blobs` | Every version of a skill (state, hash, file list, warnings) and its file contents, content-addressed per skill | deleted with the skill's record (a trigger) |
 | `pending_moves` | Moves into wider spaces waiting for review | |
 | `usage` | Tool calls (event, client, time) | no content |
-| `oauth_*` | Connected tools: clients, transactions, connections, codes and tokens (hashed) | |
+| `oauth_*` | Connected tools: clients, transactions, connections (with when each last read and last saved, to the minute), codes and tokens (hashed) | |
 | `web_sessions`, `signin_states`, `identities`, `credentials`, `invites` | Browser sign-in | tokens and passwords hashed |
 | `space_invites`, `hook_keys`, `merge_dismissed`, `data_imports` | Invitations, Claude Code keys, dismissed duplicate pairs, import previews | |
 | `schema_migrations` | Applied migrations | |

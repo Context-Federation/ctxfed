@@ -11,11 +11,11 @@ export function FirstRun({ me }: { me: Me }) {
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } });
   if (!o || hidden) return null;
   const steps = [
-    { done: o.connected > 0, title: "Connect your first AI tool", body: "Claude, ChatGPT, Claude Code or any app with MCP connectors.", to: "/connections#add", cta: "Connect a tool" },
-    { done: o.setup_done > 0, title: "Tell it to use your context", body: "One line in the tool's settings, so it reads your context and saves here instead of its own memory.", to: "/connections#tools", cta: "Add the line" },
+    { done: o.connected > 0, title: "Connect your first AI tool", body: "Claude, ChatGPT, Claude Code or another one. Pick it and follow the steps.", to: "/connections#add", cta: "Add an AI tool" },
+    { done: o.setup_done > 0, title: "See it read your context", body: "Copy one line into the tool's settings, then ask it what it knows about you. This ticks itself.", to: "/connections#tools", cta: "Show me how" },
     { done: o.saved_from_tools > 0, title: "Save something from a conversation", body: "In that tool, say something like \"Remember that I prefer short answers\". It appears here.", to: "/context", cta: "See your context" },
     { done: o.connected > 1, title: "Use it in a second tool", body: "Connect another AI tool and ask it what it knows about you. That's the point: one context, every tool.", to: "/connections#add", cta: "Connect another" },
-    ...(o.devices !== null ? [{ done: o.devices > 0, title: "Keep your coding sessions (optional)", body: "Claude Code, Codex and Gemini CLI delete sessions after about 30 days. The chat library keeps them and lets you resume or hand them over.", to: "/chats", cta: "Set up the library" }] : []),
+    ...(o.devices !== null ? [{ done: o.devices > 0, title: "Keep your coding sessions (optional)", body: "Claude Code, Codex and Gemini CLI delete sessions after about 30 days. The chat library keeps them and lets you resume or hand them over.", to: "/connections#claude-code", cta: "Set up a computer" }] : []),
   ];
   const left = steps.filter((s) => !s.done).length;
   if (!left) return null;

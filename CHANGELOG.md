@@ -37,12 +37,20 @@ All notable changes to this project are listed here. The format follows
   web app.
 - An owner who saves or rewords a rule that waits to replace another ends the one it replaces, as confirming it does.
 
+- Allow can't be pressed by a double click meant for another window: it works once its page has been visible and in focus
+  for a moment, and without scripts the person signs in again. The page names a website only when access goes to one, and
+  an app's name is one short line without hidden characters.
+- Someone who leaves a space, or whose space is deleted, loses it in all their connections and keys: joining again gives it
+  to no tool by itself, and a key that could use only that space never falls back to their Personal space.
+- A chat key belongs to a computer because they were set up together, not because the names match.
+
 ### Added
 - **Move in one go, with Undo** in the web app: from the edit panel, Context's Select and a space's page. The sheet says
   first who will see it, which rules wait for an owner, which AI tools stop seeing it and what stays; one tap moves.
   `POST /api/v1/move/preview`, and `confirm` with `seen` on `POST /api/v1/bulk`: bound to what was shown, only for the
   signed-in person (spec §4.7.4 and §8.1, fixture F33: no tool argument confirms a move).
 - One message area on every page of the web app, in view above the bottom bar, that stays for moves and errors.
+- `POST /api/v1/claude-code/keys/:id/renew`: a new key for a set-up that wasn't finished; the old one stops working.
 - Owners can enter a new token or API key for a source on the Knowledge page: when it expired, or when the person who
   connected the source left. The source's documents stay.
 - `ctxfed --version`, `ctxfed help <command or topic>` and `ctxfed help all`. `ctxfed` on its own shows the everyday
@@ -50,8 +58,17 @@ All notable changes to this project are listed here. The format follows
 - `npm run app-commands`: runs every command the web app shows with the package npm would publish, in CI and in
   `npm run regression`.
 - A test that keeps what tool definitions and instructions cost every session within today's size.
+- Connections: change which spaces a connected AI tool uses and where it saves, without connecting it again
+  (`PATCH /api/v1/connections/:id`, and `/claude-code/keys/:id`; spec §4.7.3). Only its signed-in owner can, and it counts
+  at once. After creating or joining a space, one tap lets your tools use it.
+- Connections shows when each tool last read your context, so you can see that it works.
 
 ### Changed
+- Connecting a tool: one list of steps for Claude, ChatGPT, Claude Code, Codex, Cursor and others, on a page that notices by
+  itself when the tool is connected and has read your context. "I've added it", "Skip" and
+  `POST /api/v1/connections/:id/setup` are gone. Claude Code and keeping its chats are one set-up with one command.
+- The Allow page no longer asks someone who is signed in to sign in again; "Switch account" is one tap. It says in plain
+  words what the tool gets, lists restricted spaces apart, and keeps your choices after an error (spec §9.2).
 - `remember` answers in words what waits, for whom and where to confirm it, and what a new memory resembles. Errors
   say what to do next, suggest close names, and name the spaces a connection can save to. A brief whose `focus`
   matches nothing says so.

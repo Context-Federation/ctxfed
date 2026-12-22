@@ -112,7 +112,10 @@ async function main() {
         check(command, r, r.code === 0 && /Connected as/.test(r.out));
       }
     },
-    "sessions enable": async (cmd) => { const r = sh(pc, cmd); check(cmd, r, r.code === 0 && /claude-code: on, with original files/.test(r.out)); },
+    "sessions enable": async (cmd) => {
+      const r = sh(pc, cmd), tool = cmd.match(/sessions enable (\S+)/)[1];
+      check(cmd, r, r.code === 0 && r.out.includes(`${tool}: on${cmd.includes("--archives") ? ", with original files" : ""}`));
+    },
     "sessions watch": async (cmd) => {
       const at = join(pc.home, ".claude/projects/-work-app"); mkdirSync(at, { recursive: true });
       cpSync(join(root, "test/fixtures/library/claude-session.jsonl"), join(at, "11111111-2222-3333-4444-555555555555.jsonl"));

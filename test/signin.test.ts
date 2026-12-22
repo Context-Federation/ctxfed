@@ -115,7 +115,7 @@ describe("sign-in with an OpenID Connect provider", () => {
     const r1 = await signIn(h.base, (await startAuthorize(h.base, h.clientId)).txn, who);
     expect(r1.status).toBe(200);
     const consent = await r1.text();
-    expect(consent).toContain("Allow Test to use your context?");
+    expect(consent).toContain("Let Test use your context?");
     expect(consent).toContain('value="~"');
     expect(signedUp).toMatch(/^usr_[0-9a-z]{26}$/);                 // opaque: nothing from the email
     const sarahId = signedUp!;

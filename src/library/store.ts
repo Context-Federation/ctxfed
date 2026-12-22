@@ -26,7 +26,8 @@ export const MAX_ARCHIVE_BYTES = 60 * 1024 * 1024;
 
 export class LibraryError extends Error { constructor(message: string, readonly status = 400) { super(message); } }
 
-export interface Device { id: string; user: string; label: string; os: string | null; spaces: string[]; created_at: string; last_seen: string | null }
+export interface Device { id: string; user: string; label: string; os: string | null; spaces: string[]; created_at: string; last_seen: string | null;
+  /** The Claude Code key of the same computer, when they were set up together. */ computer?: string | null }
 export interface SyncSession { index: IndexEntry; entries?: Entry[]; head?: string | null }
 export interface SyncResult { native_id: string; tool: string; id?: string; cursor?: string | null; space?: string; accepted: number; skipped_reason?: string }
 export interface LibraryLimits { maxBytes?: (user: string) => number | undefined; maxArchiveBytes?: (user: string) => number | undefined;
@@ -44,7 +45,7 @@ export class Library {
   private get db() { return this.cf.store.db; }
 
   // ---- devices --------------------------------------------------------------------------------------------
-  createDevice(user: string, label: string, spaces: string[] = ["~"], os: string | null = null): { id: string; key: string } {
+  createDevice(user: string, label: string, spaces: string[] = ["~"], os: string | null = null, computer: string | null = null): { id: string; key: string } {
     const access = new Access(this.cf.store, conn(user, spaces));
     // Sessions go only to spaces the person can write; a key may also name spaces they can only read, to sync
     // their shared skills (the Shared Skills spec §7.5).
@@ -53,12 +54,12 @@ export class Library {
     if (!spaces.some((p) => access.writable.has(access.byPath(p)!.id))) throw new LibraryError("You can't save to any of these spaces: add one you can save to (a key may also name spaces you can only read, for skills).");
     const id = `dev_${ulid()}`;
     const key = `cfd_${randomBytes(24).toString("base64url")}`;
-    this.db.prepare("INSERT INTO lib_devices (id, user, label, os, key_hash, spaces, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(id, user, (label.trim() || "My computer").slice(0, 60), os, sha(key), JSON.stringify(spaces.length ? spaces : ["~"]), nowIso());
+    this.db.prepare("INSERT INTO lib_devices (id, user, label, os, key_hash, spaces, created_at, computer) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, user, (label.trim() || "My computer").slice(0, 60), os, sha(key), JSON.stringify(spaces.length ? spaces : ["~"]), nowIso(), computer);
     return { id, key };
   }
   devices(user: string): Device[] {
-    return (this.db.prepare("SELECT id, user, label, os, spaces, created_at, last_seen FROM lib_devices WHERE user = ? ORDER BY created_at DESC").all(user) as (Omit<Device, "spaces"> & { spaces: string })[])
+    return (this.db.prepare("SELECT id, user, label, os, spaces, created_at, last_seen, computer FROM lib_devices WHERE user = ? ORDER BY created_at DESC").all(user) as (Omit<Device, "spaces"> & { spaces: string })[])
       .map((d) => ({ ...d, spaces: JSON.parse(d.spaces) as string[] }));
   }
   revokeDevice(user: string, id: string): boolean { return this.db.prepare("DELETE FROM lib_devices WHERE id = ? AND user = ?").run(id, user).changes > 0; }

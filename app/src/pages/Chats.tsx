@@ -1,5 +1,6 @@
-import { ChevronRight, Download, Laptop, Upload } from "lucide-react";
+import { ChevronRight, Download, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, type LibDevice, type Me, type SessionEntry, type SessionInfo } from "../api";
 import { Button, Confirm, CopyField, inputCls, LoadError, Notice, Section, Sheet, spaceName } from "../components/ui";
 import { useMessages } from "../components/Messages";
@@ -34,7 +35,9 @@ export function Chats({ me }: { me: Me }) {
       <p className="mt-1 max-w-[65ch] text-graphite">Your sessions with AI tools, from every computer, in one place: read them, resume them in the same tool, or hand them over to another one. They're kept apart from your context; AI tools only read them when you ask.</p>
       {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
 
-      {empty ? <AddComputer me={me} onDone={load} first /> : null}
+      {empty ? <div className="mt-6 rounded-md border border-rule bg-sheet p-4"><p className="font-medium">{devices?.length ? "Nothing sent yet" : "No chats yet"}</p>
+        <p className="mt-1 text-sm text-graphite">{devices?.length ? `${devices.map((d) => d.label).join(", ")} can send chats, but hasn't yet. Check that "ctxfed sessions watch" runs there.` : "Claude Code, Codex and Gemini CLI delete their chats after about 30 days. Set up your computer once and they're kept here."}</p>
+        <Link to={devices?.length ? "/connections#tools" : "/connections#claude-code"} className="mt-3 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">{devices?.length ? "Your computers" : "Set up a computer"}</Link></div> : null}
 
       {data && !empty ? <>
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -60,16 +63,7 @@ export function Chats({ me }: { me: Me }) {
         {data.next_cursor ? <div className="mt-4"><Button onClick={more}>Show older</Button></div> : null}
       </> : data === null ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : null}
 
-      <Section id="computers" title="Your computers" description="Each computer sends the sessions of the tools you turn on, every few minutes. Secrets are replaced before anything leaves the computer.">
-        {devices?.length ? <ul className="mb-4 divide-y divide-rule rounded-md border border-rule bg-sheet">{devices.map((d) => (
-          <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <span className="flex items-center gap-3"><Laptop size={18} aria-hidden className="text-graphite" /><span><span className="font-medium">{d.label}</span>
-              <span data-dynamic className="block text-[13px] text-graphite">{d.last_seen ? `Last sent ${when(d.last_seen)}` : "Hasn't sent anything yet"} · saves to {d.spaces.map(spaceName).join(", ")}</span></span></span>
-            <Confirm title={`Remove ${d.label}?`} action="Remove" onConfirm={async () => { try { const r = await api.del<{ message: string }>(`/devices/${d.id}`); setNotice(r.message); load(); } catch (e) { setError((e as Error).message); } }}
-              body={<p>It stops sending sessions. What it already sent stays in your library.</p>} trigger={<Button>Remove…</Button>} />
-          </li>))}</ul> : null}
-        {!empty ? <AddComputer me={me} onDone={load} /> : null}
-      </Section>
+      {data && !empty ? <p className="mt-6 text-sm text-graphite">{devices?.length ? `Kept from ${devices.map((d) => d.label).join(", ")}. ` : ""}<Link to={devices?.length ? "/connections#tools" : "/connections#claude-code"} className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">{devices?.length ? "Your computers" : "Keep the chats from a computer"}</Link></p> : null}
 
       <Section id="import" title="Import from ChatGPT or Claude" description="Upload the export from ChatGPT (Settings, Data controls, Export) or Claude (Settings, Privacy, Export). The ZIP or the conversations.json inside it both work. Temporary chats are skipped.">
         <ImportExport me={me} onDone={(m) => { setNotice(m); load(); }} onError={setError} />
@@ -77,36 +71,6 @@ export function Chats({ me }: { me: Me }) {
 
       {open ? <SessionSheet id={open} onClose={() => { setOpen(null); if (location.pathname.includes("/sessions/")) history.replaceState(null, "", "/app/chats"); }}
         onDeleted={(m) => { setOpen(null); setNotice(m); load(); }} /> : null}
-    </div>
-  );
-}
-
-function AddComputer({ me, onDone, first = false }: { me: Me; onDone: () => void; first?: boolean }) {
-  const [label, setLabel] = useState(""); const [space, setSpace] = useState("~");
-  const [made, setMade] = useState<{ command: string; key: string } | null>(null); const [error, setError] = useState("");
-  const writable = me.spaces.filter((s) => s.writable);
-  const create = async () => {
-    setError("");
-    try { const r = await api.post<{ command: string; key: string }>("/devices", { label: label || "My computer", spaces: [space] }); setMade(r); onDone(); } catch (e) { setError((e as Error).message); }
-  };
-  return (
-    <div className={`rounded-md border border-rule bg-sheet p-4 ${first ? "mt-6" : ""}`}>
-      {first ? <><p className="font-medium">Add your first computer</p><p className="mt-1 text-sm text-graphite">Claude Code, Codex and Gemini CLI keep sessions on your computer and delete them after about 30 days. Connect it once and they're kept here.</p></> : <p className="font-medium">Add a computer</p>}
-      {made ? <div className="mt-3 text-sm">
-        <p>Run this in a terminal on that computer (it needs Node.js 22 or later), and paste the key when it asks:</p>
-        <CopyField id="dev-cmd" value={made.command} label="Command" multiline />
-        <CopyField id="dev-key" value={made.key} label="Key" />
-        <p className="mt-3">Then turn on the tools you use, and keep it sending:</p>
-        <CopyField id="dev-next" value={"npx -y ctxfed sessions enable claude-code --archives\nnpx -y ctxfed sessions watch"} label="Next" multiline />
-        <p className="mt-2 text-[13px] text-graphite">--archives also keeps the original files, so you can resume a session on another computer. The key is shown once.</p>
-        <Button className="mt-3" onClick={() => setMade(null)}>Done</Button>
-      </div> : <form noValidate onSubmit={(e) => { e.preventDefault(); void create(); }} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
-        <label className="flex-1 text-sm font-medium">Name it<input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Work laptop" className={`${inputCls} mt-1`} /></label>
-        <label className="text-sm font-medium sm:w-48">Save to<select value={space} onChange={(e) => setSpace(e.target.value)} className={`${inputCls} mt-1`}>
-          {writable.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label>
-        <Button variant="primary" type="submit">Create a key</Button>
-      </form>}
-      {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
     </div>
   );
 }

@@ -78,13 +78,15 @@ export class Access {
     return !e ? null : this.readable.has(e.space) ? e.label ?? null : "(hidden entity)";
   }
 
+  /** The spaces whose grant opens this one: itself, then those around it. A restricted one must be granted by itself. */
+  openedBy(spaceId: string): string[] {
+    const out: string[] = [];
+    for (let s = this.byId.get(spaceId); s; s = s.parent && (s.kind !== "shared" || s.inherit_members) ? this.byId.get(s.parent) : undefined) out.push(s.id);
+    return out;
+  }
+
   private isGranted(spaceId: string, grantedIds: string[]): boolean {
-    // Granting a space grants its sub-spaces, except restricted ones, which must be granted explicitly.
-    for (let s = this.byId.get(spaceId); s; s = s.parent ? this.byId.get(s.parent) : undefined) {
-      if (grantedIds.includes(s.id)) return true;
-      if (s.kind === "shared" && !s.inherit_members) return false;
-    }
-    return false;
+    return this.openedBy(spaceId).some((id) => grantedIds.includes(id));
   }
 
   /** Space path as this connection's user sees it: "~/travel", "novapay/engineering". */

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Building2 } from "lucide-react";
 import { api, type SpaceHealth, type SpaceInfo } from "../api";
+import { LetTools } from "../components/LetTools";
 import { Button, Confirm, inputCls, LoadError, Section, spaceName, TypedConfirm } from "../components/ui";
 import { useMessages } from "../components/Messages";
 
@@ -11,6 +12,7 @@ export function Spaces({ onChange }: { onChange: () => void }) {
   const [data, setData] = useState<{ spaces: SpaceInfo[]; invitations: { space: string; role: string; invited_by: string }[] } | null>(null);
   const { setNotice, setError } = useMessages();
   const [failed, setFailed] = useState("");
+  const [joined, setJoined] = useState("");
   // Health lines load beside the list: the list never waits for them, and without them it still works.
   const [health, setHealth] = useState<Map<string, SpaceHealth> | "error" | null>(null);
   const load = () => Promise.all([
@@ -41,13 +43,14 @@ export function Spaces({ onChange }: { onChange: () => void }) {
       </div>
       <p className="mt-1 max-w-[65ch] text-graphite">Your personal space is only yours. Shared spaces, like a family or a team, have members: readers see, editors also save, owners also confirm rules and manage members.</p>
       {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
+      {joined && data?.spaces.some((s) => s.path === joined) ? <LetTools space={joined} focus /> : null}
 
       {data?.invitations.length ? (
         <Section id="invitations" title="Invitations" description="Joining lets that space's context, and its rules, reach the AI tools you grant it to. Only join spaces from people you know.">
           <ul className="divide-y divide-rule rounded-md border border-rule bg-sheet">{data.invitations.map((i) => (
             <li key={i.space} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
               <div><p className="font-medium">{i.space}</p><p className="text-[13px] text-graphite">From {i.invited_by}, as {i.role} ({ROLE_HINT[i.role]})</p></div>
-              <span className="flex gap-2"><Button variant="primary" onClick={() => act(() => api.post(`/invitations/${enc(i.space)}`, { answer: "accept" }))}>Join {i.space}</Button>
+              <span className="flex gap-2"><Button variant="primary" onClick={() => act(async () => { const r = await api.post<{ message?: string }>(`/invitations/${enc(i.space)}`, { answer: "accept" }); setJoined(i.space); return r; })}>Join {i.space}</Button>
                 <Button onClick={() => act(() => api.post(`/invitations/${enc(i.space)}`, { answer: "decline" }))}>Decline</Button></span>
             </li>))}</ul>
         </Section>) : null}
@@ -188,7 +191,7 @@ function NewSpace({ act }: { act: (f: () => Promise<{ message?: string }>) => Pr
   const bad = !/^[a-z0-9][a-z0-9-]{0,39}$/.test(name);
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!bad) { let made = false; void act(async () => { const r = await api.post<{ message?: string }>("/spaces", { name, description }); made = true; return r; })
-        .then(() => { if (made) navigate(`/spaces/${name}`); setName(""); setDescription(""); setTouched(false); }); } }}
+        .then(() => { if (made) navigate(`/spaces/${name}`, { state: { created: true } }); setName(""); setDescription(""); setTouched(false); }); } }}
       className="grid gap-4 rounded-md border border-rule bg-sheet p-4 sm:grid-cols-2">
       <div><label htmlFor="sp-name" className="text-sm font-medium">Name</label>
         <input id="sp-name" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} onBlur={() => setTouched(!!name)} placeholder="e.g. family" aria-invalid={touched && bad}

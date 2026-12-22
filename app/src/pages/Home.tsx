@@ -48,8 +48,8 @@ export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
 
       {me.counts.setup ? (
         <div className="mt-4"><Notice>
-          <strong className="font-semibold">{me.counts.setup === 1 ? "One AI tool needs" : `${me.counts.setup} AI tools need`} one more step.</strong>{" "}
-          A line in its settings makes it use your context instead of its own memory. <Link to="/connections#tools" className="text-iris underline">Finish setup</Link>
+          <strong className="font-semibold">{me.counts.setup === 1 ? "One AI tool hasn't" : `${me.counts.setup} AI tools haven't`} read your context yet.</strong>{" "}
+          <Link to="/connections#tools" className="text-iris underline">See what's left to do</Link>
         </Notice></div>
       ) : null}
 

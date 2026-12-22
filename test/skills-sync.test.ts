@@ -286,7 +286,7 @@ describe("a hostile server (SY7)", () => {
     const keys: unknown[] = [];
     const server = createServer((req, res) => { keys.push(req.headers.authorization); if (req.url === "/skills/v1/index") res.writeHead(302, { location: "/elsewhere" }); res.end("{}"); });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    await expect(hostedSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, "cfd_x").index()).rejects.toThrow();
+    await expect(hostedSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, "cfd_x").index()).rejects.toThrow(/redirect/);
     expect(keys).toEqual(["Bearer cfd_x"]);
     server.closeAllConnections(); server.close();
   });

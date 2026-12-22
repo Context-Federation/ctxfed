@@ -3,7 +3,8 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
-import type { Role, Space } from "../types.js";
+import { log } from "../log.js";
+import { CFError, type Role, type Space } from "../types.js";
 import { newId, nowIso } from "../util.js";
 import { verifiedEmails } from "./signin.js";
 
@@ -244,7 +245,12 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
   const tryRun = (sql: string, ...args: (string | number)[]) => { try { db.prepare(sql).run(...args); } catch { /* table not created on this server */ } };
 
   cf.store.tx(() => {
-    cf.hooks.onUserDeleting?.({ user, emails: verifiedEmails(cf, user) });     // while their identities still exist
+    try { cf.hooks.onUserDeleting?.({ user, emails: verifiedEmails(cf, user) }); }     // while their identities still exist
+    catch (e) {
+      if (e instanceof CFError) throw e;                                  // a reason meant for the person
+      log("ERROR", "account not deleted: the product's hook failed", { event: "user_deleting_failed", user, error: (e as Error)?.message });
+      throw new Error("Your account couldn't be deleted because of a problem on our side, and nothing was removed. Try again later, or contact us.", { cause: e });
+    }
     cf.knowledge.forgetUser(user);
     const ids = [...doomed];
     if (ids.length) {

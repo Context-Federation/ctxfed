@@ -145,7 +145,7 @@ describe("deleting an account", () => {
     const w = world({ onUserDeleting: () => { throw new Error("billing"); } });
     await twenty(w);
     await w.sources.idle();
-    expect(() => deleteUser(w.cf, "alice")).toThrow("billing");
+    expect(() => deleteUser(w.cf, "alice")).toThrow(/problem on our side, and nothing was removed/);     // not "billing"
     expect(w.cf.store.user("alice")).toBeDefined();
     expect(w.credentials()).toBe(1);
   });

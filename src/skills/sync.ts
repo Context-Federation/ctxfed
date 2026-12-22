@@ -301,7 +301,8 @@ export function hostedSource(url: string, key: string): SkillSource {
   if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.test(u.hostname)))
     throw new Error(`${origin === "null" ? url : origin} isn't an https address. Your key would travel unprotected, so skills only sync over https (http is fine for localhost).`);
   const call = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(new URL(`/skills/v1${path}`, origin), { ...init, headers: { authorization: `Bearer ${key}`, ...(init.headers ?? {}) }, redirect: "error", signal: AbortSignal.timeout(20_000) });
+    const r = await fetch(new URL(`/skills/v1${path}`, origin), { ...init, headers: { authorization: `Bearer ${key}`, ...(init.headers ?? {}) }, redirect: "manual", signal: AbortSignal.timeout(20_000) });
+    if (r.status >= 300 && r.status < 400) throw new Error(`${origin} answers with a redirect, which isn't followed because the key would go with it. Log in again with the address the app opens at`);
     if (!r.ok) { const b = await r.json().catch(() => ({})) as { message?: string }; throw new Error(b.message ?? `${r.status} ${r.statusText}`); }
     return r;
   };

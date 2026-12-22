@@ -99,7 +99,8 @@ export interface CFHooks {
   /**
    * Runs when an account is deleted, whichever way, inside the same transaction and before anything of it is gone: the
    * place to delete a product's own rows about this person, by id or by email (every one a provider verified, lower
-   * case). It must not wait for anything; an error thrown here cancels the deletion. For work outside the database,
+   * case). It must not wait for anything; an error thrown here cancels the deletion (the
+   * person sees the message of a CFError; anything else is logged and shown as a problem on the server's side). For work outside the database,
    * such as cancelling billing, use HostedOptions.onDeleteUser.
    */
   onUserDeleting?(person: { user: string; emails: string[] }): void;

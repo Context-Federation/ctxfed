@@ -84,10 +84,10 @@ describe("space overview", () => {
   it("gives where things stand from the space brief, types with freshness, gaps and review", async () => {
     const { api, close } = await setup();
     const o = (await api("rob", overview)).body;
-    expect(o.standing.map((s: { text: string }) => s.text)).toEqual(expect.arrayContaining(["Checkout: Checkout is in beta with five merchants.", "Payouts: Payouts are blocked on the bank."]));
+    expect(o.standing.map((s: { text: string }) => s.text)).toEqual(expect.arrayContaining(["Checkout: Checkout is in beta with five merchants. (from Sarah Chen)", "Payouts: Payouts are blocked on the bank. (from Sarah Chen)"]));
     expect(o.standing.find((s: { text: string }) => s.text.startsWith("Payouts")).stale).toBe(true);
     expect(o.standing.find((s: { text: string }) => s.text.startsWith("Checkout")).stale).toBe(false);
-    expect(o.decisions.map((d: { text: string }) => d.text)).toContain("We use Stripe for card payments.");
+    expect(o.decisions.map((d: { text: string }) => d.text)).toContain("We use Stripe for card payments. (from Sarah Chen)");
     expect(o.types.map((t: { type: string; count: number }) => `${t.type}:${t.count}`)).toEqual(["project:2", "organization:1"]);
     expect(o.types[0].last_updated).toBeTruthy();
     expect(o.gaps.stale_status.items.map((i: { label: string }) => i.label)).toEqual(["Payouts"]);

@@ -236,6 +236,17 @@ export const CORE_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS invited_signups_by ON invited_signups (invited_by, created_at);
     `),
   },
+  {
+    id: 16, name: "which tool asked for a move, and answers for who suggested something",
+    up: (db) => {
+      addColumn(db, "pending_moves", "client", "TEXT");
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS answers (memory TEXT PRIMARY KEY, user TEXT NOT NULL, by_user TEXT NOT NULL, space TEXT NOT NULL,
+                                            said TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, detail TEXT, at TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS answers_user ON answers (user, at);
+      `);
+    },
+  },
 ];
 
 function ensureTable(db: DatabaseSync) {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { api, type Me } from "../api";
 import { Button, inputCls, Notice } from "../components/ui";
+import { goes } from "../components/plan";
 import { sharing } from "../components/Layout";
 import { Back, Row, Rows } from "../components/Nav";
 
@@ -26,7 +27,7 @@ export function Settings({ me }: { me: Me }) {
           {sharing(me) ? null : <Row to="/share" title="Share with other people">Create a space for a family, a team or a company</Row>}
           {me.features.includes("plan") ? <Row to="/billing" title="Plan and people">{me.plan}</Row> : null}
           <Row to="/settings/import" title="Bring things in">From ChatGPT, Claude, Gemini or a file</Row>
-          <Row href="/api/v1/data/export" download title="Download everything">One file that any Context Federation server can read</Row>
+          <Row href="/api/v1/data/export" download title="Download your memories">Memories, people and projects. Documents, skills and chats are not in it.</Row>
           {me.admin ? <Row to="/admin" title="Admin">The people on this server, and how it is doing</Row> : null}
         </Rows>
         {me.links.length ? <Rows>{me.links.map((l) => <Row key={l.href} href={l.href} title={l.label} />)}</Rows> : null}
@@ -36,13 +37,14 @@ export function Settings({ me }: { me: Me }) {
   );
 }
 
+interface Deletion { confirmWord: string; blockers: string[]; lost: { memories: number; documents: number; skills: number } }
 /** Its own page: what goes, what stays, and the word to type. */
 export function DeleteAccount({ me }: { me: Me }) {
-  const [info, setInfo] = useState<{ confirmWord: string; blockers: string[] } | null>(null);
+  const [info, setInfo] = useState<Deletion | null>(null);
   const [word, setWord] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
-  useEffect(() => { api.get<{ confirmWord: string; blockers: string[] }>("/account/deletion").then(setInfo, (e: Error) => setError(e.message)); }, []);
+  useEffect(() => { api.get<Deletion>("/account/deletion").then(setInfo, (e: Error) => setError(e.message)); }, []);
   const del = async () => {
     setError("");
     try { const r = await api.post<{ message: string }>("/account/delete", { confirm: word }); setDone(r.message); setTimeout(() => { location.href = "/"; }, 2500); }
@@ -55,7 +57,7 @@ export function DeleteAccount({ me }: { me: Me }) {
       <h1 className={h1}>Delete account</h1>
       <div className="mt-4 max-w-[60ch] space-y-4 text-[15px]">
         <p>{sharing(me) ? "This deletes Personal and everything in it, and every space where you are the only person. It disconnects your AI tools. What you saved in a space with other people stays there." : "This deletes everything you saved here and disconnects your AI tools."}</p>
-        <p>It can't be undone. <a href="/api/v1/data/export" className="text-iris underline" download>Download everything</a> first.</p>
+        <p>It can't be undone. {info ? `${goes(info.lost, me.counts.chats ? ["your chats"] : [])} ` : ""}<a href="/api/v1/data/export" className="text-iris underline" download>Download your memories</a> first{info && (info.lost.documents || info.lost.skills || me.counts.chats) ? ", and keep your own copy of the rest" : ""}.</p>
         {info?.blockers.map((b) => <Notice key={b} tone="error">You are the only owner of {b}, and others use it. <Link to={`/spaces/${b}`} className="font-medium underline">Make someone else an owner</Link> first.</Notice>)}
         {info ? <form noValidate onSubmit={(e) => { e.preventDefault(); void del(); }} className="space-y-3 pt-2">
           <label htmlFor="del-word" className="block font-medium">Type <span className="font-mono">{info.confirmWord}</span> to confirm</label>

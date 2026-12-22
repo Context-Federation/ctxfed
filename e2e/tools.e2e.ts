@@ -153,7 +153,7 @@ test("without a connection the page says so once, and gets over it", async ({ ap
   await expect(app.getByRole("heading", { name: "AI tools", exact: true })).toBeVisible();
   await app.route("**/api/v1/**", (r) => r.abort());
   await app.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(app.getByRole("alert")).toHaveText("We couldn't reach Context Federation. Check your connection. Try again");
+  await expect(app.getByRole("alert")).toHaveText("We couldn't reach Context Federation. Check your connection and try again.Try again");
   await app.unroute("**/api/v1/**");
   await app.getByRole("button", { name: "Try again" }).click();
   await expect(app.getByRole("alert")).toHaveCount(0);
@@ -165,7 +165,7 @@ test("a tool that hasn't read anything: Home gives the question to ask, and says
   await app.goto(`${world.base}/app/`);
   world.cf.confirm("sarah", world.ids.rule);                                                     // a decision would come first
   await app.reload();
-  await expect(app.getByRole("heading", { name: "Check that Claude reads it" })).toBeVisible();
+  await expect(app.getByRole("heading", { name: "Two steps to make Claude use it" })).toBeVisible();
   await expect(app.getByRole("button", { name: "Copy question" })).toBeVisible();
   await app.goto(`${world.base}/app/connections`);
   await expect(card(app, "Claude").getByRole("button", { name: "Copy line" })).toBeVisible();

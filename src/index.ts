@@ -8,6 +8,7 @@ export { addColumn, CORE_MIGRATIONS, type Migration, migrate, schemaVersions } f
 export { buildServer } from "./mcp.js";
 export * from "./types.js";
 export { createHostedApp, type HostedOptions } from "./hosted/server.js";
+export type { AppNotice } from "./hosted/api.js";
 export { CFOAuthProvider, clientLookupFailures, type PendingAuthorization, type StoredConnection } from "./hosted/oauth.js";
 export { addMember, addUser, deleteSharedSpace, answerSpaceInvite, invitesForUser, cancelSpaceInvite, checkPassword, createSharedSpace, deleteUser, inviteEmail, soleOwnerships, inviteToSpace, pendingSpaceInvites,
          setPassword, setSpaceRole, sharedSpaceByPath, spaceMembers, spacesForUser } from "./hosted/accounts.js";

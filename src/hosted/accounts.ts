@@ -8,7 +8,8 @@ import { ENDED_BY, REOPENED } from "../policy.js";
 import { log } from "../log.js";
 import { CFError, type Role, type Space } from "../types.js";
 import { byPlace, isOurs, nameRefusal, SHORT_NAME, shortName, spaceWords, typedName } from "../names.js";
-import { newId, nowIso } from "../util.js";
+import { skillRecords } from "../skills/store.js";
+import { isCurrent, newId, nowIso } from "../util.js";
 import { withoutScope } from "../write.js";
 import { grantees, settleGrants } from "./grants.js";
 import { userByVerifiedEmail, verifiedEmails } from "./signin.js";
@@ -352,6 +353,19 @@ export function soleOwnerships(cf: CF, user: string): { path: string; id: string
   return out;
 }
 
+/** The spaces that go with an account: its personal ones, and those nobody else is in. */
+function goingWith(cf: CF, user: string): Set<string> {
+  const spaces = cf.store.spaces();
+  const children = (id: string): string[] => spaces.filter((s) => s.parent === id).flatMap((s) => [s.id, ...children(s.id)]);
+  const personal = spaces.filter((s) => s.kind === "personal" && !s.parent && s.owner_user === user).map((s) => s.id);
+  return new Set([...personal, ...soleOwnerships(cf, user).filter((s) => !s.others).map((s) => s.id)].flatMap((id) => [id, ...children(id)]));
+}
+/** What is in them, for the page that asks: the download has only the first. Chats are the library's to count. */
+export function goesWith(cf: CF, user: string): { memories: number; documents: number; skills: number } {
+  const ids = goingWith(cf, user);
+  return { memories: cf.store.memories(ids).filter((m) => isCurrent(m)).length, documents: cf.knowledge.usage(ids).documents, skills: skillRecords(cf.store, ids).filter((s) => isCurrent(s)).length };
+}
+
 /**
  * Deletes a user: personal spaces and their records, shared spaces where they are the only member,
  * memberships, sign-in links, password, invites, sessions and connections. Refuses while they are the
@@ -366,10 +380,7 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
   if (blocking.length) {
     throw new Error(`You're the only owner of ${blocking.map((s) => s.path).join(", ")}, which other people use. Make someone else an owner first.`);
   }
-  const spaces = cf.store.spaces();
-  const children = (id: string): string[] => spaces.filter((s) => s.parent === id).flatMap((s) => [s.id, ...children(s.id)]);
-  const personalRoots = spaces.filter((s) => s.kind === "personal" && !s.parent && s.owner_user === user).map((s) => s.id);
-  const doomed = new Set([...personalRoots, ...sole.map((s) => s.id)].flatMap((id) => [id, ...children(id)]));
+  const doomed = goingWith(cf, user);
   const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
   const othersInside = cf.store.members().filter((m) => doomed.has(m.space) && m.user !== user);
   if (othersInside.length) {
@@ -394,11 +405,13 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
       cf.knowledge.deleteSpaces(ids);                                    // documents, chunks, sources (Knowledge Library §11.1)
       db.prepare(`DELETE FROM members WHERE space IN (${q})`).run(...ids);
       db.prepare(`DELETE FROM pending_moves WHERE to_space IN (${q})`).run(...ids);
+      db.prepare(`DELETE FROM answers WHERE space IN (${q})`).run(...ids);
       tryRun(`DELETE FROM space_invites WHERE space IN (${q})`, ...ids);
       db.prepare(`DELETE FROM spaces WHERE id IN (${q})`).run(...ids);
     }
     db.prepare("DELETE FROM members WHERE user = ?").run(user);
     db.prepare("DELETE FROM pending_moves WHERE by_user = ?").run(user);
+    tryRun("DELETE FROM answers WHERE user = ? OR by_user = ?", user, user);
     // Their records in shared spaces stay, without a known author: someone who later gets the same id isn't them.
     db.prepare("UPDATE records SET json = json_remove(json, '$.provenance.actor.user') WHERE json_extract(json, '$.provenance.actor.user') = ?").run(user);
     for (const x of [ENDED_BY, REOPENED]) db.prepare(`UPDATE records SET json = json_remove(json, '$.extensions."${x}".user') WHERE json_extract(json, '$.extensions."${x}".user') = ?`).run(user);
@@ -462,6 +475,7 @@ export function deleteSharedSpace(cf: CF, user: string, path: string): { spaces:
     cf.knowledge.deleteSpaces(ids);
     db.prepare(`DELETE FROM members WHERE space IN (${q})`).run(...ids);
     db.prepare(`DELETE FROM pending_moves WHERE to_space IN (${q})`).run(...ids);
+    db.prepare(`DELETE FROM answers WHERE space IN (${q})`).run(...ids);
     tryRun(`DELETE FROM space_invites WHERE space IN (${q})`, ...ids);
     db.prepare(`DELETE FROM spaces WHERE id IN (${q})`).run(...ids);
     // Whatever was granted the space forgets it. With nothing left it reads nothing, until the person says otherwise.

@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
+import { createSharedSpace } from "../src/hosted/accounts.js";
 import type { Connection, Memory } from "../src/types.js";
 
 const world = JSON.parse(readFileSync(new URL("../conformance/fixtures/world.json", import.meta.url), "utf8"));
@@ -112,6 +113,15 @@ describe("a space as the brief's focus", () => {
     // Rob isn't in the restricted leadership space; Sarah's personal spaces don't exist for him.
     expect((await brief(conn("rob"), "space:novapay/leadership")).focus_resolution).toBe("not_found");
     expect((await brief(conn("rob"), "space:" + id.sarah_travel)).focus_resolution).toBe("not_found");
+    // People say the name. A person or project of that name comes first; two spaces of that name are both offered.
+    expect((await brief(conn("sarah"), "NOVAPAY")).focus).toMatchObject({ id: id.novapay, type: "space" });
+    expect((await brief(conn("sarah"), "space: Nova-Pay ")).focus).toMatchObject({ id: id.novapay });
+    expect((await brief(conn("rob"), "Leadership")).focus_resolution).toBe("not_found");
+    createSharedSpace(cf, { path: "novapay-2", owner: "sarah", name: "Nova Pay" });
+    const two = await brief(conn("sarah", ["~", "novapay", "novapay-2"]), "NovaPay");
+    expect(two).toMatchObject({ focus: null, focus_resolution: "ambiguous" });
+    expect(two.markdown).toContain('"NovaPay" matches more than one thing: the space novapay, the space novapay-2. Ask which one, then use its path as the focus.');
+    expect((await brief(conn("sarah", ["~", "novapay", "novapay-2"]), "novapay-2")).focus).toMatchObject({ type: "space" });
     const travel = await brief(conn("sarah"), "space:~/travel");
     expect(travel.markdown).toContain("Lisbon trip: Flights booked; hotel still open.");
     expect(travel.markdown).not.toContain("## Active");

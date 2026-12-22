@@ -5,6 +5,8 @@ import { CORE_MIGRATIONS, migrate } from "./migrations.js";
 import type { AnyRecord, Entity, Link, Memory, RecordType, Role, Space, User } from "./types.js";
 import { clock } from "./util.js";
 
+export interface Answer { memory: string; user: string; by_user: string; space: string; said: "accepted" | "preference" | "dismissed"; kind: string; text: string; detail: string | null; at: string }
+
 export class Store {
   readonly db: DatabaseSync;
 
@@ -119,16 +121,28 @@ export class Store {
 
   /** A move that widens who can see a record, waiting for a person (spec §4.7.4). Moves from one bulk item share a
    *  review group (§5.4.4.1), so they can be confirmed or rejected together. */
-  addPendingMove(m: { id: string; record: string; to_space: string; by_user: string; created_at: string; review_group?: string | null }) {
+  addPendingMove(m: { id: string; record: string; to_space: string; by_user: string; created_at: string; review_group?: string | null; client?: string | null }) {
     this.db
-      .prepare("INSERT INTO pending_moves (id, record, to_space, by_user, created_at, review_group) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(m.id, m.record, m.to_space, m.by_user, m.created_at, m.review_group ?? null);
+      .prepare("INSERT INTO pending_moves (id, record, to_space, by_user, created_at, review_group, client) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(m.id, m.record, m.to_space, m.by_user, m.created_at, m.review_group ?? null, m.client ?? null);
   }
-  pendingMoves(): { id: string; record: string; to_space: string; by_user: string; review_group: string | null; created_at: string }[] {
-    return this.db.prepare("SELECT id, record, to_space, by_user, review_group, created_at FROM pending_moves ORDER BY created_at, id").all() as never;
+  pendingMoves(): { id: string; record: string; to_space: string; by_user: string; review_group: string | null; client: string | null; created_at: string }[] {
+    return this.db.prepare("SELECT id, record, to_space, by_user, review_group, client, created_at FROM pending_moves ORDER BY created_at, id").all() as never;
   }
   deletePendingMove(id: string) {
     this.db.prepare("DELETE FROM pending_moves WHERE id = ?").run(id);
+  }
+  /** What an owner said to somebody else's suggestion, for that person to read once (spec §8.1). */
+  addAnswer(a: Answer) {
+    this.db.prepare("INSERT OR REPLACE INTO answers (memory, user, by_user, space, said, kind, text, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(a.memory, a.user, a.by_user, a.space, a.said, a.kind, a.text, a.detail, a.at);
+  }
+  answers(user: string): Answer[] {
+    return this.db.prepare("SELECT memory, user, by_user, space, said, kind, text, detail, at FROM answers WHERE user = ? ORDER BY at, memory").all(user) as never;
+  }
+  /** `user`: only when it is for them. */
+  deleteAnswer(memory: string, user?: string) {
+    this.db.prepare("DELETE FROM answers WHERE memory = ? AND user = COALESCE(?, user)").run(memory, user ?? null);
   }
   private dropMovesOf(record: string) {
     this.db.prepare("DELETE FROM pending_moves WHERE record = ?").run(record);

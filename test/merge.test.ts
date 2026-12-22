@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
 import { addUser, createSharedSpace } from "../src/hosted/accounts.js";
-import { dismissDuplicate, duplicateSuggestions, memoryDuplicates, mergeEntities } from "../src/hosted/merge.js";
+import { dismissDuplicate, duplicateSuggestions, memoryDuplicates, duplicates, mergeEntities } from "../src/hosted/merge.js";
 import { tokens } from "../src/text.js";
 import type { Entity, Link, Memory } from "../src/types.js";
 import { NEAR_DUPLICATE } from "../src/write.js";
@@ -101,7 +101,8 @@ describe("deleting a shared space", () => {
       ms.forEach((a, i) => ms.slice(i + 1).forEach((b) => { const s = new Set(tokens(a.text)), t = new Set(tokens(b.text)), both = [...s].filter((w) => t.has(w)).length;
         if (both / (s.size + t.size - both) >= NEAR_DUPLICATE) want.push([a.id, b.id].sort().join()); }));
       const got = memoryDuplicates(cf, "lena").map((d) => d.items.map((m) => m.id).sort().join());
-      if (want.length <= 50) expect(got.sort()).toEqual(want.sort()); else expect(got).toHaveLength(50);
+      // The page shows fifty and says that there are more.
+      if (want.length <= 50) expect(got.sort()).toEqual(want.sort()); else expect(duplicates(cf, "lena")).toMatchObject({ memories: { length: 50 }, more: true });
     }
   });
 

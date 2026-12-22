@@ -72,11 +72,11 @@ export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
     const cls = "group flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper/60";
     const body = <><span className="min-w-0 flex-1">
       <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-graphite"><span className={over ? "" : "font-medium text-ink"}>{e.unaccepted ? "Taken back" : VERB[e.type]}</span>
-        {r.kind === "memory" ? <KindMark kind={r.type} label={kindName(r.type)} /> : <span>{r.kind === "entity" ? TYPE[r.type] ?? r.type : "Link"}</span>}<span data-dynamic className="ml-auto tabular-nums">{time(e.at)}</span></span>
+        {r.kind === "memory" ? <KindMark kind={r.type} label={kindName(r.type)} /> : r.kind === "entity" ? <span>{TYPE[r.type] ?? r.type}</span> : null}<span data-dynamic className="ml-auto tabular-nums">{time(e.at)}</span></span>
       <span className={`mt-0.5 font-serif text-[17px] leading-snug ${clamp} ${over ? "text-graphite" : ""} ${arrow ? "group-hover:text-iris" : ""}`}>{r.text}</span>
       {e.replaces ? <span className={`mt-1 text-[13px] text-graphite ${clamp}`}>{e.type === "suggested" ? "Would replace:" : "Was:"} {e.replaces.text}</span> : null}
       {e.waits ? <span className="mt-1 block text-[13px] font-medium">Waiting for {e.waits.you ? "you" : e.waits.owners.length ? list(e.waits.owners, "or") : `an owner of ${spaceName(r.space)}`}</span> : null}
-      <span className="mt-1 block text-[13px] text-graphite empty:hidden">{[r.about ? `about ${r.about}` : "", shares ? spaceName(r.space) : "", e.by ? `by ${e.by}` : ""].filter(Boolean).join(", ")}</span></span>
+      <span className="mt-1 block text-[13px] text-graphite empty:hidden">{[r.about ? `about ${r.about}` : "", shares ? spaceName(r.space) : "", e.by ? `${/^(what you brought in|an import)$/.test(e.by) ? "from" : "by"} ${e.by}` : ""].filter(Boolean).join(", ")}</span></span>
       {arrow ? <ChevronRight size={18} aria-hidden className="shrink-0 text-graphite group-hover:text-iris" /> : null}</>;
     return r.kind === "memory" ? <button className={cls} onClick={() => panel.open(r.id)}>{body}</button>
       : arrow ? <Link className={cls} to={`/context?about=${encodeURIComponent(r.id)}`}>{body}</Link> : <div className="flex items-center gap-3 px-4 py-3">{body}</div>;
@@ -106,7 +106,7 @@ export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
       {next ? <div className="mt-6"><Button onClick={() => void load(next)} disabled={loading}>{loading ? "Loading…" : "Show older"}</Button></div> : null}
 
       <PastSheet id={past} plan={me.features.includes("plan")} onClose={panel.close} onOpen={panel.open} />
-      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} onClose={() => panel.close()}
+      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} onClose={() => panel.close()} onOpen={(m) => panel.open(m.id)}
         onDone={(msg, _id, _where, undo) => { panel.close(() => tell({ text: msg, focus: true }, undo)); void load(); onChange(); }} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => panel.close()} />
     </div>

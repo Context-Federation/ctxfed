@@ -504,3 +504,116 @@ it("a longer explanation can be changed on its own", async () => {
   expect(mem(p.id)).toMatchObject({ text: "Uses Postgres.", detail: "For the JSON columns.", supersedes: id });
   expect(mem(id).valid_to).toBeTruthy();
 });
+
+describe("ending several, and Undo", () => {
+  it("ends what the person may end, says why the rest stays, and Undo puts back exactly those", async () => {
+    const { api, write, mem, brief } = await world();
+    const a = await write("bob", "Demo on Tuesday.", { space: "novapay" }), b = await write("sarah", "Demo on Friday.", { space: "novapay" });
+    const rule = await write("sarah", "Never push on Friday.", { kind: "rule", space: "novapay" }), was = [a, b].map((id) => JSON.stringify({ ...mem(id), updated_at: "", extensions: null }));
+    const r = await api("bob", "/items/end", { ids: [a, b, rule, "mem_nothing"] });
+    expect(r.body.ended).toEqual([a, b]);
+    expect(r.body.left).toMatchObject({ reasons: [expect.stringMatching(/owner/)] });
+    expect(mem(rule).valid_to).toBeNull();
+    expect(await brief("sarah")).not.toContain("Demo on");
+    // Not what somebody else ended, and nothing twice.
+    expect((await api("sarah", "/items/back", { ids: [a, b] })).body).toEqual({ back: 0 });
+    expect((await api("bob", "/items/back", { ids: [a, b, rule] })).body).toEqual({ back: 2 });
+    expect([a, b].map((id) => JSON.stringify({ ...mem(id), updated_at: "", extensions: null }))).toEqual(was);
+    expect((await api("bob", "/items/back", { ids: [a, b] })).body).toEqual({ back: 0 });
+  });
+
+  it("never touches what the person can't see, and doesn't say that it is there", async () => {
+    const { api, write, mem } = await world(), secret = await write("sarah", "Salary talk in May.");
+    expect((await api("bob", "/items/end", { ids: [secret] })).body).toMatchObject({ ended: [], left: { reasons: [] } });
+    expect(mem(secret).valid_to).toBeNull();
+  });
+
+  it("a duplicate that ended when the other one was kept comes back, and is asked about again", async () => {
+    const { api, write, mem } = await world();
+    const keep = await write("sarah", "Dad's birthday is on 3 May, he likes fishing reels."), drop = await write("sarah", "Dad's birthday is on 3 May, he likes fishing reels a lot.");
+    const pairs = async () => (await api("sarah", "/duplicates")).body.memories.length;
+    expect(await pairs()).toBe(1);
+    expect((await api("sarah", "/duplicates", { action: "keep_memory", keep, drop })).status).toBe(200);
+    expect(mem(drop).valid_to).not.toBeNull();
+    expect((await api("sarah", "/items/back", { ids: [drop] })).body).toEqual({ back: 1 });
+    expect(mem(drop).valid_to).toBeNull();
+    expect(await pairs()).toBe(1);
+    await api("sarah", "/duplicates", { action: "dismiss", keep, drop });
+    expect(await pairs()).toBe(0);
+    await api("sarah", "/duplicates", { action: "ask_again", keep, drop });
+    expect(await pairs()).toBe(1);
+  });
+
+  it("a plan's limit holds for Undo too", async () => {
+    let full = false;
+    const { api, write, mem } = await world({ beforeTool: () => { if (full) throw new CFError("limit_exceeded", "Your plan is full."); } });
+    const id = await write("sarah", "Demo on Tuesday.");
+    await api("sarah", "/items/end", { ids: [id] });
+    full = true;
+    expect(await api("sarah", "/items/back", { ids: [id] })).toMatchObject({ status: 413, body: { message: "Your plan is full." } });
+    expect(mem(id).valid_to).not.toBeNull();
+    // The same words for one that is written: it never says "Added".
+    expect(await api("sarah", "/memories", { kind: "fact", text: "One more." })).toMatchObject({ status: 413, body: { message: "Your plan is full." } });
+  });
+});
+
+describe("what became of a suggestion", () => {
+  const suggest = async (w: Awaited<ReturnType<typeof world>>, text: string) => {
+    const id = await w.write("bob", text, { kind: "rule", space: "novapay" });
+    expect(w.mem(id).state).toBe("proposed");
+    return id;
+  };
+  const answer = async (w: Awaited<ReturnType<typeof world>>, id: string, action: string) => {
+    const seen = (await w.api("sarah", "/review")).body.proposed.find((p: Sc) => p.id === id)?.seen;
+    return w.api("sarah", `/review/${id}`, { action, seen });
+  };
+
+  it("whoever suggested it reads who answered what, once, and can put it away", async () => {
+    const w = await world(), yes = await suggest(w, "Always pair on releases."), no = await suggest(w, "Never deploy after lunch.");
+    expect((await w.api("bob", "/me")).body.suggested).toMatchObject({ count: 2, space: "novapay", owners: ["Sarah Chen"] });
+    await answer(w, yes, "confirm"); await answer(w, no, "reject");
+    const news = (await w.api("bob", "/me")).body;
+    expect(news.suggested.count).toBe(0);
+    expect(news.answers.map((a: Sc) => [a.id, a.by, a.said, a.text]).sort()).toEqual([[yes, "Sarah Chen", "accepted", "Always pair on releases."], [no, "Sarah Chen", "dismissed", "Never deploy after lunch."]].sort());
+    for (const other of ["sarah", "mia"]) expect((await w.api(other, "/me")).body.answers).toEqual([]);
+    // Nobody else's to put away.
+    await w.api("mia", `/review/answers/${no}`, undefined, "DELETE");
+    expect((await w.api("bob", "/me")).body.answers).toHaveLength(2);
+    await w.api("bob", `/review/answers/${no}`, undefined, "DELETE");
+    expect((await w.api("bob", "/me")).body.answers.map((a: Sc) => a.id)).toEqual([yes]);
+    // Undone: it waits again, so there is no answer.
+    await w.api("sarah", `/review/${yes}`, { action: "undo" });
+    expect((await w.api("bob", "/me")).body).toMatchObject({ answers: [], suggested: { count: 1 } });
+  });
+
+  it("not to someone who left the space, and nothing is kept of a deleted account", async () => {
+    const w = await world(), id = await suggest(w, "Never deploy after lunch.");
+    await answer(w, id, "reject");
+    expect((await w.api("sarah", "/spaces/novapay/members/bob", undefined, "DELETE")).status).toBe(200);
+    expect((await w.api("bob", "/me")).body.answers).toEqual([]);
+    deleteUser(w.cf, "bob");
+    expect(w.cf.store.db.prepare("SELECT count(*) AS n FROM answers").get()).toEqual({ n: 0 });
+  });
+
+  it("says nothing about your own answer to what you wrote", async () => {
+    const w = await world();
+    await w.cf.callTool(agent("sarah"), "remember", { memories: [{ kind: "rule", text: "Be brief." }] });
+    await answer(w, w.cf.store.memories(w.cf.store.spaces().map((s) => s.id)).find((m) => m.text === "Be brief.")!.id, "confirm");
+    expect((await w.api("sarah", "/me")).body.answers).toEqual([]);
+  });
+});
+
+describe("a space's name", () => {
+  // The short name stays next to a name that says something else, so no space can pass for another one.
+  it("an owner changes it; its short name, the grants and who reads it stay", async () => {
+    const { api, brief, write } = await world();
+    await write("sarah", "Release on Monday.", { space: "novapay" });
+    expect((await api("sarah", "/spaces/novapay", { name: "Nova Payments" }, "PATCH")).body).toMatchObject({ path: "novapay", name: "Nova Payments (novapay)" });
+    expect((await api("mia", "/spaces/novapay/overview")).body.space).toMatchObject({ path: "novapay", name: "Nova Payments (novapay)" });
+    expect(await brief("sarah")).toContain("novapay");
+    expect((await api("bob", "/spaces/novapay", { name: "Bob's" }, "PATCH")).status).toBe(403);
+    for (const name of ["Personal", "", "   "]) expect((await api("sarah", "/spaces/novapay", { name }, "PATCH")).status, name).toBe(400);
+    expect((await api("sarah", "/spaces/~", { name: "Mine" }, "PATCH")).status).toBe(400);
+    expect((await api("mia", "/spaces/novapay/overview")).body.space.name).toBe("Nova Payments (novapay)");
+  });
+});

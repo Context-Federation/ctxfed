@@ -5,6 +5,7 @@ import type { Entity, Link, Memory } from "../types.js";
 import { ENDED_BY, REOPENED } from "../policy.js";
 import { isCurrent, normText } from "../util.js";
 import { Past, type Same } from "./back.js";
+import { linkWords } from "./paste.js";
 import { writerLabel } from "./review.js";
 
 export interface TimelineEvent {
@@ -38,7 +39,7 @@ export function timeline(cf: CF, user: string, opts: { before?: string; limit?: 
   const key = (e: TimelineEvent) => `${e.type}:${e.record.id}`;
   const ents = new Map((cf.store.entities(access.readable) as Entity[]).map((e) => [e.id, e]));
   const label = (id: string | undefined) => (id ? ents.get(id)?.label : undefined);
-  const by = (r: Entity | Memory | Link) => ({ import: "an import", system: "" } as Record<string, string>)[r.provenance?.actor?.kind] ?? (r.provenance?.actor ? writerLabel(cf, access, r) : "you");
+  const by = (r: Entity | Memory | Link) => ({ import: r.provenance?.actor?.user === user ? "what you brought in" : "an import", system: "" } as Record<string, string>)[r.provenance?.actor?.kind] ?? (r.provenance?.actor ? writerLabel(cf, access, r) : "you");
   // Kept since it is; for one that ended before that, nothing is said.
   const endedBy = (m: Memory) => { const x = m.extensions?.[ENDED_BY] as { user?: string; client: string } | undefined; return x ? writerLabel(cf, access, { space: m.space, provenance: { actor: { kind: "agent", ...x }, sources: [], confirmed_by: null } }) : ""; };
   const mine = cf.store.user(user)?.me;                   // about the reader: nothing to say
@@ -68,7 +69,7 @@ export function timeline(cf: CF, user: string, opts: { before?: string; limit?: 
   for (const l of cf.store.links(spaces) as Link[]) {
     const a = label(l.from), b = label(l.to);
     if (!a || !b) continue;
-    const rec = { kind: "link" as const, id: l.id, text: `${a} ${l.type.replace(/_/g, " ")} ${b}`, type: l.type, space: access.path(l.space), current: isCurrent(l) };
+    const rec = { kind: "link" as const, id: l.id, text: linkWords(l.from === mine ? null : a, l.type, l.to === mine ? null : b), type: l.type, space: access.path(l.space), current: isCurrent(l) };
     push({ at: l.created_at, type: "added", record: rec, by: by(l) });
     if (l.valid_to) push({ at: l.valid_to, type: "ended", record: rec, by: "" });
   }

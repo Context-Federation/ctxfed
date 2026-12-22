@@ -40,7 +40,8 @@ often the hooks fired.
 `~/.codex/AGENTS.md`), so they load even when an agent doesn't call the server. Without either, it shows the block and
 writes nothing.
 
-**Your data is portable.** `ctxfed export --out me.cfcontext.json` writes everything you can read (spec §11.1);
+**Your data is portable.** `ctxfed export --out me.cfcontext.json` writes your memories, people, projects and links (spec
+§11.1), not documents, skills or chats;
 `ctxfed import` brings it into any server. Imports are idempotent and rules arrive unconfirmed.
 
 ## Hosted mode: claude.ai, ChatGPT, several devices, shared spaces
@@ -63,18 +64,21 @@ saves, and you're connected.
 one) and Settings.
 
 - **Home** shows one thing at a time: an invitation, then what waits for your answer (Accept, Edit or Dismiss on the
-  card), then a set-up that isn't finished. Under it, one field to tell your AI tools something new, and what they read
+  card), then a set-up that isn't finished. Above it, once, what became of a rule you suggested to a shared space; a dismissed
+  one can be edited and suggested again. Under it, one field to tell your AI tools something new, and what they read
   first, in plain groups; tap a line to change it.
 - **Needs you** (`/app/review`, from Home) lists everything that waits: rules, moves AI tools asked for, suggestions from
   documents, changed skills, the oldest first. Each says who asks, what it would replace, and who starts or stops seeing it.
   A move that would take a space past its owner's plan is refused in plain words, and keeps waiting.
   Rules are accepted one by one, in the version you saw; if one changed meanwhile, you are asked again. Accepting can be
   undone. A waiting memory opened in Context asks the same. **Tidy up**, folded at the end, holds likely duplicates and memories whose document changed.
+  A pair you answered stays where it was, with **Undo**.
 - **Context** is everything saved: search, one Filter, Add, and More (Select several, Map, History, Bring things in,
-  Skills). Documents and Chats are tabs there once you have any. Documents opens in the first space that has some, with
+  Skills once there is one; and Add documents and Keep your chats until you have some). Edits you didn't save are still there when
+  you open that memory again. **End them** ends all you ticked, with Undo. Documents and Chats are tabs there once you have any. Documents opens in the first space that has some, with
   the list and the search first; **Add documents** opens a panel, and **Sources** its own page, for the people who can use them.
 - **AI tools** connects tools and says when each last read your context.
-- **Settings** holds the rest: sharing with other people, bringing things in, downloading everything, deleting the
+- **Settings** holds the rest: sharing with other people, bringing things in, downloading your memories, deleting the
   account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health). A product with plans adds "Plan and people".
 - **Bring things in** (`/app/settings/import`) takes three things: what another AI knows about you (copy the question, paste
   its answer), your old chats (a ChatGPT or Claude export, where chats are kept) and a Context Federation file. You see what
@@ -122,8 +126,9 @@ address opens Context filtered to Personal.
   email addresses or invitations. Removing somebody also takes back every invitation that would let them in again.
 - **Add**: a memory, documents, or things you already have in Personal (ticked by you, then the Move sheet says who will
   see them). Never suggested: things already waiting to move, you and memories mainly about you, and your family.
-- **More**: the description (owners; AI tools read it when they choose where to save), map, history, a new space inside it,
-  leave and delete (its name typed out).
+- **More**: the name and description (owners; AI tools read the description when they choose where to save. The short name in
+  links stays, and is shown next to a name that says something else), map, history, a new space inside it,
+  leave and delete (its short name typed out).
 
 For its first two weeks an owner also sees three first steps, each done on the page: move in what you already know, invite
 people, let your AI tools use it.
@@ -132,8 +137,8 @@ Everything counts only what you can read: the space and the spaces inside it tha
 aren't a member of isn't counted, listed or named. Readers don't see sources, as on the Documents page.
 
 JSON API: `GET /api/v1/spaces` (each space with its people, invitations and what needs you, and `no_more`: why you can't make
-another one), `GET /api/v1/spaces/<path>/overview`, `PATCH /api/v1/spaces/<path>` with `{ "description": "…" }` (owners, up to
-200 characters), `GET /api/v1/graph?space=<path>` and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with a slash
+another one), `GET /api/v1/spaces/<path>/overview`, `PATCH /api/v1/spaces/<path>` with `{ "name"?, "description"? }` (owners, up to
+60 and 200 characters), `GET /api/v1/graph?space=<path>` and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with a slash
 are URL-encoded (`novapay%2Fengineering`).
 
 ### Moving things to another space
@@ -163,6 +168,7 @@ web app.
   told so and can save a changed version, which waits; the current one stays in force. AI tools never can, and they
   can't rename or move the project those rules apply to, or drop its other names. Whoever owns the space the project is
   in can delete, merge or move it themselves.
+- Tools get a space's rules when a conversation is about it or something in it, or when they save there by default.
 - **Taking anything else out**, so that others stop seeing it, is for the person who saved it or an owner. An AI tool's
   request waits for that person under Needs you.
 - **Merging** duplicates keeps the one more people see. The other's names and description go there only if you tick it.
@@ -174,7 +180,7 @@ The policy is in `src/policy.ts`; the rules behind it are in the spec, §4.7.4 a
 
 **New space** (`/app/share`) is one screen: a name, the email addresses of who should be in it, and Create. The name can be
 anything; AI tools and links use a short name made from it (Apollo Labs becomes `apollo-labs`), which you can change before
-you create it, not after. When a name could be mistaken for another space's, the app shows the short name with it: NovaPay
+you create it, not after. The name itself can be changed later. When a name could be mistaken for another space's, the app shows the short name with it: NovaPay
 (novapay-2). Words the app uses itself (Personal, Only you, Everything) can't be a name. Separate areas inside it (engineering, go-to-market, and leadership for only the people you add) are
 there if you open them, and off. Either all of it is made or nothing is.
 

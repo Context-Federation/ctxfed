@@ -15,7 +15,7 @@ export function ContextTabs({ me, on }: { me: Me; on: "memories" | "documents" |
     .filter(([id, , , used]) => used || id === on);
   if (tabs.length < 2) return null;
   return (
-    <nav aria-label="In your context" className="mt-3 flex gap-6 border-b border-rule text-[15px]">
+    <nav aria-label="In your context" className="mt-3 flex flex-wrap gap-x-6 border-b border-rule text-[15px]">
       {tabs.map(([id, to, label]) => <Link key={id} to={to} aria-current={id === on ? "page" : undefined}
         className={`-mb-px inline-flex min-h-11 min-w-11 items-center border-b-2 ${id === on ? "border-iris font-semibold" : "border-transparent text-graphite hover:text-ink"}`}>{label}</Link>)}
     </nav>);

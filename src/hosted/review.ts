@@ -107,13 +107,23 @@ export function waitingMoves(cf: CF, { user, access, policy }: Reviewer) {
     if (plan.refuse !== undefined) return [];
     const r = rec as { id: string; text?: string; label?: string };
     const label = r.text ?? r.label ?? r.id;
-    return [{ id: mv.id, record: rec.id, label, from: access.path(rec.space), to: access.path(mv.to_space), by: mv.by_user,
+    return [{ id: mv.id, record: rec.id, label, from: access.path(rec.space), to: access.path(mv.to_space), by: mv.by_user, tool: mv.client ? clientLabel(cf, mv.client) : null,
               widens: plan.widens, takes: plan.takes,
               // A rule moved by someone who doesn't own the space arrives there as a proposal for its owners (spec §4.7.4).
               ...(isConfirmedRule(rec) && access.byId.get(mv.to_space)?.kind === "shared" && access.role(user, mv.to_space) !== "owner" ? { then_owner: true } : {}),
               ...(mv.review_group ? { group: mv.review_group } : {}) }];
   });
 }
+
+/** The rules this person suggested that wait for somebody else, and for whom. */
+export function suggestedBy(cf: CF, { user, access, users }: Reviewer) {
+  const mine = cf.store.memories(access.readable).filter((m) => m.kind === "rule" && m.state === "proposed" && isCurrent(m) && m.provenance.actor.user === user && !cf.mayDecide(user, m, access));
+  const owners = (space: string) => [...access.audience(space, users)].filter((u) => access.role(u, space) === "owner").map((u) => cf.store.user(u)?.label ?? u).sort((a, b) => a.localeCompare(b));
+  return { count: mine.length, text: mine.length === 1 ? mine[0].text : null, space: new Set(mine.map((m) => m.space)).size === 1 ? access.path(mine[0].space) : null, owners: [...new Set(mine.flatMap((m) => owners(m.space)))] };
+}
+/** What others answered to what this person suggested, while they can still see where it was. */
+export const answersFor = (cf: CF, access: Access) => cf.store.answers(access.conn.user).filter((a) => access.readable.has(a.space))
+  .map((a) => ({ id: a.memory, by: cf.store.user(a.by_user)?.label ?? "Somebody", said: a.said, kind: a.kind, text: a.text, detail: a.detail, space: access.path(a.space) }));
 
 /** Everything that waits, with what the page shows next to it. `only`: one suggestion by its id. For how many there are,
  *  the two above are enough and much quicker. */
@@ -137,7 +147,7 @@ export function pendingFor(cf: CF, user: string, only?: string) {
     // What accepting it ends: what it would replace, and what holds its place now.
     const replaces = policy.ends(m, there(m.space)).map((o) => ({ id: o.id, text: o.text }));
     const context = proposalContext(cf, access, m, v.users, alike), earlier = before(m, replaces);
-    return { id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: m.created_at, until: m.valid_to ?? null,
+    return { id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), theirs: !!m.provenance.actor.user && m.provenance.actor.user !== user && !!cf.store.user(m.provenance.actor.user), at: m.created_at, until: m.valid_to ?? null,
              replaces, before: earlier, ...context, seen: seenOf(m, [m.valid_to ?? null, replaces, context.widening ?? null, earlier]) };
   });
   return { proposed, moves: only ? [] : waitingMoves(cf, v), conn: v.conn };

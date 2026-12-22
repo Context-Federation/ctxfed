@@ -20,7 +20,8 @@ import { ClientAssertionVerifier, ClientAuthError, JWT_BEARER, type KeyedClient,
 import { renderConsent, renderError, renderLogin, renderMessage, renderPage, renderWebLogin, type LoginOptions } from "./pages.js";
 import { safeReturn, Sessions } from "./sessions.js";
 import { mountClaudeCodeHooks } from "./claudecode.js";
-import { mountApi } from "./api.js";
+import { type AppNotice, mountApi } from "./api.js";
+import { asRefusal, type BeforeConnect, type SettingsApiOptions } from "./api-settings.js";
 import { mountLibraryDeviceApi } from "./api-library.js";
 import { mountSkillsDeviceApi } from "./api-skills.js";
 import { Library, type LibraryLimits } from "../library/store.js";
@@ -56,8 +57,9 @@ export interface HostedOptions {
   legal?: { terms?: string; privacy?: string };
   /** Called after an account is created by sign-up, e.g. to set up a plan. */
   onSignup?: (user: string, identity: Identity) => void | Promise<void>;
-  /** Called before a new connection is approved. Return a message to refuse it (e.g. a plan's connection limit). */
-  beforeConnect?: (user: string, clientId: string) => string | undefined | Promise<string | undefined>;
+  /** Called before a new connection is approved. Return a message to refuse it (e.g. a plan's connection limit), with links
+   *  to where the person can do something about it. The app asks too, without a client id, to say it above the AI tools. */
+  beforeConnect?: BeforeConnect;
   /** Return a message to refuse creating a shared space from the web page (e.g. a plan limit). */
   beforeCreateSpace?: (user: string) => string | undefined | Promise<string | undefined>;
   /** Return a message to refuse a bundle import after its preview (e.g. a plan's item limit). */
@@ -76,6 +78,12 @@ export interface HostedOptions {
   appLinksFor?: (user: string) => { href: string; label: string }[];
   /** A person's plan in a few words ("Team, 3 of 5 seats used"), for the row in Settings that leads to it. */
   appPlanFor?: (user: string) => string | undefined;
+  /** What a product has to say to this person on Home, the most important first ("Your last payment didn't go through"). */
+  appNoticesFor?: (user: string) => AppNotice[];
+  /** Somebody left a space or was taken out of it; what a product answers is added to what the owner reads ("They still have a seat"). */
+  onMemberGone?: SettingsApiOptions["onMemberGone"];
+  /** Who can read a shared space's documents, where a product has a limit on that: said where documents are added. */
+  appDocumentsNote?: string;
   /** Features the web app shows when the product provides their API, e.g. ["plan"]. */
   appFeatures?: string[];
   /** A product's own JSON endpoints for the web app, under /api/v1 with the same session and CSRF checks. */
@@ -212,7 +220,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     provider.saveTxn(txn);
     return consent(txn);
   };
-  const consent = (txn: PendingAuthorization, again?: { error: string; spaces: string[]; saves_to: string }) =>
+  const consent = (txn: PendingAuthorization, again?: Parameters<typeof renderConsent>[3]) =>
     renderConsent(txn, { name: cf.store.user(txn.user!)?.label ?? txn.user!, email: primaryEmail(cf, txn.user!) }, grantsFor(cf, txn.user!).options, again);
   /** A pending authorization, only for the browser that started it (stops one person approving another's sign-in). */
   const browserTxn = (req: express.Request, id: unknown) => {
@@ -398,7 +406,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     const picked = grantsFor(cf, txn.user).check(spaces, saves_to);
     if ("error" in picked) { res.status(400).type("html").send(consent(txn, { error: picked.error, spaces, saves_to })); return; }
     const refusal = await opts.beforeConnect?.(txn.user, txn.client_id);
-    if (refusal) { res.status(403).type("html").send(consent(txn, { error: refusal, spaces, saves_to })); return; }
+    if (refusal) { const { message, links } = asRefusal(refusal)!; res.status(403).type("html").send(consent(txn, { error: message, spaces, saves_to, refused: links })); return; }
     if (!provider.getTxn(txn.id)) { res.status(400).type("html").send(expired); return; }       // answered meanwhile, by another click
     res.redirect(302, provider.approve(txn, picked.granted, picked.saves_to, issuer.href));
   });
@@ -432,8 +440,8 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   mountClaudeCodeHooks(app, cf);
   const library = opts.library === false ? undefined : new Library(cf, opts.library || {});
   if (library) { mountLibraryDeviceApi(app, cf, library, opts.baseUrl); mountSkillsDeviceApi(app, cf, library, opts.baseUrl); }
-  mountApi(app, cf, sessions, { library, provider, baseUrl: opts.baseUrl, beforeCreateSpace: opts.beforeCreateSpace, beforeImport: opts.beforeImport,
-    beforeDeleteUser: opts.beforeDeleteUser, onDeleteUser: opts.onDeleteUser, features: opts.appFeatures, extend: opts.appApi, linksFor: opts.appLinksFor, planFor: opts.appPlanFor, isAdmin: opts.appIsAdmin, coreAdmin: opts.coreAdmin });
+  mountApi(app, cf, sessions, { library, provider, baseUrl: opts.baseUrl, beforeConnect: opts.beforeConnect, beforeCreateSpace: opts.beforeCreateSpace, beforeImport: opts.beforeImport,
+    beforeDeleteUser: opts.beforeDeleteUser, onDeleteUser: opts.onDeleteUser, features: opts.appFeatures, extend: opts.appApi, linksFor: opts.appLinksFor, planFor: opts.appPlanFor, noticesFor: opts.appNoticesFor, onMemberGone: opts.onMemberGone, documentsNote: opts.appDocumentsNote, isAdmin: opts.appIsAdmin, coreAdmin: opts.coreAdmin });
   // The web app: a built single-page app in assets/app (from app/ in the source). Hashed files cache for a year.
   const appDir = fileURLToPath(new URL("../../assets/app/", import.meta.url));
   app.use("/app/assets", express.static(join(appDir, "assets"), { immutable: true, maxAge: "365d", index: false, fallthrough: false }));

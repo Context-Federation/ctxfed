@@ -214,7 +214,7 @@ function OldChats({ onSaved }: { onSaved: (r: Saved) => void }) {
 
 type Report = { id: string | null; refusal: string | null; into: { path: string; name: string; count: number; others: number }[]; cant: { count: number; why: string[] };
   report: { created: Record<string, number>; merged: Record<string, number>; proposed_rules: number } };
-const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download everything in Settings.";
+const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download your memories in Settings.";
 
 function OurFile({ plans, shares, onSaved }: { plans: boolean; /** They are in a shared space: only then is there anything to say about others. */ shares: boolean; onSaved: (r: Saved) => void }) {
   const [r, setR] = useState<Report | null>(null);
@@ -241,7 +241,7 @@ function OurFile({ plans, shares, onSaved }: { plans: boolean; /** They are in a
     here ? `${n(here)} ${here === 1 ? "is" : "are"} here already.` : "", rules ? `${plural(rules, "rule waits", "rules wait")} until you accept ${them(rules)}.` : ""].filter(Boolean).join(" ")
     : here ? "Everything in this file is here already." : "There is nothing in this file that can be saved here.") + (r.cant.count ? ` ${n(r.cant.count)} can't be saved here: ${r.cant.why.join("; ")}.` : "");
   return (
-    <Way id="files" title="A Context Federation file" about={`From Download everything, here or on another server. ${shares ? "It can hold things for your shared spaces. You see what goes where, and who sees it, before it is saved." : "You see what goes where before it is saved."}`}>
+    <Way id="files" title="A Context Federation file" about={`From Download your memories, here or on another server. ${shares ? "It can hold things for your shared spaces. You see what goes where, and who sees it, before it is saved." : "You see what goes where before it is saved."}`}>
       <div role="status" className={r || reading ? "space-y-3 text-sm" : "sr-only"}>{reading ? "Reading…" : r ? <>
         {said.trim() ? <p>{said.trim()}</p> : null}
         {into.filter((x) => x.others).map((x) => <div key={x.path} className="rounded-md bg-iris-soft px-4 py-3">{go(x)}. {plural(x.others, "other person sees", "other people see")} {them(x.count)} there.</div>)}

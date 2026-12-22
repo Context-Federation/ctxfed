@@ -11,6 +11,8 @@ import { useChanges, useMessages } from "../components/Messages";
 import { MoveIn, typeName } from "../components/MoveIn";
 import { MoveSheet } from "../components/MoveSheet";
 import { PeopleSheet } from "../components/PeopleSheet";
+import { goes, planOf } from "../components/plan";
+import { slugify } from "../components/slug";
 import { StepRow } from "../components/StepRow";
 import { Button, Confirm, inputCls, KindMark, list, LoadError, plural, TypedConfirm } from "../components/ui";
 import { mainLink, whoIsIn } from "./Spaces";
@@ -112,8 +114,8 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
   const canLeave = !!self && !self.inherited && (you.role !== "owner" || others.some((m) => m.role === "owner"));
   const gone = async (f: () => Promise<{ message: string }>) => { say(""); try { const r = await f(); setNotice(r.message); onChange(); navigate("/spaces", { replace: true }); } catch (e) { say((e as Error).message); } };
   const rules = d.review.items.length === d.review.total && d.review.items.every((i) => i.kind === "rule");
-  const plan = !k.available && k.details?.upgrade_to ? `${k.details.upgrade_to.charAt(0).toUpperCase()}${k.details.upgrade_to.slice(1)} plan` : "Not included";
-  const slug = space.path.split("/").at(-1)!;
+  const closed = k.available ? k.closed : k;
+  const slug = space.path.split("/").at(-1)!, lost = goes({ memories: d.counts.memories, documents: k.available ? k.documents : 0, skills: d.skills.length });
   return (
     <div>
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-[13px] text-graphite"><Link to="/spaces" className={tapLink}>Spaces</Link>
@@ -123,10 +125,10 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
         <div className="relative ml-auto flex shrink-0 gap-2">
           <ActionMenu label="Add" icon={<Plus size={16} aria-hidden />} items={[
             you.can_write && { label: "A memory", to: `/context?space=${enc(path)}&add=1` },
-            you.can_write && (k.available ? { label: "Documents", to: `/knowledge?space=${enc(path)}&add=1` } : { label: "Documents", note: plan, ...(me.features.includes("plan") ? { to: "/billing" } : { run: () => setNotice(k.message) }) }),
+            you.can_write && { label: "Documents", note: closed ? planOf(closed) : undefined, to: `/knowledge?space=${enc(path)}${closed ? "" : "&add=1"}` },
             you.can_write && (own ? { label: "Move things here", run: () => setPicking(true) } : { label: "Move things here", to: "/context?space=~" })]} />
           <ActionMenu label="More" items={[
-            own && { label: space.description ? "Edit description" : "Add a description", run: (b) => { more.current = b; setDescribing(true); } },
+            own && { label: "Edit name and description", run: (b) => { more.current = b; setDescribing(true); } },
             { label: "Map", to: `/map?space=${enc(path)}` }, { label: "History", to: `/timeline?space=${enc(path)}` },
             own && { label: "New space inside", to: `/share?in=${enc(path)}` },
             canLeave && { label: "Leave…", run: (b) => { more.current = b; setAsking("leave"); } },
@@ -185,9 +187,10 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
         body={<p>{self?.through ? `You still see it through ${self.through.name}.` : `Your AI tools stop seeing ${name}. What you saved there stays for the others. An owner can invite you again.`}</p>} />
       <TypedConfirm open={asking === "delete"} onOpenChange={(v) => { if (!v) setAsking(null); }} from={more.current} word={path} title={`Delete ${name}?`} action="Delete" onConfirm={() => void gone(() => api.del(`/spaces/${enc(path)}?confirm=${enc(path)}`))}
         body={<ul className="list-disc space-y-1 pl-5">
-          <li>Deletes {name}{" "}with everything in it{d.counts.memories ? ` (${plural(d.counts.memories, "memory", "memories")} you can see)` : ""}, and every space inside it, also one you can't see.</li>
+          <li>Deletes {name}{" "}with everything in it, and every space inside it, also one you can't see.</li>
+          {lost ? <li>{lost}</li> : null}
           {others.length ? <li>{who(others.map((m) => m.label))} {others.length === 1 ? "loses" : "lose"} it right away.</li> : null}
-          <li>This can't be undone. To keep a copy, download everything in Settings first.</li></ul>} />
+          <li>This can't be undone. To keep the memories, use Download your memories in Settings first.</li></ul>} />
     </div>
   );
 }
@@ -233,21 +236,26 @@ function Brief({ path, name, tools }: { path: string; name: string; tools: numbe
 }
 
 function Describe({ d, onDone }: { d: SpaceOverview; onDone: (message?: string) => void }) {
-  const [text, setText] = useState(d.space.description);
+  const was = d.space.typed, slug = d.space.path.split("/").at(-1)!;
+  const [text, setText] = useState(d.space.description), [name, setName] = useState(was);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { const t = setTimeout(() => field.current?.focus(), 0); return () => clearTimeout(t); }, []);   // after the menu gave the focus back
   const save = async () => {
     setBusy(true); setError("");
-    try { onDone((await api.patch<{ message: string }>(`/spaces/${enc(d.space.path)}`, { description: text })).message); } catch (e) { setError((e as Error).message); setBusy(false); }
+    try { onDone((await api.patch<{ message: string }>(`/spaces/${enc(d.space.path)}`, { description: text, ...(name.trim() !== was ? { name } : {}) })).message); } catch (e) { setError((e as Error).message); setBusy(false); }
   };
   return (
     <form className="mt-2 max-w-[65ch]" noValidate onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <label htmlFor="space-desc" className="text-sm font-medium">What this space is for</label>
-      <input id="space-desc" ref={field} value={text} maxLength={200} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") onDone(); }} placeholder="e.g. Engineering: repositories, systems, releases"
-        aria-invalid={!!error} aria-describedby="space-desc-hint" className={`mt-1 ${inputCls}`} />
-      <p id="space-desc-hint" className={`mt-1 text-[13px] ${error ? "text-danger" : "text-graphite"}`}>{error || "AI tools read it when they choose where to save."}</p>
+      <label htmlFor="space-name" className="text-sm font-medium">Name</label>
+      <input id="space-name" ref={field} value={name} maxLength={60} autoComplete="off" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") onDone(); }} aria-describedby="space-name-hint" className={`mt-1 ${inputCls}`} />
+      <p id="space-name-hint" className="mt-1 text-[13px] text-graphite empty:hidden [overflow-wrap:anywhere]">{name.trim() && name.trim() !== was ? `People will see ${slugify(name) === slug ? name.trim() : `${name.trim()} (${slug})`}. Links and AI tools keep the short name ${slug}.` : ""}</p>
+      <label htmlFor="space-desc" className="mt-3 block text-sm font-medium">What this space is for</label>
+      <input id="space-desc" value={text} maxLength={200} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") onDone(); }} placeholder="e.g. Engineering: repositories, systems, releases"
+        aria-describedby="space-desc-hint" className={`mt-1 ${inputCls}`} />
+      <p id="space-desc-hint" className="mt-1 text-[13px] text-graphite">AI tools read it when they choose where to save.</p>
+      <p role="alert" className="mt-1 text-[13px] text-danger empty:hidden">{error}</p>
       <div className="mt-2 flex gap-2"><Button variant="primary" type="submit" aria-busy={busy}>{busy ? "Saving…" : "Save"}</Button><Button type="button" onClick={() => onDone()}>Cancel</Button></div>
     </form>);
 }

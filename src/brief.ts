@@ -1,5 +1,6 @@
 // The session-start context brief (spec §6.1).
 import type { Ctx } from "./cf.js";
+import type { FocusCandidate } from "./resolve.js";
 import type { Entity, Link, Memory, Space } from "./types.js";
 import { CFError, LIMITS } from "./types.js";
 import { cutAtSentence, estimateTokens, isCurrent, oneLine } from "./util.js";
@@ -52,7 +53,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
   let focus: Entity | null = null;
   let focusSpace: Space | null = null;
   let focusResolution: "matched" | "none_given" | "not_found" | "ambiguous" = "none_given";
-  let candidates: Entity[] | undefined;
+  let candidates: FocusCandidate[] | undefined;
   let suggestions: string[] = [];
   if (args.focus?.trim()) {
     const r = resolver.focus(args.focus);
@@ -108,7 +109,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     const asked = oneLine(args.focus).slice(0, 80);
     const names = (xs: string[]) => xs.map((x) => oneLine(x).slice(0, 60)).join(", ");
     const text = focusResolution === "ambiguous"
-      ? `"${asked}" matches more than one thing: ${names(candidates!.slice(0, 4).map((e) => `${e.label} in ${sp(e.space)}`))}. Ask which one, then use "space/path:name" or its id as the focus.`
+      ? `"${asked}" matches more than one thing: ${names(candidates!.slice(0, 4).map((e) => e.type === "space" ? `the space ${e.space}` : `${e.label} in ${e.space}`))}. Ask which one, then use ${candidates![0].type === "space" ? "its path" : '"space/path:name" or its id'} as the focus.`
       : `Nothing saved matches "${asked}", so this is the overview.${suggestions.length ? ` Did you mean ${names(suggestions.slice(0, 3))}?` : ""}`;
     lines.push({ text: `_${text}_`, section: "owner", drop: DROP.note });
   }
@@ -306,7 +307,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
     focus: focus ? { id: focus.id, type: focus.type, label: focus.label, space: sp(focus.space), resolved_from: args.focus! }
       : focusSpace ? { id: focusSpace.id, type: "space", label: focusSpace.name, space: sp(focusSpace.id), resolved_from: args.focus! } : null,
     focus_resolution: focusResolution,
-    ...(candidates ? { candidates: candidates.map((e) => ({ id: e.id, label: e.label, type: e.type, space: sp(e.space) })) } : {}),
+    ...(candidates ? { candidates } : {}),
     sections,
     omitted: { count: plan.omitted, rules: plan.rules },
     hidden: { count: hidden },

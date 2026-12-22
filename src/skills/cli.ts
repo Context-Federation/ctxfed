@@ -108,7 +108,7 @@ export async function skillsCommand(rest: string[], flags: Flags, open: () => { 
       if (!pending.length) { console.log("No skill versions waiting for review."); return; }
       for (const p of pending) {
         const r = reviewVersion(cf.store, access, p.skill, p.version)!;
-        console.log(`\n${r.skill.name} v${p.version} in ${r.skill.space}, from ${p.by}${r.version.note ? `: ${r.version.note}` : ""}`);
+        console.log(`\n${r.skill.name} v${p.version} in ${r.skill.space}, from ${p.by.actor.client}${r.version.note ? `: ${r.version.note}` : ""}`);
         if (r.stale_base) console.log(`  The confirmed version changed (now v${r.against!.version}) after this was written; the diff is against v${r.against!.version}.`);
         for (const f of r.frontmatter) console.log(`  ${f.permission ? "PERMISSION " : ""}${f.key}: ${f.old ?? "(none)"} → ${f.new ?? "(removed)"}`);
         for (const w of r.warnings) console.log(`  warning ${w.code}${w.path ? ` (${w.path}${w.line ? `:${w.line}` : ""})` : ""}: ${w.message}`);

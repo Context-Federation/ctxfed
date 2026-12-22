@@ -3,6 +3,7 @@ import type { Access } from "./access.js";
 import type { Store } from "./store.js";
 import type { Entity, Space } from "./types.js";
 import { CFError } from "./types.js";
+import { bare } from "./names.js";
 import { fold, oneEdit } from "./text.js";
 import { isCurrent, oneLine } from "./util.js";
 
@@ -41,7 +42,9 @@ export type Resolution =
 export type FocusResolution =
   | { ok: true; entity: Entity; space?: undefined }
   | { ok: true; space: Space; entity?: undefined }
-  | { ok: false; code: "not_found" | "ambiguous"; candidates?: Entity[]; suggestions?: string[] };
+  | { ok: false; code: "not_found" | "ambiguous"; candidates?: FocusCandidate[]; suggestions?: string[] };
+/** One of several things a focus could mean. `space`: its path; for a space, its own. */
+export interface FocusCandidate { id: string; label: string; type: string; space: string }
 
 export class Resolver {
   constructor(private store: Store, private access: Access, private userMe: string) {}
@@ -95,22 +98,23 @@ export class Resolver {
 
   /**
    * A focus (spec §6.1): "space:<path or id>" tries only spaces; anything else is an entity ref first, and a space
-   * only when no entity matches and it is exactly a readable space's path or id. Unreadable spaces are not found.
+   * only when no entity matches. People say a space's name, not its path: when nothing is exactly that path or id, the
+   * letters and digits of its path, short name or name decide. Unreadable spaces are not found.
    */
   focus(ref: string): FocusResolution {
     const r = ref.trim();
-    const readableSpace = (p: string) => {
-      const s = this.access.byPath(p.trim());
-      return s && this.access.readable.has(s.id) ? s : undefined;
+    const space = (p: string): FocusResolution | undefined => {
+      const readable = [...this.access.readable].map((id) => this.access.byId.get(id)!), exact = this.access.byPath(p.trim()), said = bare(p);
+      if (exact && this.access.readable.has(exact.id)) return { ok: true, space: exact };
+      const hits = said ? readable.filter((s) => [this.access.path(s.id), s.slug, s.name].some((x) => bare(x) === said)) : [];
+      return hits.length === 1 ? { ok: true, space: hits[0] } : hits.length
+        ? { ok: false, code: "ambiguous", candidates: hits.map((s) => ({ id: s.id, label: s.name, type: "space", space: this.access.path(s.id) })) } : undefined;
     };
-    if (/^space:/i.test(r)) {
-      const s = readableSpace(r.slice(6));
-      return s ? { ok: true, space: s } : { ok: false, code: "not_found", suggestions: [] };
-    }
+    if (/^space:/i.test(r)) return space(r.slice(6)) ?? { ok: false, code: "not_found", suggestions: [] };
     const e = this.entity(r);
-    if (e.ok || e.code === "ambiguous") return e;
-    const s = readableSpace(r);
-    return s ? { ok: true, space: s } : e;
+    if (e.ok) return e;
+    if (e.code === "ambiguous") return { ...e, candidates: e.candidates!.map((x) => ({ id: x.id, label: x.label, type: x.type, space: this.access.path(x.space) })) };
+    return space(r) ?? { ok: false, code: e.code, suggestions: e.suggestions };
   }
 
   /** Like entity(), but throws a CFError. */

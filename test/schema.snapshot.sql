@@ -1,4 +1,5 @@
 CREATE INDEX activity_daily_user ON activity_daily (user);
+CREATE INDEX answers_user ON answers (user, at);
 CREATE INDEX hook_keys_user ON hook_keys (user);
 CREATE INDEX identities_email ON identities (email);
 CREATE INDEX identities_user ON identities (user);
@@ -26,6 +27,7 @@ CREATE INDEX usage_at ON usage (at);
 CREATE INDEX web_sessions_expires ON web_sessions (expires);
 CREATE INDEX web_sessions_user ON web_sessions (user);
 CREATE TABLE activity_daily (day TEXT NOT NULL, user TEXT NOT NULL, tool_calls INTEGER NOT NULL DEFAULT 0, web_requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user));
+CREATE TABLE answers (memory TEXT PRIMARY KEY, user TEXT NOT NULL, by_user TEXT NOT NULL, space TEXT NOT NULL, said TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, detail TEXT, at TEXT NOT NULL);
 CREATE TABLE credentials (user TEXT PRIMARY KEY, hash TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE data_imports (id TEXT PRIMARY KEY, user TEXT NOT NULL, json TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE emb_chunks (id INTEGER PRIMARY KEY, model TEXT NOT NULL, vec BLOB NOT NULL);
@@ -57,7 +59,7 @@ CREATE TABLE oauth_codes (hash TEXT PRIMARY KEY, connection TEXT NOT NULL, clien
 CREATE TABLE oauth_connections (id TEXT PRIMARY KEY, json TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT, last_read_at TEXT, last_save_at TEXT);
 CREATE TABLE oauth_tokens (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, connection TEXT NOT NULL, client_id TEXT NOT NULL, resource TEXT, expires INTEGER NOT NULL, used_at INTEGER);
 CREATE TABLE oauth_txns (id TEXT PRIMARY KEY, json TEXT NOT NULL, expires INTEGER NOT NULL);
-CREATE TABLE pending_moves (id TEXT PRIMARY KEY, record TEXT NOT NULL, to_space TEXT NOT NULL, by_user TEXT NOT NULL, created_at TEXT NOT NULL, review_group TEXT);
+CREATE TABLE pending_moves (id TEXT PRIMARY KEY, record TEXT NOT NULL, to_space TEXT NOT NULL, by_user TEXT NOT NULL, created_at TEXT NOT NULL, review_group TEXT, client TEXT);
 CREATE TABLE records (id TEXT PRIMARY KEY, type TEXT NOT NULL, space TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE schema_migrations (namespace TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, applied_at TEXT NOT NULL, PRIMARY KEY (namespace, id));
 CREATE TABLE signin_states (state TEXT PRIMARY KEY, json TEXT NOT NULL, expires INTEGER NOT NULL);

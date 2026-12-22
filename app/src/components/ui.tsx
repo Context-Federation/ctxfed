@@ -44,7 +44,7 @@ export function Sheet({ open, onOpenChange, title, description, footer, children
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/25" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 dark:bg-black/60" />
         <Dialog.Content tabIndex={-1} onCloseAutoFocus={(e) => { e.preventDefault(); giveBack(opener.current); }}
             onOpenAutoFocus={(e) => { const a = document.activeElement; if (a instanceof HTMLElement && a !== document.body && !a.closest("[role=dialog]")) opener.current = a;
               e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus(); }}
@@ -70,19 +70,19 @@ export function Sheet({ open, onOpenChange, title, description, footer, children
 type Opened = { trigger: ReactNode; open?: undefined; onOpenChange?: undefined; from?: undefined } | { trigger?: undefined; open: boolean; onOpenChange: (v: boolean) => void; from?: HTMLElement | null };
 const backTo = (o: Opened) => (o.trigger ? undefined : (e: Event) => { e.preventDefault(); giveBack(o.from ?? null); });
 
-/** Asks before something that can't be undone. The confirm button names the action. */
-export function Confirm({ title, body, action, onConfirm, ...o }: Opened & { title: string; body: ReactNode; action: string; onConfirm: () => void }) {
+/** Asks before something that can't be undone, or that gives someone a say (`calm`). The confirm button names the action. */
+export function Confirm({ title, body, action, onConfirm, calm = false, ...o }: Opened & { title: string; body: ReactNode; action: string; onConfirm: () => void; calm?: boolean }) {
   return (
     <AlertDialog.Root {...(o.trigger ? {} : { open: o.open, onOpenChange: o.onOpenChange })}>
       {o.trigger ? <AlertDialog.Trigger asChild>{o.trigger}</AlertDialog.Trigger> : null}
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-ink/30" />
+        <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-black/40 dark:bg-black/60" />
         <AlertDialog.Content onCloseAutoFocus={backTo(o as Opened)} className="fixed z-[70] left-1/2 top-1/2 w-[min(92vw,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-sheet p-6 shadow-xl">
           <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
           <AlertDialog.Description asChild><div className="mt-2 text-sm text-graphite">{body}</div></AlertDialog.Description>
-          <div className="mt-5 flex justify-end gap-2">
+          <div className="mt-5 flex flex-wrap gap-2">
+            <AlertDialog.Action asChild><Button variant={calm ? "primary" : "danger"} onClick={onConfirm}>{action}</Button></AlertDialog.Action>
             <AlertDialog.Cancel asChild><Button>Cancel</Button></AlertDialog.Cancel>
-            <AlertDialog.Action asChild><Button variant="danger" onClick={onConfirm}>{action}</Button></AlertDialog.Action>
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>
@@ -184,7 +184,7 @@ export function TypedConfirm({ title, body, word, action, onConfirm, ...o }: Ope
     <AlertDialog.Root {...(o.trigger ? {} : { open: o.open })} onOpenChange={(v) => { if (!v) { setTyped(""); setTried(false); } o.onOpenChange?.(v); }}>
       {o.trigger ? <AlertDialog.Trigger asChild>{o.trigger}</AlertDialog.Trigger> : null}
       <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-ink/30" />
+        <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-black/40 dark:bg-black/60" />
         <AlertDialog.Content onCloseAutoFocus={backTo(o as Opened)} className="fixed z-[70] left-1/2 top-1/2 w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-sheet p-6 shadow-xl">
           <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
           <AlertDialog.Description asChild><div className="mt-2 text-sm text-graphite">{body}</div></AlertDialog.Description>
@@ -192,9 +192,9 @@ export function TypedConfirm({ title, body, word, action, onConfirm, ...o }: Ope
           <input id="typed-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" aria-invalid={tried && !ok}
             className={`mt-2 w-full min-h-11 rounded-md border bg-sheet px-3 py-2 sm:min-h-10 ${tried && !ok ? "border-danger" : "border-rule"}`} />
           {tried && !ok ? <p className="mt-1 text-[13px] text-danger">Type {word} exactly.</p> : null}
-          <div className="mt-5 flex justify-end gap-2">
-            <AlertDialog.Cancel asChild><Button>Cancel</Button></AlertDialog.Cancel>
+          <div className="mt-5 flex flex-wrap gap-2">
             <Button variant="danger" onClick={(e) => { if (!ok) { e.preventDefault(); setTried(true); return; } onConfirm(); }} >{action}</Button>
+            <AlertDialog.Cancel asChild><Button>Cancel</Button></AlertDialog.Cancel>
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>

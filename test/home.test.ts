@@ -266,6 +266,7 @@ describe("Context's list, for opening one line and for what is old", () => {
     const { cf, api, tool } = await world();
     const id = await tool("sarah", { kind: "fact", text: "Payroll runs on the 25th." });
     await cf.callTool({ user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" }, "remember", { bulk: [{ select: { ids: [id] }, max: 1, move_to: "novapay" }] });
-    expect((await api("sarah", `/context?id=${id}`)).body.memories[0]).toMatchObject({ space: "~", move_to: "novapay" });
+    expect((await api("sarah", `/context?id=${id}`)).body.memories[0]).toMatchObject({ space: "~", move_to: "novapay", move_by: "claude.ai" });
+    expect((await api("sarah", "/review")).body.moves.map((a: { tool?: string }) => a.tool)).toEqual(["claude.ai"]);
   });
 });

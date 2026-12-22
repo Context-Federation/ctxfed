@@ -7,7 +7,7 @@ import { fold } from "./text.js";
 const LETTERS: Record<string, string> = { ß: "ss", æ: "ae", œ: "oe", ø: "o", ł: "l", đ: "d", ð: "d", þ: "th", ı: "i" };
 const latin = (s: string) => fold(s).replace(/[ßæœøłđðþı]/g, (c) => LETTERS[c]);
 /** Only its letters and digits, for comparing: "Apollo Labs" → "apollolabs". */
-const bare = (s: string) => latin(s).replace(/[^\p{L}\p{N}]+/gu, "");
+export const bare = (s: string) => latin(s).replace(/[^\p{L}\p{N}]+/gu, "");
 
 export const SHORT_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** The short name made from the one a person typed: "Apollo Labs" → "apollo-labs"; "" when nothing in it can be used. The

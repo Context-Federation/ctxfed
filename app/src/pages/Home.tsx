@@ -1,9 +1,9 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Brief, type BriefLine, type Connection, type ConnectionsData, type EntityItem, type Invitation, type Me, type MemoryItem } from "../api";
-import { CopyButton, Dot, OpenLink, QUESTION, toolFor, Value, WAIT_MS, Works } from "../components/AddTool";
-import { Editor } from "../components/Editor";
+import { Dot, toolFor, TwoSteps, WAIT_MS, Works } from "../components/AddTool";
+import { Editor, suggest } from "../components/Editor";
 import { useUndo } from "../components/Past";
 import { focusPage } from "../components/focus";
 import { inviters, later, setLater, sharing } from "../components/Layout";
@@ -12,7 +12,7 @@ import { useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
 import { Tell } from "../components/Tell";
 import { questions, useWaiting } from "../components/Waiting";
-import { Button, list, LoadError, spaceName, Still } from "../components/ui";
+import { Button, list, LoadError, plural, spaceName, Still } from "../components/ui";
 import { ago } from "./Connections";
 
 const card = "mt-6 rounded-lg border border-rule bg-sheet p-4 sm:p-5";
@@ -73,14 +73,15 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
       </section>)
     : fresh ? <Start onWrite={() => void add()} />
     : <SetUp me={me} onChange={changed} />;
-  const read = me.last_read;
+  const read = me.last_read, notices = (me.notices ?? []).filter((n) => !n.once || !later(`notice:${n.id}`));
 
   return (
     <div>
       <h1 className="text-[28px] font-semibold tracking-tight">Hello, {me.label.split(" ")[0]}</h1>
       <p className="mt-1 text-graphite" data-dynamic>{fresh ? "Tell one AI something, and they all know it." : <>
         <Link to="/connections" className="underline decoration-rule underline-offset-4 hover:decoration-ink">{read ? `${read.name} read your context ${ago(read.at)}.` : "No AI tool has read your context yet."}</Link>
-        {!more && !me.invitations?.length && read ? " Nothing needs you." : ""}</>}</p>
+        {!more && !me.invitations?.length && read && !notices.some((n) => n.tone === "error") ? " Nothing needs you." : ""}</>}</p>
+      <News me={me} notices={notices} onChange={onChange} />
       {joining || invites || first ? <Still sig={joining ? `tools:${joined}` : invites ? `invite:${invites[0].space}` : first!.key} busy={w.busy}>{now}</Still> : now}
 
       {fresh ? null : <>
@@ -98,11 +99,33 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
             : <Lines brief={brief} spaces={sharing(me)} onOpen={(id) => void edit(id)} />}
         </section></>}
 
-      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} words={{ text, set: setText }} onClose={() => setOpen(null)}
+      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} words={{ text, set: setText }} onClose={() => setOpen(null)} onOpen={(m) => void edit(m.id)}
         onDone={(msg, _id, _where, undo) => { setOpen(null); tell({ text: msg, focus: true }, undo); changed(); }} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => setOpen(null)} />
     </div>
   );
+}
+
+const again = "inline-flex min-h-11 items-center text-iris underline";
+/** What the person should hear before anything else: from the product (a payment that failed), and what became of what they
+ *  suggested. Each stays until it is put away, or no longer so. */
+function News({ me, notices, onChange }: { me: Me; notices: NonNullable<Me["notices"]>; onChange: () => void }) {
+  const navigate = useNavigate(), { setError } = useMessages();
+  const [gone, setGone] = useState<string[]>([]), answers = (me.answers ?? []).filter((a) => !gone.includes(a.id)), mine = me.suggested;
+  const read = async (id: string) => { setGone((g) => [...g, id]); try { await api.del(`/review/answers/${encodeURIComponent(id)}`); onChange(); } catch (e) { setGone((g) => g.filter((x) => x !== id)); setError((e as Error).message); } };
+  const retry = async (a: (typeof answers)[number]) => { suggest(a.space, a.kind, a.text); await read(a.id); navigate(`/context?space=${encodeURIComponent(a.space)}&add=1`); };
+  const row = (key: string, says: ReactNode, close?: () => void, tone?: "error") => (
+    <li key={key} className={`flex items-start gap-2 rounded-lg border py-2 pl-4 pr-1 text-[15px] ${tone ? "border-danger bg-danger/10" : "border-rule bg-sheet"}`}>
+      <div className="min-w-0 flex-1 py-1.5 [overflow-wrap:anywhere]">{says}</div>
+      {close ? <button type="button" onClick={() => { close(); focusPage({ lost: true }); }} aria-label="Close" title="Close" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-graphite hover:text-ink"><X size={16} aria-hidden /></button> : null}</li>);
+  return <>
+    {notices.length || answers.length ? <ul aria-label="News" className="mt-4 space-y-2">
+      {notices.map((n) => row(n.id, <>{n.text}{n.link ? <span className="-mb-1.5 block"><Link to={n.link.to} className={again}>{n.link.label}</Link></span> : null}</>, n.once ? () => { setLater(`notice:${n.id}`); onChange(); } : undefined, n.tone === "error" ? "error" : undefined))}
+      {answers.slice(0, 3).map((a) => row(a.id, <>{a.said === "dismissed" ? `${a.by} didn't accept: ` : a.said === "preference" ? `${a.by} accepted this as a preference: ` : `${a.by} accepted: `}<span className="font-serif text-[17px]">{a.text}</span>
+        {a.said === "dismissed" ? <span className="-mb-1.5 block"><button type="button" onClick={() => void retry(a)} className={again}>Edit and suggest again</button></span> : null}</>, () => void read(a.id)))}</ul> : null}
+    {mine?.count ? <p className="mt-2 text-sm"><Link className={again} to={`/context?${new URLSearchParams(mine.text ? { q: mine.text.slice(0, 80) } : { kind: "rule", ...(mine.space ? { space: mine.space } : {}) })}`}>
+      {plural(mine.count, "rule")} you suggested {mine.count === 1 ? "waits" : "wait"} for {mine.owners.length && mine.owners.length < 4 ? list(mine.owners, "or") : "an owner"}</Link></p> : null}
+  </>;
 }
 
 /** The line says already what it is about: "Kitchen: cabinets ordered" needs no "Kitchen renovation:" before it. */
@@ -124,7 +147,7 @@ function Lines({ brief, spaces, onOpen }: { brief: Brief; spaces: boolean; onOpe
         <ul className="mt-1 divide-y divide-rule border-y border-rule">{(full ? ls : ls.slice(0, SHOWN)).map(line)}</ul>
         {full ? null : <button type="button" onClick={() => setAll([...all, k])} className="min-h-11 text-sm text-iris underline">Show all {ls.length}</button>}
       </section>); })}
-    {brief.omitted ? <p className="mt-4 text-sm text-graphite">{brief.omitted} more are read when a chat needs them. <Link to="/context" className="text-iris underline">See them in Context</Link></p> : null}
+    {brief.omitted ? <p className="mt-4 text-sm text-graphite">Everything else is read when a chat needs it. <Link to="/context" className="text-iris underline">See them in Context</Link></p> : null}
   </>;
 }
 
@@ -153,15 +176,16 @@ function Start({ onWrite }: { onWrite: () => void }) {
       <h2 id="start-h" className="text-[17px] font-semibold">Start with one of these</h2>
       <Link to="/connections#add" className={`${big} mt-4 w-full bg-iris text-white dark:text-paper sm:w-auto`}>Connect an AI tool</Link>
       <p className="mt-1.5 text-sm text-graphite">Claude, ChatGPT, Claude Code and others.</p>
-      <Link to="/settings/import" className={`${big} mt-5 w-full border border-rule bg-sheet text-center hover:border-graphite sm:w-auto`}>Copy what ChatGPT or Claude already knows</Link>
+      <Link to="/settings/import" className={`${big} mt-5 w-full border border-rule bg-sheet text-center hover:border-graphite sm:w-auto`}>{BRING}</Link>
       <p className="mt-1.5 text-sm text-graphite">One question to paste there, one answer to paste here. Nothing is saved until you have checked it.</p>
       <button type="button" onClick={onWrite} className="-mb-2 mt-3 min-h-11 text-sm text-iris underline">Or write one thing yourself</button>
     </section>);
 }
 
+const BRING = "Copy what ChatGPT or Claude already knows";
 /** The last thing a set-up needs: no tool yet, or one that hasn't read anything. It ends by itself when the tool reads. */
 function SetUp({ me, onChange }: { me: Me; onChange: () => void }) {
-  const [c, setC] = useState<Connection | null>(null);
+  const [c, setC] = useState<(Connection & { line: string }) | null>(null);
   const [works, setWorks] = useState("");
   const [late, setLate] = useState(false);
   const [, again] = useState(0);
@@ -171,29 +195,32 @@ function SetUp({ me, onChange }: { me: Me; onChange: () => void }) {
     const before = d.connections.find((x) => x.id === watch.current);
     if (before?.last_read) { watch.current = ""; setWorks(before.name); setC(null); onChange(); return; }
     const next = d.connections.filter((x) => !x.last_read && !x.untracked && !later(`setup:${x.id}`)).sort((a, b) => b.since.localeCompare(a.since))[0] ?? null;
-    watch.current = next?.id ?? ""; setC(next);
+    watch.current = next?.id ?? ""; setC(next && { ...next, line: d.useLine });
   }, () => undefined), [onChange]);   // eslint-disable-line react-hooks/exhaustive-deps
   const poll = useRef(look); poll.current = look;
   useEffect(() => { if (!need) return; void poll.current(); const t = setInterval(() => { if (document.visibilityState === "visible" && watch.current) void poll.current(); }, 5000); return () => clearInterval(t); }, [need]);
   const id = c?.id, since = c?.since;
   useEffect(() => { setLate(false); if (!since) return; const t = setTimeout(() => setLate(true), Math.max(0, Date.parse(since) + WAIT_MS - Date.now())); return () => clearTimeout(t); }, [id, since]);
 
+  const [quiet, setQuiet] = useState(false);                    // one hint put away: the next one waits for another visit
   const hide = (key: string) => { setLater(key); again((n) => n + 1); void look(); };
   if (works) return <div className="mt-6 flex items-center gap-3 [&>p]:flex-1"><Works name={works} /><Button onClick={() => setWorks("")}>Done</Button></div>;
   if (!me.tools) return (
     <section aria-labelledby="su-h" className={card}><h2 id="su-h" className="text-[17px] font-semibold">Connect an AI tool</h2>
       <p className="mt-1 text-[15px] text-graphite">Then it knows what you saved here. Claude, ChatGPT, Claude Code and others.</p>
-      <Link to="/connections#add" className={`${big} mt-4 bg-iris text-white dark:text-paper`}>Connect one</Link></section>);
-  if (c) { const tool = toolFor(c.family); return (
+      <Link to="/connections#add" className={`${big} mt-4 bg-iris text-white dark:text-paper`}>Connect one</Link>
+      {me.brought ? null : <div className="mt-3"><Link to="/settings/import" className={`${big} border border-rule bg-sheet text-center hover:border-graphite`}>{BRING}</Link></div>}</section>);
+  if (c) return (
     <section aria-labelledby="su-h" className={card}>
-      <h2 id="su-h" className="text-[17px] font-semibold">Check that {c.name} reads it</h2>
-      <p className="mt-1 text-[15px]">Open a new chat in {c.name} and ask:</p>
-      <div className="mt-2"><Value>{QUESTION}</Value></div>
-      <div className="mt-3 flex flex-wrap gap-2"><CopyButton value={QUESTION} label="Copy question" primary />{tool.ask ? <OpenLink href={tool.ask.href}>{tool.ask.label}</OpenLink> : null}</div>
+      <h2 id="su-h" className="text-[17px] font-semibold">Two steps to make {c.name} use it</h2>
+      <div className="mt-4"><TwoSteps tool={toolFor(c.family)} useLine={c.line} /></div>
       <p role="status" className="mt-4 flex items-center gap-3 text-sm text-graphite"><Dot />{late ? `${c.name} hasn't read your context yet.` : `Waiting for ${c.name} to read your context…`}</p>
       {late ? <p className="flex flex-wrap items-center gap-x-4 text-sm"><Link to="/connections#tools" className="inline-flex min-h-11 items-center text-iris underline">See the steps again</Link>
         <button type="button" onClick={() => hide(`setup:${c.id}`)} className="min-h-11 text-iris underline">Dismiss</button></p> : null}
-    </section>); }
+    </section>);
+  if (quiet) return null;
+  if (me.last_read && !me.brought && !later("bring-in")) return (
+    <Hint onHide={() => { setQuiet(true); hide("bring-in"); }}><Link to="/settings/import" className="inline-flex min-h-11 items-center text-iris underline">Next: bring in what ChatGPT or Claude already knows</Link></Hint>);
   if (me.tools === 1 && me.last_read && !later("second-tool")) return (
     <Hint onHide={() => hide("second-tool")}><Link to="/connections#add" className="inline-flex min-h-11 items-center text-iris underline">Next: use it in a second AI tool</Link></Hint>);
   return null;

@@ -155,6 +155,43 @@ describe("space overview", () => {
     close();
   });
 
+  it("a plan closes documents to AI tools and for adding, never for a person to open here", async () => {
+    let open = true;
+    const no = new CFError("unsupported", "Adding documents, and AI tools reading them, is part of the Team plan.", { upgrade_to: "team" });
+    const { cf, api, close } = await setup({ beforeKnowledge: (op) => { if (!open && op.action !== "delete" && !(op.action === "read" && op.via === "web")) throw no; } });
+    const src = cf.knowledge.uploadSource(cf.store.spaces().find((s) => s.slug === "novapay")!.id, "sarah");
+    await cf.knowledge.sync(src.id, [{ item_id: "r.md", title: "Runbook", mime: "text/markdown", text: "# Runbook\n\nRestart the ledger first.\n" }], { by: "sarah" });
+    open = false;
+    const list = await api("rob", "/knowledge?space=novapay");
+    expect(list).toMatchObject({ status: 200, body: { closed: { message: no.message, details: { upgrade_to: "team" } } } });
+    const doc = list.body.documents[0].id;
+    expect(JSON.stringify((await api("rob", `/knowledge/documents/${doc}`)).body)).toContain("Restart the ledger first.");
+    expect((await api("rob", overview)).body.knowledge).toMatchObject({ available: true, documents: 1 });
+    const tool = await cf.callTool(conn("rob", ["novapay"]), "search_knowledge", { query: "ledger" });
+    expect(tool.isError).toBe(true); expect(JSON.stringify(tool)).not.toContain("Restart the ledger");
+    close();
+  });
+
+  it("tells the owner what a product adds when somebody is taken out, and a product when somebody leaves", async () => {
+    const heard: string[] = [];
+    const { cf, close } = await setup();
+    close();
+    const server = createServer();
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`, novapay = cf.store.spaces().find((s) => s.slug === "novapay")!.id;
+    server.on("request", createHostedApp(cf, { baseUrl: new URL(base), onMemberGone: (e) => { heard.push(`${e.by} ${e.user} ${e.space === novapay}`); return { text: "They still have a seat.", link: { to: "/billing#people", label: "See people" } }; } }).app);
+    const out = async (by: string, who: string) => {
+      const cookie = (await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ user: by, password: PW, return: "/app" }).toString() })).headers.get("set-cookie")!.split(";")[0];
+      const { csrf } = await (await fetch(`${base}/api/v1/me`, { headers: { cookie } })).json() as { csrf: string };
+      return await (await fetch(`${base}/api/v1/spaces/novapay/members/${who}`, { method: "DELETE", headers: { cookie, "x-csrf-token": csrf } })).json() as Record<string, unknown>;
+    };
+    const told = await out("sarah", "rob");
+    expect(told.message).toMatch(/Rob Diaz.*They still have a seat\.$/); expect(told.link).toEqual({ to: "/billing#people", label: "See people" });
+    expect(JSON.stringify(await out("mia", "mia"))).not.toContain("seat");                                // nobody hears about their own
+    expect(heard).toEqual(["sarah rob true", "mia mia true"]);
+    server.close();
+  });
+
   it("limits the graph to a space, with neighbours one link away marked outside", async () => {
     const { api, close } = await setup();
     const g = (await api("sarah", "/graph?space=novapay")).body;

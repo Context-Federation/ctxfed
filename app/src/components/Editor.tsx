@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem, type MemoryVersion, type ReviewItem, type Undo } from "../api";
-import { announceChange } from "./Messages";
+import { announceChange, useMessages } from "./Messages";
 import { Already, broughtBack, Means } from "./Past";
 import { More } from "./SpacePicker";
 import { Button, Confirm, day, inputCls, LoadError, Notice, Sheet, spaceName, Still } from "./ui";
@@ -18,37 +19,58 @@ function Waits({ id, onClose }: { id: string; onClose: () => void }) {
   return <Still sig={p.id + p.seen} busy={busy}><Suggestion key={p.id + p.seen} p={p} act={act} /></Still>;
 }
 
+/** Changes to a memory that were not saved, for as long as the browser tab is open: closing the panel never loses them. */
+interface Unsaved { text: string; detail: string; kind: Kind; about: string[] }
+const unsaved = {
+  key: (id: string) => `cf-edit:${id}`,
+  get: (id: string): Unsaved | null => { try { return JSON.parse(sessionStorage.getItem(unsaved.key(id)) ?? "null") as Unsaved | null; } catch { return null; } },
+  set: (id: string, x: Unsaved | null) => { try { if (x) sessionStorage.setItem(unsaved.key(id), JSON.stringify(x)); else sessionStorage.removeItem(unsaved.key(id)); } catch { /* storage off */ } },
+};
+
+/** Each space keeps its own unfinished words: what was begun for yourself never waits in a panel other people's space opens. */
+const draftKey = (space: string) => (space === "~" ? "cf-draft-new" : `cf-draft-new:${space}`);
+/** Puts words in the panel for a new memory in a space, after what was begun there already. */
+export function suggest(space: string, kind: Kind, text: string) {
+  try { const was = (JSON.parse(localStorage.getItem(draftKey(space)) ?? "{}") as { text?: string }).text?.trim(); localStorage.setItem(draftKey(space), JSON.stringify({ text: was && was !== text ? `${was}\n\n${text}` : text, kind })); } catch { /* storage off */ }
+}
+
 /** One memory, or a new one, in a panel over the page: Context and Home open the same one. `words`: those of a new one, when
- *  the page has a field of its own for them. What is changed here is changed there, and there is no draft to keep. */
-export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "~", words, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout?: string; defaultSpace?: string; words?: { text: string; set: (t: string) => void };
-  onClose: () => void; onDone: (msg: string, id?: string, where?: string, undo?: Undo) => void; onMove: (id: string) => void }) {
+ *  the page has a field of its own for them. What is changed here is changed there, and there is no draft to keep.
+ *  `onOpen`: opens it again, for changes that were left behind. */
+export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "~", words, onClose, onOpen, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout?: string; defaultSpace?: string; words?: { text: string; set: (t: string) => void };
+  onClose: () => void; onOpen: (m: MemoryItem) => void; onDone: (msg: string, id?: string, where?: string, undo?: Undo) => void; onMove: (id: string) => void }) {
   const isNew = item === "new";
   const m = isNew ? null : item;
   const [text, setText] = useState(""), [detail, setDetail] = useState("");
-  const [kind, setKind] = useState<Kind>("preference");
+  const [kind, setKind] = useState<Kind>("fact");
   const [space, setSpace] = useState("~");
   const others = space.startsWith("~") ? "" : me.spaces.find((s) => s.path === space)?.name ?? space;     // seen by the people there, so the panel says so at the top
-  // Each space keeps its own unfinished words: what was begun for yourself never waits in a panel other people's space opens.
-  const DRAFT = defaultSpace === "~" ? "cf-draft-new" : `cf-draft-new:${defaultSpace}`;
+  const DRAFT = draftKey(defaultSpace);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
   const [aboutIds, setAboutIds] = useState<string[]>([]);
   const [splitting, setSplitting] = useState<{ text: string; about: string }[] | null>(null);
   const [history, setHistory] = useState<MemoryVersion[] | null>(null);
+  // `filled`: the memory the fields are about now. `left`: one whose changes aren't saved, and how it was opened.
+  const [filled, setFilled] = useState(""), left = useRef<(() => void) | null>(null), here = useRef(true);
+  const { say, setNotice } = useMessages(), navigate = useNavigate();
+  const fill = (e: Unsaved | null) => { setText(e?.text ?? m?.text ?? ""); setDetail(e?.detail ?? m?.detail ?? ""); setKind(e?.kind ?? m?.kind ?? "fact"); setAboutIds(e?.about ?? m?.about.map((a) => a.id) ?? []); };
   useEffect(() => {
     let draft: { text?: string; kind?: Kind } = {};
     if (isNew && !words) { try { draft = JSON.parse(localStorage.getItem(DRAFT) ?? "{}"); } catch { /* no draft */ } }
-    setText(m?.text ?? words?.text ?? draft.text ?? ""); setDetail(m?.detail ?? ""); setKind(m?.kind ?? draft.kind ?? (words || defaultSpace !== "~" ? "fact" : "preference")); setSpace(m?.space ?? defaultSpace); setError(""); setTouched(false);
-    setAboutIds(m ? m.about.map((a) => a.id) : defaultAbout ? [defaultAbout] : []); setSplitting(null); setHistory(null);
+    if (m) fill(m.writable ? unsaved.get(m.id) : null); else { setText(words?.text ?? draft.text ?? ""); setDetail(""); setKind(draft.kind ?? "fact"); setAboutIds(defaultAbout ? [defaultAbout] : []); }
+    setSpace(m?.space ?? defaultSpace); setError(""); setTouched(false); setSplitting(null); setHistory(null); setFilled(m?.id ?? "");
+    return () => { const again = left.current; left.current = null; if (again) say({ text: "Your changes aren't saved yet.", action: { label: "Continue", run: again } }); };
   }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   // A new memory survives closing the panel or reloading, until it's added.
   useEffect(() => { if (isNew && !words) { try { localStorage.setItem(DRAFT, JSON.stringify({ text, kind })); } catch { /* storage off */ } } }, [isNew, text, kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const empty = !text.trim();
 
   const run = async <T,>(f: () => Promise<T>, msg: string | ((r: T) => string)) => {
     setBusy(true); setError("");
-    try { const r = await f(); if (isNew) { if (words) words.set(""); else try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id, space, (r as { undo?: Undo }).undo); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { const r = await f(); if (m) { left.current = null; unsaved.set(m.id, null); } if (isNew) { if (words) words.set(""); else try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id, space, (r as { undo?: Undo }).undo); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const save = () => isNew
     ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. Your AI tools follow it once an owner of ${spaceName(space)} accepts it.` : others ? `Added to ${others}.` : "Added. Your AI tools see it from their next conversation.")
@@ -57,6 +79,12 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
   const readOnly = !!m && !m.writable;
   const places = me.spaces.filter((s) => s.writable);
   const changed = !!m && (text.trim() !== m.text || detail.trim() !== (m.detail ?? "") || kind !== m.kind || aboutIds.join() !== m.about.map((a) => a.id).join());
+  useEffect(() => {
+    if (!m || filled !== m.id || readOnly) return;
+    unsaved.set(m.id, changed ? { text, detail, kind, about: aboutIds } : null);
+    left.current = changed ? () => { setNotice(""); if (here.current) onOpen(m); else navigate(`/timeline?show=${encodeURIComponent(m.id)}`); } : null;
+  }, [filled, changed, text, detail, kind, aboutIds]); // eslint-disable-line react-hooks/exhaustive-deps
+  const discard = () => { setText(""); if (words) words.set(""); else try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } onClose(); };
 
   const kindField = (
     <div>
@@ -71,9 +99,14 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
   if (m?.state === "proposed" && m.yours_to_accept) return <Sheet open onOpenChange={(v) => { if (!v) onClose(); }} title="Waiting for you"><Waits id={m.id} onClose={onClose} /></Sheet>;
   return (
     <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={isNew ? (others ? `Add to ${others}` : "Add a memory") : kindName(m?.kind ?? kind)}
-      description={m ? `From ${m.from}, ${day(m.created_at)}` : others ? `Everyone in ${others} and their AI tools can see this.` : "Your AI tools see it from their next conversation."}>
+      description={m ? `From ${m.from}, ${day(m.created_at)}` : others ? `Everyone in ${others} and their AI tools can see this.` : "Your AI tools see it from their next conversation."}
+      footer={readOnly ? undefined : <div className="flex flex-wrap items-center gap-2">
+        {error ? <div className="w-full"><Notice tone="error">{error}</Notice></div> : null}
+        <Button variant="primary" type="submit" form="ed-form" aria-busy={busy}>{busy ? "Saving…" : isNew ? "Add" : "Save changes"}</Button>
+        {isNew ? <><Button type="button" onClick={onClose}>{empty ? "Cancel" : "Keep as draft"}</Button>{empty ? null : <Button type="button" variant="plain" className="px-2 text-graphite" onClick={discard}>Discard</Button>}</>
+          : changed ? <Button type="button" onClick={() => fill(null)}>Undo my changes</Button> : null}</div>}>
       {m?.state === "proposed" ? <div className="mb-4"><Notice>{m.kind === "rule" ? "No AI tool follows this" : "No AI tool uses this"} until an owner of {spaceName(m.space)} accepts it.</Notice></div> : null}
-      <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (empty) { document.getElementById("ed-text")?.focus(); return; } if (!readOnly) void save(); }} className="flex flex-col gap-4">
+      <form id="ed-form" noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (empty) { document.getElementById("ed-text")?.focus(); return; } if (!readOnly) void save(); }} className="flex flex-col gap-4">
         <div>
           <label htmlFor="ed-text" className="text-sm font-medium">What your AI tools should know</label>
           <textarea id="ed-text" value={text} onChange={(e) => { setText(e.target.value); if (isNew) words?.set(e.target.value); }} onBlur={() => setTouched(true)} rows={4} maxLength={2000} readOnly={readOnly}
@@ -92,11 +125,7 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
             <p className="mt-1 text-[13px] text-graphite">{space.startsWith("~") ? "Only you can see it." : `Everyone in ${spaceName(space)} can see it.`}</p>
           </div> : null}
           {entities.some((e) => e.type !== "you") ? about : null}</> : null}
-        {readOnly ? <><p className="text-sm text-graphite">You can read this, not change it: it is in {spaceName(m!.space)}.</p>{kindField}{about}</> : (
-          <div className="sticky bottom-0 z-10 -mx-6 flex flex-wrap gap-2 border-t border-rule bg-sheet px-6 py-3 lg:static lg:mx-0 lg:border-0 lg:p-0">
-            {error ? <div className="w-full"><Notice tone="error">{error}</Notice></div> : null}
-            <Button variant="primary" type="submit" aria-busy={busy}>{busy ? "Saving…" : isNew ? "Add" : "Save changes"}</Button>
-            {isNew ? <Button type="button" onClick={onClose}>{words ? "Cancel" : "Keep as draft"}</Button> : null}</div>)}
+        {readOnly ? <><p className="text-sm text-graphite">You can read this, not change it: it is in {spaceName(m!.space)}.</p>{kindField}{about}</> : null}
 
         {m && !readOnly ? <>
           {places.length > 1 ? <div className="flex items-center justify-between gap-3 border-t border-rule pt-4">
@@ -113,7 +142,6 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
             <More>More</More>
             <div className="space-y-6 pt-3">
               {kindField}{about}
-              <p className="text-[13px] text-graphite">Changed something here? Press Save changes above.</p>
               <div>
                 <h3 className="font-medium">Says several things?</h3>
                 {!splitting ? <>

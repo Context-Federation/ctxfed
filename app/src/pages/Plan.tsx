@@ -204,6 +204,8 @@ const stale = (e: unknown) => code(e) === "price_changed", askAgain = (e: unknow
 const who = (p: TeamPerson) => p.label ?? p.email ?? "";
 const inside = (p: TeamPerson, waiting: boolean) => p.spaces.filter((s) => s.waiting === waiting).map((s) => s.name);
 const box = "mt-0.5 h-5 w-5 shrink-0 accent-[var(--color-iris)]";
+/** There is a space of theirs this person isn't in or invited to. */
+const more = (t: OwnTeam, p: TeamPerson) => t.spaces.some((s) => !p.spaces.some((x) => x.path === s.path));
 type Open = { what: "add"; person?: TeamPerson } | { what: "seats" } | { what: "seat" | "spaces"; person: TeamPerson; from: HTMLElement | null } | null;
 
 /** What was filled in when a card was refused: still there when they come back from Stripe's page with another card. */
@@ -231,20 +233,20 @@ function People({ t, mail, money: pays, changed }: { t: OwnTeam; mail?: string |
     <section id="people" aria-labelledby="people-h" className="mt-8 scroll-mt-6">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div><h2 id="people-h" className="text-[17px] font-semibold">People</h2><p className="text-sm text-graphite">{t.used > t.seats ? <span className="text-danger">{t.used} people have a seat, and you pay for {t.seats}.</span> : `${t.used} of ${t.seats} seats used`}
-          {pays ? <> <TextButton className="ml-1 !min-h-11" onClick={() => setOpen({ what: "seats" })}>Change</TextButton></> : null}</p></div>
-        <Button variant="primary" onClick={() => setOpen({ what: "add" })}>Add someone</Button>
+          {pays && !t.paused ? <> <TextButton className="ml-1 !min-h-11" onClick={() => setOpen({ what: "seats" })}>Change</TextButton></> : null}</p></div>
+        {t.paused ? null : <Button variant="primary" onClick={() => setOpen({ what: "add" })}>Add someone</Button>}
       </div>
       <ul className="mt-3 divide-y divide-rule rounded-lg border border-rule bg-sheet">
-        <li className="px-4 py-3"><p className="text-[15px] font-medium">You</p><p className="text-[13px] text-graphite">Has a seat, and pays for everyone's</p></li>
+        <li className="px-4 py-3"><p className="text-[15px] font-medium">You</p><p className="text-[13px] text-graphite">{t.paused ? "Seats work again once your payment goes through" : "Has a seat, and pays for everyone's"}</p></li>
         {t.people.map((x) => <li key={x.email ?? x.label} data-person={x.email ?? undefined} className="relative flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 py-3">
           <div className="min-w-0 flex-1 basis-52 [overflow-wrap:anywhere]"><p className="text-[15px] font-medium">{who(x)}</p>{x.label && x.email ? <p className="text-[13px] text-graphite">{x.email}</p> : null}
-            <p className="mt-0.5 text-[13px] text-graphite">{[x.seat === "yes" ? "Has a seat." : x.seat ? "" : "No seat.", inside(x, false).length ? `In ${list(inside(x, false))}.` : "", inside(x, true).length ? `Invited to ${list(inside(x, true))}.` : ""].filter(Boolean).join(" ")}
+            <p className="mt-0.5 text-[13px] text-graphite">{[x.seat && x.label && !x.spaces.length ? "Has a seat, but is in none of your spaces." : x.seat === "yes" ? "Has a seat." : x.seat ? "" : "No seat.", inside(x, false).length ? `In ${list(inside(x, false))}.` : "", inside(x, true).length ? `Invited to ${list(inside(x, true))}.` : ""].filter(Boolean).join(" ")}
               {x.seat === "unpaid" ? <span className="text-danger"> No paid seat left for them.</span> : null}</p></div>
-          <div className="flex items-start gap-2">{x.email && (inside(x, true).length || (x.seat && !x.label)) ? <CopyInvitation names={inside(x, true)} to={x.email} seat={!!x.seat} /> : null}
+          <div className="flex items-start gap-2">{x.email && !t.paused && (inside(x, true).length || (x.seat && !x.label)) ? <CopyInvitation names={inside(x, true)} to={x.email} seat={!!x.seat} /> : null}
             {x.email ? <ActionMenu label={<>Change<span className="sr-only"> {who(x)}</span></>} items={[
-              (!x.seat || t.spaces.some((s) => !x.spaces.some((y) => y.path === s.path))) && { label: x.seat ? "Add to a space" : t.spaces.length ? "Give a seat or a space" : "Give a seat", run: () => setOpen({ what: "add", person: x }) },
+              !t.paused && (!x.seat || more(t, x)) && { label: x.seat ? "Add to a space" : more(t, x) ? "Give a seat or a space" : "Give a seat", run: () => setOpen({ what: "add", person: x }) },
               !!x.seat && { label: "Take the seat away…", run: (b) => { setAlso(false); setOpen({ what: "seat", person: x, from: b }); } },
-              !!x.spaces.length && { label: "Take out of your spaces…", danger: true, run: (b) => setOpen({ what: "spaces", person: x, from: b }) }]} /> : null}</div>
+              !t.paused && !!x.spaces.length && { label: "Take out of your spaces…", danger: true, run: (b) => setOpen({ what: "spaces", person: x, from: b }) }]} /> : null}</div>
         </li>)}
       </ul>
       {t.people.length ? null : <p className="mt-2 text-sm text-graphite">Nobody else yet. You can give someone a seat, add them to a space you own, or both.</p>}
@@ -267,8 +269,8 @@ function Add({ t, mail, open, person, draft, onClose, onDone, reread }: { t: Own
   const field = useRef<HTMLInputElement>(null);
   const free = t.used < t.seats, seated = !!person?.seat, needs = seat && !seated && !free;
   const asked = useQuote(open && needs ? `seats=${t.used + 1}` : null);
-  // A seat that is paid for already is given unless they say no; one that costs more is only ever chosen.
-  useEffect(() => { if (open) { setEmail(draft?.email ?? ""); setSeat(draft?.seat ?? (!person && free)); setTo(draft?.to.filter((x) => t.spaces.some((s) => s.path === x)) ?? []); setBad(""); setError(null); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A seat that is paid for already is given unless they say no, also when it is all there is left to give; one that costs more is only ever chosen.
+  useEffect(() => { if (open) { setEmail(draft?.email ?? ""); setSeat(draft?.seat ?? (free && (!person || (!person.seat && !more(t, person))))); setTo(draft?.to.filter((x) => t.spaces.some((s) => s.path === x)) ?? []); setBad(""); setError(null); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const there = (path: string) => person?.spaces.some((s) => s.path === path) ?? false;
   const comes = (s: OwnTeam["spaces"][number]): boolean => !!s.comes_with && (to.includes(s.comes_with) || there(s.comes_with) || t.spaces.some((x) => x.path === s.comes_with && comes(x)));
   const add = async () => {

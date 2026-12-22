@@ -15,8 +15,8 @@ import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
-import { type Back, bringBack, Past, type Same, undoEdit } from "./back.js";
-import { moveSuggestions, STALE_DAYS, setSpaceDescription, spaceOverview } from "./overview.js";
+import { type Back, bringBack, endSeveral, Past, putBack, type Same, undoEdit } from "./back.js";
+import { moveSuggestions, STALE_DAYS, describeSpace, spaceOverview } from "./overview.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountKnowledgeApi } from "./api-knowledge.js";
 import { mountSourcesApi } from "./api-sources.js";
@@ -35,14 +35,17 @@ function matchesQuery(q: string, text: string): boolean {
   const want = tokens(q);
   return want.length > 0 && want.every((w) => words.has(w) || (w.length >= 5 && [...words].some((x) => x.length >= 5 && oneEdit(w, x))));
 }
-import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, mergeEntities } from "./merge.js";
-import { clientLabel, pendingFor, reviewer, waitingMemories, waitingMoves, writerLabel } from "./review.js";
+import { askAgain, dismissDuplicate, duplicates, keepMemory, mergeEntities } from "./merge.js";
+import { answersFor, clientLabel, pendingFor, reviewer, suggestedBy, waitingMemories, waitingMoves, writerLabel } from "./review.js";
 import { Policy } from "../policy.js";
 import { listHookKeys } from "./hookkeys.js";
 import { confirmMoves, lookAtMove, moveNow, moveOutcomes } from "./moving.js";
 import { markSourceChecked, sourceChanged } from "../knowledge/freshness.js";
 import type { Sessions, WebSession } from "./sessions.js";
 import { primaryEmail } from "./signin.js";
+
+/** A line on Home from the product. `once`: the person can put it away; it doesn't come back with the same id. */
+export interface AppNotice { id: string; text: string; link?: { to: string; label: string }; tone?: "info" | "error"; once?: boolean }
 
 export interface ApiOptions extends Partial<SettingsApiOptions> {
   /** Serve the built-in /admin data (self-hosted); off when the product serves its own. */
@@ -53,6 +56,9 @@ export interface ApiOptions extends Partial<SettingsApiOptions> {
   linksFor?: (user: string) => { href: string; label: string }[];
   /** This person's plan in a few words, for the row in Settings that leads to it. */
   planFor?: (user: string) => string | undefined;
+  /** What a product has to say on Home before anything else. */
+  noticesFor?: (user: string) => AppNotice[];
+  documentsNote?: string;
   /** Features the app shows when the product provides them, e.g. "plan" for a product that serves /api/v1/plan. */
   features?: string[];
   /** A product's own JSON endpoints, mounted under /api/v1 with the same session and CSRF checks. */
@@ -110,14 +116,14 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const list = [...groups], outcomes = moveOutcomes(cf, user, list.map(([, ms]) => ({ ids: ms.map((m) => m.record), to: ms[0].to })), toolsOf(user));
     return list.map(([id, ms], i) => {
       const { dest, items } = outcomes[i], byId = new Map(items.map((x) => [x.id, x]));
-      return { id, to: ms[0].to, by: ms[0].by === user ? null : cf.store.user(ms[0].by)?.label ?? "someone",
+      return { id, to: ms[0].to, by: ms[0].by === user ? null : cf.store.user(ms[0].by)?.label ?? "someone", tool: ms[0].tool,
                more: dest.more, fewer: dest.fewer, invited: dest.invited, rules: dest.rules, one_way: dest.one_way, tools_lose: dest.tools_lose, seen: dest.seen,
                items: ms.flatMap((m) => { const x = byId.get(m.record); return x ? [{ ...x, move: m.id, from: m.from }] : []; }) };
     });
   };
 
   /** Left out when a product can't say it right now: the app opens all the same. */
-  const planLine = (user: string) => { try { return opts.planFor?.(user); } catch (e) { console.error(`The plan line failed: ${(e as Error).message}`); return undefined; } };
+  const said = <T>(what: string, f: () => T) => { try { return f(); } catch (e) { console.error(`The ${what} failed: ${(e as Error).message}`); return undefined; } };
   router.get("/me", (_req, res) => {
     const user = me(res);
     const u = cf.store.user(user)!;
@@ -126,24 +132,28 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const v = reviewer(cf, user), waiting = waitingMemories(cf, v), moves = waitingMoves(cf, v), rules = waiting.filter((m) => m.kind === "rule").length;
     const skillsWaiting = skillsForReview(cf, user).length;
     const changedSources = sourceChanged(cf, access).filter((x) => x.writable).length;
-    const { documents } = cf.knowledge.usage(access.readable);
+    const { documents } = cf.knowledge.usage(access.readable), tidy = duplicates(cf, user);
     res.json({
       user, label: u.label, email: primaryEmail(cf, user) ?? null, csrf: (res.locals.session as WebSession).csrf,
       counts: { memories: items, review: waiting.length + moves.length + skillsWaiting + changedSources,
                 // The same, by kind, so the app can say "1 rule and 4 moves".
                 waiting: { rules, memories: waiting.length - rules, moves: moves.length, skills: skillsWaiting, sources: changedSources },
-                skills: skillRecords(cf.store, access.readable).filter((s) => isCurrent(s)).length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
+                skills: skillRecords(cf.store, access.readable).filter((s) => isCurrent(s)).length, duplicates: tidy.suggestions.length + tidy.memories.length,
                 // One for each question on the Needs you page: what the badge on Home says. Tidying up isn't one.
                 decisions: waiting.length + new Set(moves.map((m) => m.group ?? m.id)).size + skillsWaiting,
                 documents, chats: opts.library?.list(user, { limit: 1 }).sessions.length ?? 0,
                 setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.last_read_at && !c.untracked).length },
       // Where the Documents tab opens: Personal when it has any, else the first space that does.
       documents_in: documents ? spacesForUser(cf, user).map((s) => s.path).sort((a, b) => Number(b.startsWith("~")) - Number(a.startsWith("~")) || a.localeCompare(b)).find((p) => cf.knowledge.usage([access.byPath(p)!.id]).documents) ?? null : null,
+      documents_note: opts.documentsNote,
+      documents_closed: cf.knowledgeClosed(user, access.byPath("~")!.id),
       // For the one next step on Home.
+      suggested: suggestedBy(cf, v), answers: answersFor(cf, access),
       invitations: invitesForUser(cf, user), last_read: lastRead(user),
       tools: (opts.provider?.listConnections(user) ?? []).length + listHookKeys(cf, user).length,
+      brought: cf.store.memories(access.readable).some((m) => m.provenance.actor.user === user && m.provenance.sources.some((s) => s.kind === "import" || s.kind === "bundle")),
       spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, name: s.path.startsWith("~") ? s.name : access.called(access.byPath(s.path)!.id), writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
-      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false, plan: planLine(user),
+      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false, plan: said("plan line", () => opts.planFor?.(user)), notices: said("notices", () => opts.noticesFor?.(user)) ?? [],
     });
   });
 
@@ -196,7 +206,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const meId = cf.store.user(user)!.me;
     const inSpace = (id: string) => !space || access.path(id) === space || access.path(id).startsWith(`${space}/`);
     const label = (id: string) => (id === meId ? "You" : byId.get(id)?.label ?? "");
-    const asked = new Map(waitingMoves(cf, reviewer(cf, user)).map((m) => [m.record, { move_to: m.to, move_ask: m.group ?? m.id }]));
+    const asked = new Map(waitingMoves(cf, reviewer(cf, user)).map((m) => [m.record, { move_to: m.to, move_ask: m.group ?? m.id, move_by: m.tool }]));
     const memories = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m))
       .filter((m) => (!kind || m.kind === kind) && inSpace(m.space) && (!about || m.about.includes(about) || m.scope.includes(about)))
       .filter((m) => (!id || m.id === id) && (!old || (m.kind === "status" && m.state === "confirmed" && m.updated_at < old)))
@@ -229,6 +239,10 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   });
 
   // What was saved, and whether it is in force or waits for an answer (a rule in a shared space, saved by a non-owner).
+  type Answer = Awaited<ReturnType<typeof tool>>;
+  /** Refused as a whole (a plan's limit, a full disk): says so, in the server's words. */
+  const refused = (res: Response, r: Answer) => { if (!r.isError) return false;
+    const e = (r.structuredContent as { error: { code: string; message: string } }).error; fail(res, e.code === "limit_exceeded" ? 413 : 400, e.message, e.code); return true; };
   const saved = (sc: { created?: { id: string }[]; merged?: { id: string }[] }) => {
     const id = sc.created?.[0]?.id ?? sc.merged?.[0]?.id ?? null;
     return { id, state: id ? (cf.store.get(id) as Memory | undefined)?.state ?? null : null };
@@ -241,6 +255,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (typeof b.space === "string" && b.space) item.space = b.space;
     if (Array.isArray(b.about) && b.about.length) item.about = b.about.filter((x) => typeof x === "string").slice(0, 10);
     const r = await tool(res, "remember", { memories: [item] });
+    if (refused(res, r)) return;
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; merged?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
     res.status(201).json(saved(sc));
@@ -267,6 +282,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (text.trim() === old.text && kind === old.kind && detail === (old.detail ?? "") && JSON.stringify(about) === JSON.stringify(old.about)) { res.json({ id: old.id, unchanged: true }); return; }
     const r = await tool(res, "remember", { memories: [{ kind, text, ...(detail ? { detail } : {}), about: about.length ? about : ["me"], scope: old.scope, space: access.path(old.space),
                                                           ...(old.key ? { key: old.key } : {}), supersedes: old.id }] });
+    if (refused(res, r)) return;
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; merged?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
     const now = saved(sc);
@@ -294,6 +310,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const space = access.path(old.space);
     const r = await tool(res, "remember", { memories: parts.map((p, i) => ({ kind: p.kind, text: p.text, about: i === 0 ? keepHidden(access, old, p.about.length ? p.about : ["me"]) : p.about.length ? p.about : ["me"], scope: old.scope, space,
       ...(old.key && i === 0 ? { key: old.key } : {}), ...(i === 0 ? { supersedes: old.id } : {}) })) });
+    if (refused(res, r)) return;
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
     if (isCurrent(cf.store.get(old.id) as Memory)) await tool(res, "forget", { ref: old.id, mode: "end", reason: "split in the web app" });
@@ -335,6 +352,19 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const undo = mode === "end" && String(req.params.id).startsWith("mem_") ? new Past(cf, me(res)).undo(String(req.params.id)) : undefined;
     res.json({ ok: true, ...(undo ? { undo } : {}) });
   };
+  // Several at once, and their "Undo".
+  const some = (req: Request, res: Response) => {
+    const x = (req.body as { ids?: unknown } | undefined)?.ids, ids = Array.isArray(x) ? x.filter((i): i is string => typeof i === "string") : [];
+    if (ids.length && ids.length <= 500) return ids;
+    return void fail(res, 400, ids.length ? "At most 500 at a time." : "Select something first.");
+  };
+  router.post("/items/end", json, (req, res) => { const ids = some(req, res); if (ids) res.json(endSeveral(cf, me(res), ids)); });
+  router.post("/items/back", json, async (req, res) => {
+    const ids = some(req, res);
+    if (!ids) return;
+    try { res.json({ back: await putBack(cf, conn(cf, me(res)), ids) }); }
+    catch (e) { if (e instanceof CFError) return fail(res, e.code === "limit_exceeded" ? 413 : 400, e.message, e.code); throw e; }
+  });
   router.post("/items/:id/end", forget("end"));
   router.delete("/items/:id", forget("delete"));
 
@@ -346,6 +376,8 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const source_changed = sourceChanged(cf, new Access(cf.store, conn(cf, me(res))), { limit: 200 }).filter((x) => x.writable);
     res.json({ proposed: p.proposed, moves: asksOf(me(res), p.moves), skills: skillsForReview(cf, me(res)), source_changed });
   });
+  // What became of something this person suggested: read, so it goes.
+  router.delete("/review/answers/:id", (req, res) => { cf.store.deleteAnswer(String(req.params.id), me(res)); res.json({ ok: true }); });
   // "Still true": checked against the document as it is now; the citation moves to the current passage. Never automatic.
   router.post("/review/source-changed/:id", json, (req, res) => {
     if ((req.body as Record<string, unknown> | undefined)?.action !== "still_true") return fail(res, 400, "action is still_true");
@@ -418,6 +450,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
         scope: m.scope, space: access.path(m.space), supersedes: m.id }] });
       const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; skipped?: { message: string }[] };
       if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
+      cf.answer(user, m, "preference");
       count(cf.store.db, "saving", "review_rule_to_preference");
       res.json({ ok: true, id: sc.created?.[0]?.id ?? null }); return;
     }
@@ -518,20 +551,21 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     }
   });
   router.patch("/spaces/:path", json, (req, res) => {
-    try { res.json({ ok: true, ...setSpaceDescription(cf, me(res), String(req.params.path), (req.body as { description?: unknown } | undefined)?.description), message: "Saved." }); }
+    try { res.json({ ok: true, ...describeSpace(cf, me(res), String(req.params.path), (req.body ?? {}) as { name?: unknown; description?: unknown }), message: "Saved." }); }
     catch (e) {
       if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : e.code === "forbidden_space" ? 403 : 400, e.message, e.code);
       throw e;
     }
   });
 
-  router.get("/duplicates", (_req, res) => { res.json({ suggestions: duplicateSuggestions(cf, me(res)), memories: memoryDuplicates(cf, me(res)) }); });
+  router.get("/duplicates", (_req, res) => { res.json(duplicates(cf, me(res))); });
   router.post("/duplicates", json, (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const keep = String(b.keep ?? ""), drop = String(b.drop ?? "");
+    if (b.action === "ask_again") { askAgain(cf, me(res), keep, drop); res.json({ ok: true }); return; }
     if (b.action === "dismiss") { dismissDuplicate(cf, me(res), keep, drop); res.json({ ok: true }); return; }
     if (b.action === "keep_memory") { try { keepMemory(cf, me(res), keep, drop); res.json({ ok: true }); } catch (e) { fail(res, 400, (e as Error).message); } return; }
-    if (b.action !== "merge") return fail(res, 400, "action is merge, keep_memory or dismiss");
+    if (b.action !== "merge") return fail(res, 400, "action is merge, keep_memory, dismiss or ask_again");
     try { res.json(mergeEntities(cf, me(res), keep, drop, { share: b.share === true })); } catch (e) { fail(res, 400, (e as Error).message); }
   });
 

@@ -70,6 +70,9 @@ export interface DuplicateSuggestion {
   items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[];
 }
 
+/** This many pairs at most: the answers bring the next ones. */
+export const MOST_SHOWN = 50;
+
 /** Pairs of current entities of the same type that look like the same thing, both writable by this person. */
 export function duplicateSuggestions(cf: CF, user: string): DuplicateSuggestion[] {
   const access = new Access(cf.store, conn(cf, user));
@@ -85,7 +88,7 @@ export function duplicateSuggestions(cf: CF, user: string): DuplicateSuggestion[
   const audience = (space: string) => { let a = audiences.get(space); if (!a) audiences.set(space, a = access.audience(space, users)); return a; };
   const out: DuplicateSuggestion[] = [];
   for (const [a, b] of alikeNames(ents)) {
-    if (out.length >= 50) break;
+    if (out.length > MOST_SHOWN) break;
     if (dismissed.has(pair(a.id, b.id).join("|"))) continue;
     const reason = why(a, b);
     if (!reason) continue;
@@ -104,6 +107,17 @@ export function duplicateSuggestions(cf: CF, user: string): DuplicateSuggestion[
 export function dismissDuplicate(cf: CF, user: string, a: string, b: string) {
   const [x, y] = pair(a, b);
   cf.store.db.prepare("INSERT OR IGNORE INTO merge_dismissed (user, a, b) VALUES (?, ?, ?)").run(user, x, y);
+}
+
+/** They can be asked about again: "Undo" of the answer above. */
+export function askAgain(cf: CF, user: string, a: string, b: string) {
+  cf.store.db.prepare("DELETE FROM merge_dismissed WHERE user = ? AND a = ? AND b = ?").run(user, ...pair(a, b));
+}
+
+/** What could be tidied up. `more`: there are more pairs than these. */
+export function duplicates(cf: CF, user: string) {
+  const suggestions = duplicateSuggestions(cf, user), memories = memoryDuplicates(cf, user);
+  return { suggestions: suggestions.slice(0, MOST_SHOWN), memories: memories.slice(0, MOST_SHOWN), more: suggestions.length > MOST_SHOWN || memories.length > MOST_SHOWN };
 }
 
 /**
@@ -195,7 +209,7 @@ export function memoryDuplicates(cf: CF, user: string): MemoryDuplicate[] {
     }
   }
   const d = (m: Memory) => ({ id: m.id, kind: m.kind, text: m.text, space: access.path(m.space), about: access.label(m.about[0]) ?? "", updated_at: m.updated_at });
-  return out.sort((p, q) => q.sim - p.sim).slice(0, 50).map(({ sim, x, y }) => ({ similarity: Math.round(sim * 100) / 100, items: [d(x), d(y)] }));
+  return out.sort((p, q) => q.sim - p.sim).slice(0, MOST_SHOWN + 1).map(({ sim, x, y }) => ({ similarity: Math.round(sim * 100) / 100, items: [d(x), d(y)] }));
 }
 
 /** Keeps one of two near-duplicate memories: the other is ended (kept in history), marked as replaced by the first. */

@@ -1,5 +1,6 @@
 // Functional flows, one per test, each on a fresh seeded server. Runs on every project (desktop, phone, tablet).
 import { expect, signIn, test } from "./fixtures";
+import { addMember, deleteUser } from "../dist/hosted/accounts.js";
 import { sourcesFromEnv } from "../dist/knowledge/sources.js";
 import { fakeUpstreams } from "../test/fixtures/sources/fake";
 import { makePdf } from "../test/fixtures/pdf";
@@ -360,6 +361,35 @@ test.describe("knowledge sources", () => {
     await app.getByRole("button", { name: "Remove source" }).click();
     await expect(app.getByRole("status")).toContainText("Removed, with its 6 documents");
     await expect(app.getByRole("button", { name: /^RFC 0001: Ledger/ })).toHaveCount(0);
+  });
+
+  test("when the person who connected a source leaves, another owner carries on with their own key", async ({ app, world }) => {
+    const up = fakeUpstreams();
+    sourcesFromEnv(world.cf, { fetch: up.fetch }, { CF_SOURCES_KEY: SOURCES_KEY });
+    addMember(world.cf, "novapay", "rob", "owner");
+    await world.cf.sources!.add("rob", { space: "novapay", kind: "linear", config: { teams: ["ENG"] }, secret: up.state.linearKey });
+    await world.cf.sources!.idle();
+    deleteUser(world.cf, "rob");
+    await app.goto(`${world.base}/app/knowledge?space=novapay`);
+    const sources = app.getByRole("region", { name: "Sources" });
+    await expect(sources.getByText(/Another owner can take it over/)).toBeVisible();
+    await expect(sources.getByRole("button", { name: "Resume" })).toHaveCount(0);
+    await expect(sources.getByRole("button", { name: "Sync now" })).toBeDisabled();
+    await sources.getByRole("button", { name: "Enter your API key" }).click();
+    await expect(sources.getByLabel(/^New API key/)).toBeFocused();
+    await sources.getByRole("button", { name: "Save API key" }).click();
+    await expect(sources.getByRole("alert")).toContainText("Enter the new API key");
+    await sources.getByLabel(/^New API key/).fill("lin_wrong");
+    await sources.getByRole("button", { name: "Save API key" }).click();
+    await expect(sources.getByRole("alert")).toContainText(/Linear refused/);
+    await sources.getByLabel(/^New API key/).fill(up.state.linearKey);
+    await sources.getByRole("button", { name: "Save API key" }).click();
+    await expect(app.getByRole("status")).toContainText("Saved. The new credential works");
+    await expect(sources.getByText("Active", { exact: true })).toBeVisible();
+    await expect(sources.getByText(/connected by Sarah Chen/)).toBeVisible();
+    await sources.getByRole("button", { name: "Replace API key" }).click();
+    await sources.getByRole("button", { name: "Cancel" }).click();
+    await expect(sources.getByRole("button", { name: "Replace API key" })).toBeFocused();
   });
 
   test("an owner connects Twenty CRM: one document per company, people by name and job title only", async ({ app, world }) => {

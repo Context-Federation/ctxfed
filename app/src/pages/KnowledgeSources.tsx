@@ -24,12 +24,13 @@ const TWENTY_OBJECTS = [
 export function Sources({ space, onNotice, onError, onSynced }: { space: string; onNotice: (m: string) => void; onError: (m: string) => void; onSynced: () => void }) {
   const [data, setData] = useState<SourcesData | null>(null);
   const [adding, setAdding] = useState(false);
+  const [keyFor, setKeyFor] = useState<string | null>(null);
   const latest = useRef(0);
   const load = () => {
     const n = ++latest.current;
     api.get<SourcesData>(`/knowledge/sources?space=${encodeURIComponent(space)}`).then((d) => { if (n === latest.current) setData(d); }, () => { if (n === latest.current) setData(null); });
   };
-  useEffect(() => { setAdding(false); seen.current = undefined; load(); }, [space]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setAdding(false); setKeyFor(null); seen.current = undefined; load(); }, [space]); // eslint-disable-line react-hooks/exhaustive-deps
   // While a source syncs, look again every few seconds; when it finishes, refresh the documents too.
   const running = !!data?.sources.some((s) => s.running);
   const seen = useRef<string | undefined>(undefined);
@@ -62,6 +63,10 @@ export function Sources({ space, onNotice, onError, onSynced }: { space: string;
       {data.sources.length ? <ul className="mt-3 divide-y divide-rule rounded-md border border-rule">{data.sources.map((s) => {
         const err = s.last_run?.errors[0];
         const st = STATE[s.state];
+        const cred = data.kinds.find((k) => k.kind === s.kind)?.credential;
+        const usesKey = !!cred && (cred.required || !!s.credential || s.config.private === true);
+        const keyGone = usesKey && !s.credential;                    // whoever connected it left: resuming needs a new key
+        const word = s.kind === "github" ? "token" : "API key";
         return (
           <li key={s.id} className="px-4 py-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -79,9 +84,10 @@ export function Sources({ space, onNotice, onError, onSynced }: { space: string;
             {err ? <p className="mt-1 text-sm text-danger">{err.message}</p>
               : s.last_run && (s.last_run.counts.skipped || s.last_run.counts.failed) ? <p className="mt-1 text-sm text-graphite">Last sync: {s.last_run.counts.skipped + s.last_run.counts.failed} item{s.last_run.counts.skipped + s.last_run.counts.failed === 1 ? "" : "s"} skipped (too large or unreadable).</p> : null}
             <div className="mt-2 flex flex-wrap gap-2">
-              <Button disabled={s.running} onClick={() => act(() => api.post(`/knowledge/sources/${s.id}/sync`))}><RefreshCw size={14} aria-hidden />Sync now</Button>
+              <Button disabled={s.running || keyGone} onClick={() => act(() => api.post(`/knowledge/sources/${s.id}/sync`))}><RefreshCw size={14} aria-hidden />Sync now</Button>
               {s.state === "active" ? <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { state: "paused" }))}>Pause</Button>
-                : <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { state: "active" }))}>Resume</Button>}
+                : keyGone ? null : <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { state: "active" }))}>Resume</Button>}
+              {s.can_manage && usesKey && keyFor !== s.id ? <Button id={`src-key-open-${s.id}`} variant={keyGone ? "primary" : "quiet"} onClick={() => setKeyFor(s.id)}>{keyGone ? `Enter your ${word}` : `Replace ${word}`}</Button> : null}
               {s.can_manage && data.server_proposals ? (s.propose === "on_change"
                 ? <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { propose: "manual" }))}>Stop drafting memories</Button>
                 : <Button onClick={() => act(() => api.patch(`/knowledge/sources/${s.id}`, { propose: "on_change" }))}>Draft memories after each sync</Button>) : null}
@@ -90,12 +96,41 @@ export function Sources({ space, onNotice, onError, onSynced }: { space: string;
                 body={<p>Its {s.documents} document{s.documents === 1 ? " is" : "s are"} deleted from this space with their passages, and its saved credential is deleted. Memories that cite them show them as deleted.</p>}
                 onConfirm={() => act(async () => { const r = await api.del<{ message: string }>(`/knowledge/sources/${s.id}`); onSynced(); return r; })} /> : null}
             </div>
+            {keyFor === s.id ? <SourceKey source={s} word={word} hint={cred?.hint ?? ""} onCancel={() => { setKeyFor(null); setTimeout(() => document.getElementById(`src-key-open-${s.id}`)?.focus()); }}
+              onDone={(m) => { setKeyFor(null); onNotice(m); load(); }} /> : null}
           </li>);
       })}</ul> : data.enabled && !adding ? <p className="mt-3 text-sm text-graphite">{data.can_manage ? "None yet." : "None yet. Owners of this space can connect one."}</p> : null}
 
       {adding ? <AddSource data={data} space={space} onCancel={() => setAdding(false)}
         onDone={(m) => { setAdding(false); onNotice(m); load(); }} /> : null}
     </section>
+  );
+}
+
+/** A new token or API key for a source: the old one expired, or the person who connected it left. Its documents stay. */
+function SourceKey({ source, word, hint, onCancel, onDone }: { source: KnowledgeSourceItem; word: string; hint: string; onCancel: () => void; onDone: (m: string) => void }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => { field.current?.focus(); }, []);
+  const submit = async () => {
+    if (!key.trim()) { setProblem(`Enter the new ${word}.`); field.current?.focus(); return; }
+    setBusy(true);
+    try { onDone((await api.patch<{ message: string }>(`/knowledge/sources/${source.id}`, { secret: key.trim() })).message); }
+    catch (e) { setProblem((e as Error).message); setBusy(false); }
+  };
+  return (
+    <form noValidate onSubmit={(e) => { e.preventDefault(); void submit(); }} className="mt-3 max-w-[65ch] border-t border-rule pt-3">
+      <label className="text-sm font-medium">New {word} for {source.name}
+        <input ref={field} type="password" value={key} onChange={(e) => { setKey(e.target.value); setProblem(""); }} autoComplete="off" aria-invalid={!!problem} aria-describedby={`src-new-key-${source.id}`} className={`${inputCls} mt-1`} /></label>
+      <p id={`src-new-key-${source.id}`} className="mt-1 text-sm text-graphite">{hint} It is checked first, then {source.credential ? "it replaces the saved one" : "saved"} encrypted and used for every sync from now on. The documents stay.</p>
+      {problem ? <p role="alert" className="mt-2 text-sm text-danger">{problem}</p> : null}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button variant="primary" type="submit" disabled={busy}>{busy ? "Checking…" : `Save ${word}`}</Button>
+        <Button type="button" onClick={onCancel}>Cancel</Button>
+      </div>
+    </form>
   );
 }
 

@@ -1,7 +1,7 @@
 // The session library store (the session library spec): devices and their keys, idempotent sync, listing with
 // access by space, transcripts, native archives on disk, deletion and usage for plan limits.
 import { createHash, randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { basename, dirname, join } from "node:path";
@@ -11,7 +11,8 @@ import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { spacesForUser } from "../hosted/accounts.js";
 import { repoKey } from "../resolve.js";
-import type { Connection, Entity } from "../types.js";
+import { isDiskFull } from "../storage.js";
+import { CFError, type Connection, type Entity } from "../types.js";
 import { nowIso } from "../util.js";
 import { redactEntries, redactValue } from "./redact.js";
 import type { Entry, IndexEntry } from "./types.js";
@@ -29,18 +30,17 @@ export interface Device { id: string; user: string; label: string; os: string | 
 export interface SyncSession { index: IndexEntry; entries?: Entry[]; head?: string | null }
 export interface SyncResult { native_id: string; tool: string; id?: string; cursor?: string | null; space?: string; accepted: number; skipped_reason?: string }
 export interface LibraryLimits { maxBytes?: (user: string) => number | undefined; maxArchiveBytes?: (user: string) => number | undefined;
-  /** Refuse new library data when the disk holding it is fuller than this (0–1). Off when unset. */
+  /** Refuse new data of every kind when the disk is fuller than this (0–1): sets CF.storage. Off when unset. */
   maxDiskUse?: number }
-
-/** How full the disk holding `dir` is (0–1), or undefined if it can't be read. */
-export function diskUse(dir: string): number | undefined {
-  try { const s = statfsSync(dir); return 1 - s.bavail / s.blocks; } catch { return undefined; }
-}
 
 const conn = (user: string, granted: string[]): Connection => ({ user, granted, default_write_space: granted[0] ?? "~", elicitation: false, trusted_for_rules: false, client: "library" });
 
 export class Library {
-  constructor(private cf: CF, private opts: { archiveDir?: string; limits?: LibraryLimits } = {}) {}
+  constructor(private cf: CF, private opts: { archiveDir?: string; limits?: LibraryLimits } = {}) {
+    // The disk limit covers every kind of data, not only sessions, unless the server sets its own on cf.storage.
+    const max = opts.limits?.maxDiskUse;
+    if (max !== undefined && cf.storage.maxDiskUse === undefined) cf.storage = { maxDiskUse: max, ...(opts.archiveDir ? { dir: dirname(opts.archiveDir) } : {}) };
+  }
   private get db() { return this.cf.store.db; }
 
   // ---- devices --------------------------------------------------------------------------------------------
@@ -140,7 +140,7 @@ export class Library {
     if ((row?.bytes ?? 0) + addBytes > MAX_TRANSCRIPT_BYTES) throw new LibraryError("Transcript is over the 20 MB limit; the index was not changed.");
     const cap = this.opts.limits?.maxBytes?.(user);
     if (cap !== undefined && addBytes > 0 && this.usage(user).bytes + addBytes > cap) throw new LibraryError("Library storage limit reached for your plan.");
-    if (addBytes > 0) this.checkDisk();
+    if (addBytes > 0) this.beforeStore(user, addBytes);
     let seq = (this.db.prepare("SELECT COALESCE(MAX(seq), -1) AS n FROM lib_entries WHERE session = ?").get(id) as { n: number }).n;
     const ins = this.db.prepare("INSERT INTO lib_entries (session, id, seq, json, data) VALUES (?, ?, ?, '', ?)");
     for (const e of fresh) ins.run(id, e.id, ++seq, deflateRawSync(JSON.stringify(e)));
@@ -243,12 +243,10 @@ export class Library {
     this.db.prepare("DELETE FROM lib_devices WHERE user = ?").run(user);
   }
 
-  /** A brake for the whole server: new library data is refused while the disk is nearly full (alerts fire earlier). */
-  private checkDisk() {
-    const max = this.opts.limits?.maxDiskUse;
-    const dir = this.opts.archiveDir ? dirname(this.opts.archiveDir) : undefined;
-    const use = max !== undefined && dir ? diskUse(existsSync(dir) ? dir : ".") : undefined;
-    if (use !== undefined && use > max!) throw new LibraryError("The library is taking a short break: the server is nearly full. Nothing was lost; try again later.", 507);
+  /** The server's storage brake (CF.beforeStore), as an answer this API gives: 507 when the disk is nearly full. */
+  beforeStore(user: string, bytes = 0) {
+    try { this.cf.beforeStore({ kind: "library", user, bytes }); }
+    catch (e) { throw e instanceof CFError ? new LibraryError(e.message, isDiskFull(e) ? 507 : 413) : e; }
   }
 
   // ---- native archives (spec §3.5, §6.2) -------------------------------------------------------------------
@@ -304,7 +302,7 @@ export class Library {
     const prev = this.archiveInfo(id)?.bytes ?? 0;
     const room = cap === undefined ? Infinity : cap - (this.usage(device.user).archive_bytes - prev);
     mkdirSync(this.opts.archiveDir!, { recursive: true });
-    this.checkDisk();
+    this.beforeStore(device.user);
     return { file, room };
   }
 

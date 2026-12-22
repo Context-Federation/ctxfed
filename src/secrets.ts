@@ -1,4 +1,5 @@
 // Secrets guard (spec §8.3). Source locators are never scanned.
+import { hasJwt } from "./library/redact.js";
 
 const PATTERNS: [string, RegExp][] = [
   ["PEM private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
@@ -11,7 +12,6 @@ const PATTERNS: [string, RegExp][] = [
   ["Linear key", /\blin_(api|oauth)_[A-Za-z0-9]{32,}\b/],
   ["Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/],
   ["Context Federation key", /\bcfk_[A-Za-z0-9_-]{24,}\b/],
-  ["JWT", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/],
 ];
 
 function entropy(s: string): number {
@@ -25,6 +25,7 @@ function entropy(s: string): number {
 /** Returns a description of what looks like a credential, or null. */
 export function findSecret(text: string): string | null {
   for (const [name, re] of PATTERNS) if (re.test(text)) return name;
+  if (hasJwt(text)) return "JWT";
   // A long high-entropy token near a credential word. Path segments and snake_case identifiers are exempt.
   if (/\b(password|passwd|token|secret|api[_ -]?key|key)\b/i.test(text)) {
     for (const tok of text.split(/[\s"'`=:,;()]+/)) {

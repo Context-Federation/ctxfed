@@ -1,12 +1,13 @@
 // Settings for the web app: connected tools, spaces and members, Claude Code keys, import, export and account
 // deletion. The same functions as the server-rendered pages; JSON in and out.
 import { randomBytes } from "node:crypto";
-import express, { type Response, type Router } from "express";
+import express, { type NextFunction, type Request, type Response, type Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { exportBundle, type ImportReport, importBundle } from "../bundle.js";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
-import type { Role } from "../types.js";
+import { isDiskFull } from "../storage.js";
+import { CFError, type Role } from "../types.js";
 import { answerSpaceInvite, cancelSpaceInvite, createSharedSpace, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, membershipsInside, pendingSpaceInvites, removeFromSpace, setSpaceRole,
          sharedSpaceByPath, soleOwnerships, spaceMembers, spacesForUser } from "./accounts.js";
 import { createHookKey, listHookKeys, revokeHookKey } from "./hookkeys.js";
@@ -195,6 +196,12 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     res.type("application/json").send(JSON.stringify(bundle, null, 2));
   });
   router.get("/data/prompts", (_req, res) => { res.json({ paste: PASTE_PROMPT, connected: CONNECTED_PROMPT, exportUrl: "/api/v1/data/export" }); });
+  // Asked before the body is read, and before a preview is used up.
+  const room = (req: Request, res: Response, next: NextFunction) => {
+    try { cf.beforeStore({ kind: "import", user: me(res), bytes: Number(req.headers["content-length"]) || 0 }); }
+    catch (e) { if (!(e instanceof CFError)) return next(e); return fail(res, isDiskFull(e) ? 507 : 403, e.message); }
+    next();
+  };
   const stash = (user: string, payload: unknown) => {
     const id = randomBytes(16).toString("base64url");
     cf.store.db.prepare("DELETE FROM data_imports WHERE expires < ? OR user = ?").run(nowS(), user);
@@ -206,21 +213,21 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     cf.store.db.prepare("DELETE FROM data_imports WHERE id = ?").run(id);
     return row && row.expires >= nowS() ? JSON.parse(row.json) : undefined;
   };
-  router.post("/data/paste", importLimit, big, (req, res) => {
+  router.post("/data/paste", importLimit, room, big, (req, res) => {
     const tool = String(req.body?.tool ?? "").trim().slice(0, 40) || "another AI";
     let ctx: PastedContext;
     try { ctx = parsePaste(String(req.body?.text ?? "")); } catch (e) { return fail(res, 422, e instanceof PasteError ? e.message : "Couldn't read that."); }
     res.json({ id: stash(me(res), { kind: "paste", tool, ctx }), tool, memories: ctx.memories.map((m) => ({ kind: m.kind, text: m.text })),
                entities: ctx.entities.map((e) => ({ label: e.label, type: e.type })), links: ctx.links.length, warnings: ctx.warnings });
   });
-  router.post("/data/import", importLimit, big, async (req, res) => {
+  router.post("/data/import", importLimit, room, big, async (req, res) => {
     const user = me(res);
     let report: ImportReport;
     try { report = importBundle(cf, user, req.body?.bundle, { dryRun: true, client: "web-import" }); } catch (e) { return fail(res, 422, `Couldn't read that file: ${(e as Error).message}`); }
     const refusal = await opts.beforeImport?.(user, report);
     res.json({ id: refusal ? null : stash(user, { kind: "bundle", bundle: req.body.bundle }), report, refusal: refusal ?? null });
   });
-  router.post("/data/apply/:id", importLimit, async (req, res) => {
+  router.post("/data/apply/:id", importLimit, room, async (req, res) => {
     const user = me(res);
     const p = take(user, String(req.params.id)) as { kind: "paste"; tool: string; ctx: PastedContext } | { kind: "bundle"; bundle: unknown } | undefined;
     if (!p) return fail(res, 410, "That preview expired. Start again.");

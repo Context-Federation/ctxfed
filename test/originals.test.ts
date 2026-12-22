@@ -25,7 +25,7 @@ function world() {
   return { cf, ctx: cf.ctx(conn) };
 }
 
-describe("PDF (§4.1, §4.3.7)", () => {
+describe("PDF (§4.1, §4.3.7)", { timeout: 60_000 }, () => {     // each PDF starts a process
   it("reads the text layer page by page, keeping empty pages as empty so numbers stay true", async () => {
     const r = await readPdf([POLICY], LIMITS);
     expect(r.pages).toEqual(["# Expense policy\nThis policy covers travel and equipment.", "", "## Refunds\nApproved expenses are refunded within 14 days.\nKey AKIAIOSFODNN7EXAMPLE"]);

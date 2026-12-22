@@ -43,6 +43,11 @@ export interface SourceProfile {
   config(input: Record<string, unknown>): Record<string, unknown>;
   /** Whether this config needs a credential (e.g. a private repository). */
   needsCredential(config: Record<string, unknown>): boolean;
+  /**
+   * Where a credential for this config is sent and what it opens: the host, and the account or repository. A saved
+   * credential is bound to it, so changing it always takes a new credential (§3.4).
+   */
+  target(config: Record<string, unknown>): string;
   /** A short summary of the scope for lists ("novapay/api, main, 11 patterns"). */
   summary(config: Record<string, unknown>): string;
   /** A default name for a new source. */
@@ -102,10 +107,12 @@ export async function boundedText(res: Response, maxBytes: number): Promise<{ te
 
 /** A fetch that turns network failures and timeouts into upstream_unavailable. */
 export async function request(ctx: Pick<RunContext, "fetch" | "signal">, name: string, url: string, init: RequestInit): Promise<Response> {
+  const stopped = () => new SourceError("upstream_unavailable", "The run took too long and was stopped. The next run continues.");
+  if (ctx.signal.aborted) throw stopped();
   try {
     return await ctx.fetch(url, { ...init, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]), redirect: "follow" });
   } catch (e) {
-    if (ctx.signal.aborted) throw new SourceError("upstream_unavailable", `The run took too long and was stopped. The next run continues.`);
+    if (ctx.signal.aborted) throw stopped();
     if ((e as Error)?.name === "BlockedAddressError")
       throw new SourceError("not_found", `${name} is at a private or local address, or isn't https, which this server doesn't reach. Use its public https address.`);
     throw new SourceError("upstream_unavailable", `${name} couldn't be reached. The next run tries again.`);

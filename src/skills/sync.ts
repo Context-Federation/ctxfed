@@ -5,9 +5,9 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { repoKey } from "../resolve.js";
-import { isUtf8 } from "./format.js";
+import { badPath, isUtf8, SKILL_LIMITS, validName } from "./format.js";
 import type { SaveSkillIn } from "./store.js";
 
 export interface IndexSkill {
@@ -106,7 +106,7 @@ export function readFolder(dir: string): { files: SaveSkillIn["files"]; skipped:
 
 // ---- sync (§7.1) ---------------------------------------------------------------------------------------------
 
-export type Outcome = "installed" | "updated" | "removed" | "unchanged" | "modified_locally" | "name_conflict" | "proposed";
+export type Outcome = "installed" | "updated" | "removed" | "unchanged" | "modified_locally" | "name_conflict" | "proposed" | "refused";
 export interface ReportLine { target: string; name: string; outcome: Outcome; space?: string; version?: number; detail?: string }
 export interface SyncReport { offline?: string; lines: ReportLine[]; projectNote?: string }
 
@@ -121,13 +121,35 @@ export interface SyncOptions {
   dryRun?: boolean;
 }
 
+/**
+ * Why a skill in the index can't be written, or undefined. The server checks names and paths when a skill is saved; they
+ * are checked again here, because a compromised server could otherwise write anywhere this person can (§7.3).
+ */
+export function badSkill(s: IndexSkill): string | undefined {
+  if (!s || typeof s !== "object") return "it isn't a skill";
+  if (typeof s.name !== "string" || !validName(s.name)) return "its name isn't allowed";
+  if (typeof s.id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(s.id) || !Number.isInteger(s.version) || typeof s.space !== "string" || typeof s.hash !== "string") return "its entry in the index is damaged";
+  if (!Array.isArray(s.files) || !s.files.length || s.files.length > SKILL_LIMITS.max_files) return "it has no files, or too many";
+  const seen = new Set<string>();
+  for (const f of s.files) {
+    const why = badPath(f?.path);
+    if (why) return `a file path in it ${why}`;
+    if (seen.has(f.path.toLowerCase())) return "two of its files have the same path";
+    seen.add(f.path.toLowerCase());
+  }
+  return undefined;
+}
+
 export async function syncSkills(src: SkillSource, opts: SyncOptions = {}): Promise<SyncReport> {
   const cfg = loadConfig();
   let index: IndexSkill[];
-  try { index = await src.index(); }
+  try { index = await src.index(); if (!Array.isArray(index)) throw new Error("its answer isn't a list of skills"); }
   catch (e) { return { offline: (e as Error).message, lines: [] }; }   // works offline from what is installed (§7.6)
   const lines: ReportLine[] = [];
   const keepExec = new Set(cfg.keep_executable ?? []);
+  const allIds = new Set(index.map((s) => s?.id));
+  const refused = index.flatMap((s) => { const why = badSkill(s); return why ? [{ s, why }] : []; });
+  index = index.filter((s) => !refused.some((r) => r.s === s));
 
   // §7.4: one name, several spaces: install the preferred one, else neither.
   const byName = new Map<string, IndexSkill[]>();
@@ -153,10 +175,10 @@ export async function syncSkills(src: SkillSource, opts: SyncOptions = {}): Prom
     projectNote = key ? `Project ${key}: ${forRepo.length} skill${forRepo.length === 1 ? "" : "s"} about it. These folders are in the working tree and will show in git status.`
       : `No origin remote found in ${opts.project}/.git/config, so no project skills were written.`;
   }
-  const allIds = new Set(index.map((s) => s.id));
 
   for (const plan of plans) {
     const T = plan.target;
+    for (const { s, why } of refused) if (!plan.project) lines.push({ target: T, name: String(s?.name ?? "?").slice(0, 64), outcome: "refused", detail: `${why}; nothing was written` });
     for (const c of conflicts) if (!plan.project) lines.push({ target: T, name: c.name, outcome: "name_conflict", detail: `in ${c.spaces.join(" and ")}; pick one with --prefer <space>` });
     for (const s of plan.skills) {
       const dir = join(T, s.name);
@@ -223,6 +245,7 @@ async function install(src: SkillSource, T: string, s: IndexSkill, keepExec: Set
   try {
     for (const f of s.files) {
       const p = join(tmp, ...f.path.split("/"));
+      if (!resolve(p).startsWith(resolve(tmp) + sep)) throw new Error(`${s.name} names a file outside its folder; nothing was written`);   // badSkill refused it already
       mkdirSync(dirname(p), { recursive: true });
       writeFileSync(p, data.get(f.path)!, { mode: 0o644 });
       chmodSync(p, exec && f.executable ? 0o755 : 0o644);   // never executable unless the person turned it on (§8.1)
@@ -241,7 +264,7 @@ async function install(src: SkillSource, T: string, s: IndexSkill, keepExec: Set
 }
 
 const VERB: Record<Outcome, string> = { installed: "installed", updated: "updated", removed: "removed", unchanged: "unchanged", modified_locally: "kept (modified locally)",
-                                        name_conflict: "skipped (name conflict)", proposed: "proposed" };
+                                        name_conflict: "skipped (name conflict)", proposed: "proposed", refused: "refused" };
 
 export function formatReport(r: SyncReport, opts: { quiet?: boolean } = {}): string {
   if (r.offline) return opts.quiet ? "" : `Couldn't reach the server (${r.offline}); the skills already installed stay as they are.`;
@@ -253,23 +276,40 @@ export function formatReport(r: SyncReport, opts: { quiet?: boolean } = {}): str
   }
   if (r.projectNote) out.push(r.projectNote);
   if (!out.length && !opts.quiet) out.push("No shared skills to sync yet.");
-  return out.join("\n");
+  // Names and spaces come from the server: no control characters, which can rewrite what a terminal shows.
+  return out.join("\n").replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g, "");
 }
 
 // ---- sources --------------------------------------------------------------------------------------------------
 
-/** A hosted server, with a device key (§7.5). */
+/** Reads an answer of at most `max` bytes. */
+async function atMost(r: Response, max: number): Promise<Buffer> {
+  const parts: Uint8Array[] = [];
+  let bytes = 0;
+  for await (const chunk of r.body ?? []) {
+    if ((bytes += chunk.length) > max) throw new Error("the server sent more than a skill may have");
+    parts.push(chunk);
+  }
+  return Buffer.concat(parts);
+}
+
+const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
+
+/** A hosted server, with a device key (§7.5). The key is only sent over https, or to this computer, and never along a redirect. */
 export function hostedSource(url: string, key: string): SkillSource {
-  const origin = new URL(url).origin;
+  const u = new URL(url), origin = u.origin;
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.test(u.hostname)))
+    throw new Error(`${origin === "null" ? url : origin} isn't an https address. Your key would travel unprotected, so skills only sync over https (http is fine for localhost).`);
   const call = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(new URL(`/skills/v1${path}`, origin), { ...init, headers: { authorization: `Bearer ${key}`, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(20_000) });
+    const r = await fetch(new URL(`/skills/v1${path}`, origin), { ...init, headers: { authorization: `Bearer ${key}`, ...(init.headers ?? {}) }, redirect: "manual", signal: AbortSignal.timeout(20_000) });
+    if (r.status >= 300 && r.status < 400) throw new Error(`${origin} answers with a redirect, which isn't followed because the key would go with it. Log in again with the address the app opens at`);
     if (!r.ok) { const b = await r.json().catch(() => ({})) as { message?: string }; throw new Error(b.message ?? `${r.status} ${r.statusText}`); }
     return r;
   };
   return {
     server: origin,
     index: async () => ((await (await call("/index")).json()) as { skills: IndexSkill[] }).skills,
-    file: async (s, path) => Buffer.from(await (await call(`/skills/${s.id}/versions/${s.version}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).arrayBuffer()),
+    file: async (s, path) => await atMost(await call(`/skills/${encodeURIComponent(s.id)}/versions/${s.version}/files/${path.split("/").map(encodeURIComponent).join("/")}`), SKILL_LIMITS.max_file_bytes),
     push: async (input, o = {}) => {
       if (o.dryRun) throw new Error("A dry run needs the local store; over HTTP the server only takes real uploads.");
       return await (await call("/skills", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) })).json() as SaveResult;

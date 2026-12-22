@@ -222,6 +222,11 @@ export function primaryEmail(cf: CF, user: string): string | undefined {
   return row?.email;
 }
 
+/** Every email of this person that a provider verified, lower case. */
+export function verifiedEmails(cf: CF, user: string): string[] {
+  return (cf.store.db.prepare("SELECT DISTINCT lower(email) AS email FROM identities WHERE user = ? AND email IS NOT NULL AND verified = 1").all(user) as { email: string }[]).map((r) => r.email);
+}
+
 /** How to show a user to themselves and others: "Name <email>", or just the name or id. */
 export function displayName(cf: CF, user: string): { name: string; email?: string } {
   return { name: cf.store.user(user)?.label ?? user, email: primaryEmail(cf, user) };

@@ -9,13 +9,14 @@
 //
 // Access is the space's (Knowledge Library §10): readers read, editors and owners add and delete. Products refuse or
 // count through CFHooks.beforeKnowledge (plans, storage).
-import express, { type Request, type Response, type Router } from "express";
+import express, { type NextFunction, type Request, type Response, type Router } from "express";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { mediaType, ReadError, readOriginal, unsupportedMessage } from "../knowledge/normalise.js";
 import { searchKnowledge } from "../knowledge/tools.js";
 import { pageOf, type RunReport } from "../knowledge/types.js";
 import { count } from "../metrics.js";
+import { isDiskFull } from "../storage.js";
 import { CFError, type Connection } from "../types.js";
 import { spacesForUser } from "./accounts.js";
 import { draftReply } from "./api-sources.js";
@@ -23,6 +24,7 @@ import { draftReply } from "./api-sources.js";
 const STATUS: Record<string, number> = { not_found: 404, invalid_input: 400, forbidden_space: 403, limit_exceeded: 413, conflict: 409, unsupported: 403, rate_limited: 429 };
 
 function send(res: Response, e: unknown) {
+  if (isDiskFull(e)) { res.status(507).json({ error: e.code, message: e.message, details: e.details }); return; }
   if (e instanceof CFError) { res.status(STATUS[e.code] ?? 400).json({ error: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) }); return; }
   if (e instanceof ReadError) { res.status(e.code === "limit_exceeded" ? 413 : 400).json({ error: e.code, message: e.message }); return; }
   res.status(500).json({ error: "internal_error", message: "Something went wrong. Try again." });
@@ -49,6 +51,13 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
     if (!s || !access.readable.has(s.id)) throw new CFError("not_found", "That space doesn't exist or you can't see it.");
     if (!access.writable.has(s.id)) throw new CFError("forbidden_space", "Only editors and owners of this space can add or delete documents.");
     return s;
+  };
+  // Whether this person may add to the space, by role, plan and room on the server: asked before a file is read.
+  const mayAdd = (user: string, path: unknown) => {
+    const space = writableSpace(user, path);
+    cf.hooks.beforeKnowledge?.({ action: "add", user, space: space.id, delta_bytes: 0 });
+    cf.beforeStore({ kind: "knowledge", user, bytes: 0 });
+    return space;
   };
   // Uploads are processed one at a time per person: the text of one document is in memory while it is chunked.
   const busy = new Set<string>();
@@ -92,7 +101,7 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
     if (busy.has(user)) throw new CFError("rate_limited", "Another upload is still being read. Try again in a moment.");
     busy.add(user);
     try {
-      const space = writableSpace(user, spacePath);
+      const space = mayAdd(user, spacePath);
       const itemId = itemIdFromName(String(name ?? ""));
       const mime = mediaType(itemId, declared);
       if (!mime) throw new CFError("unsupported", unsupportedMessage(itemId));
@@ -119,7 +128,11 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
     }
   });
 
-  router.post("/knowledge/documents", express.json({ limit: "2mb" }), async (req, res) => {
+  const mayUse = (_req: Request, res: Response, next: NextFunction) => {
+    try { const user = me(res); cf.hooks.beforeKnowledge?.({ action: "read", user }); cf.beforeStore({ kind: "knowledge", user, bytes: 0 }); } catch (e) { send(res, e); return; }
+    next();
+  };
+  router.post("/knowledge/documents", mayUse, express.json({ limit: "2mb" }), async (req, res) => {
     try {
       const b = (req.body ?? {}) as { space?: unknown; name?: unknown; title?: unknown; mime?: unknown; text?: unknown };
       if (typeof b.text !== "string") throw new CFError("invalid_input", "text is required");

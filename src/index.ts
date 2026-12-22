@@ -12,13 +12,14 @@ export { CFOAuthProvider, clientLookupFailures, type PendingAuthorization, type 
 export { addMember, addUser, deleteSharedSpace, answerSpaceInvite, invitesForUser, cancelSpaceInvite, checkPassword, createSharedSpace, deleteUser, inviteEmail, soleOwnerships, inviteToSpace, pendingSpaceInvites,
          setPassword, setSpaceRole, sharedSpaceByPath, spaceMembers, spacesForUser } from "./hosted/accounts.js";
 export { identitiesForUser, linkIdentity, type Identity, type OidcProviderConfig, PRESETS, providersFromEnv, type SignupPolicy,
-         signupPolicyFromEnv, userByVerifiedEmail, userForIdentity, displayName, primaryEmail, newUserId } from "./hosted/signin.js";
+         signupPolicyFromEnv, userByVerifiedEmail, userForIdentity, displayName, primaryEmail, verifiedEmails, newUserId } from "./hosted/signin.js";
 export { escapeHtml, renderMessage, renderPage } from "./hosted/pages.js";
 export { safeReturn, Sessions, type WebSession } from "./hosted/sessions.js";
 export { pendingFor } from "./hosted/review.js";
 export { type BulkIn, type BulkSelect, selectBulk } from "./write.js";
 export { type Bundle, exportBundle, type ImportReport, importBundle } from "./bundle.js";
-export { diskUse, Library, type LibraryLimits } from "./library/store.js";
+export { Library, type LibraryLimits } from "./library/store.js";
+export { diskUse, type StorageLimits, type StorageWrite } from "./storage.js";
 export { SKILL_LIMITS } from "./skills/format.js";
 export { skillRecords, skillStorageBytes } from "./skills/store.js";
 export { Knowledge, type KnowledgeWrite, storedBytes } from "./knowledge/store.js";

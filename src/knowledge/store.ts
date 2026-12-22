@@ -5,6 +5,7 @@
 // - Every item goes through the same path, whether it came from an upload or (later) a connector: normalise, redact,
 //   chunk, check limits and the storage hook, then store (§4).
 // - Runs process one item at a time, so memory stays bounded by one document's text (at most max_document_chars).
+import { isDiskFull } from "../storage.js";
 import type { Store } from "../store.js";
 import { CFError } from "../types.js";
 import { normText, nowIso } from "../util.js";
@@ -29,6 +30,12 @@ export interface KnowledgeWrite {
 }
 export type KnowledgeWriteHook = (w: KnowledgeWrite) => void;
 
+export const OWNER_LEFT = "The person who connected this source is no longer an owner of the space. Another owner can take it over, with their own credential if it needs one.";
+
+/** Chunks kept per document (§4.4). A million characters of prose make about 300; a page of nothing but one-letter
+ *  headings makes 160,000, and indexing them would hold up the server for seconds. */
+const MAX_CHUNKS = 10_000;
+
 /** Bytes a document counts for (§12): its normalised text, plus 64 bytes per chunk for the chunk row and index. */
 export const storedBytes = (text: string, chunks: number) => Buffer.byteLength(text, "utf8") + 64 * chunks;
 
@@ -44,6 +51,8 @@ export class Knowledge {
   private running = new Set<string>();
   /** Called with the ids of sources deleted with their space, so their credentials go too (§3.4, §11.1). */
   onSourcesDeleted?: (sources: string[]) => void;
+  /** Called when an account is deleted, with the credentials its sources used: delete all it owned, stop its runs (§3.4). */
+  onUserForgotten?: (user: string, sources: string[], credentials: string[]) => void;
   /** Called after a sync run (a source's or an upload's) that added, changed or removed documents (§9.1). */
   onChanged?: (change: KnowledgeChange) => unknown;
 
@@ -189,6 +198,34 @@ export class Knowledge {
     }
   }
 
+  /**
+   * A person's account is being deleted (§3.4): every credential they saved goes, and the sources that used one, or that
+   * they set up without one, pause with `credential_owner_left` until another owner takes over. Documents stay: they
+   * belong to the space. Call inside the transaction that deletes the account.
+   */
+  forgetUser(user: string) {
+    const mine = (this.db.prepare("SELECT json FROM kn_sources").all() as { json: string }[]).map((r) => JSON.parse(r.json) as KnowledgeSource)
+      .filter((s) => s.created_by === user || s.credential?.owner_user === user);
+    const orphaned = mine.filter((s) => s.kind !== "upload" && (s.credential ? s.credential.owner_user === user : true));
+    this.onUserForgotten?.(user, orphaned.map((s) => s.id), orphaned.flatMap((s) => (s.credential ? [s.credential.id] : [])));
+    this.db.prepare("DELETE FROM kn_credentials WHERE owner_user = ?").run(user);     // also when sources are off
+    for (const s of mine) {
+      this.putSource({ ...s, created_by: s.created_by === user ? "" : s.created_by });
+      if (orphaned.includes(s)) this.ownerLeft(s.id);
+    }
+  }
+
+  /** Pauses a source whose credential owner left, dropping the credential, with a report that says so (§3.4). */
+  ownerLeft(id: string) {
+    const s = this.source(id);
+    if (!s) return;
+    const now = nowIso();
+    const last = { source: id, started_at: now, finished_at: now, full_listing: false, outcome: "failed" as const,
+      counts: { added: 0, updated: 0, unchanged: 0, removed: 0, failed: 0, skipped: 0 }, errors: [{ code: "credential_owner_left", message: OWNER_LEFT, item_id: null }] };
+    this.db.prepare("INSERT INTO kn_runs (source, started_at, json) VALUES (?, ?, ?)").run(id, now, JSON.stringify({ ...last, documents: [] }));
+    this.putSource({ ...s, credential: null, state: "paused", next_run_at: null, last_run: last, updated_at: now });
+  }
+
   // ---- rejected proposals (§9.4) ----------------------------------------------------------------------------------
   /** Remembers that a person rejected this proposal (memory space, cited document, normalised text). */
   rejectProposal(space: string, doc: string, text: string) {
@@ -237,6 +274,8 @@ export class Knowledge {
           if (item.deleted && r.change === "unchanged") continue;          // already gone: nothing to report
           note(r.change, { item_id: item.item_id, ...(r.id ? { id: r.id } : {}), change: r.change, ...(r.redactions ? { redactions: r.redactions } : {}) });
         } catch (e) {
+          // A nearly full disk ends a source's run, so the next one picks up these items again.
+          if (isDiskFull(e) && src.kind !== "upload") throw new SourceError("upstream_unavailable", e.message);
           const code = e instanceof CFError ? (e.code === "limit_exceeded" ? "limit_exceeded" : e.code) : "conversion_failed";
           const change: Change = e instanceof CFError ? "skipped" : "failed";
           note(change, { item_id: item.item_id, change, code, message: e instanceof CFError ? e.message : "The item could not be converted." });
@@ -312,6 +351,7 @@ export class Knowledge {
     let truncated = !!item.cut;
     const keep = chunks.findIndex((c) => c.end > L.max_document_chars);
     if (keep !== -1) { chunks = chunks.slice(0, Math.max(keep, 1)); truncated = true; }
+    if (chunks.length > MAX_CHUNKS) { chunks = chunks.slice(0, MAX_CHUNKS); truncated = true; }
     const text = chunks.map((c) => c.text).join("");
     const bytes = storedBytes(text, chunks.length);
     this.beforeWrite?.()?.({ user: by, space: src.space, action: existing ? "update" : "add", delta_bytes: bytes - (existing?.stored_bytes ?? 0) });

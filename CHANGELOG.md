@@ -7,6 +7,15 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Security
+- Uploaded PDF, HTML and skill ZIP files are read by a separate process with limits on time and memory, one at a time,
+  so a small file can't hold up or crash the server. Text handling (HTML, chunks, redaction) takes time in line with length.
+- Role, plan and room on the server are checked before an upload is read.
+- A saved source credential is only used for the host, account or repository it was given for: pointing a source elsewhere
+  needs a new one, and only its owner can widen what it reads.
+- Deleting an account deletes every source credential the person saved and pauses the sources that used them. Products hear
+  of it first, with the person's verified emails (`CFHooks.onUserDeleting`).
+- One storage brake for every kind of data (`CF.storage`, `CFHooks.beforeStore`); `library.limits.maxDiskUse` now sets it.
+- `ctxfed skills sync` checks names and paths from the server before it writes, and refuses plain http except to localhost.
 - One policy decides who may change what others in a shared space rely on (`src/policy.ts`, spec §4.7.4 and §8.1,
   fixtures F28 to F31): a rule is in force there only once an owner confirmed it, also when it is moved in; ending,
   deleting, replacing, splitting, merging or moving out a confirmed rule or skill takes an owner in the web app; and
@@ -30,6 +39,10 @@ All notable changes to this project are listed here. The format follows
   say what to do next, suggest close names, and name the spaces a connection can save to. A brief whose `focus`
   matches nothing says so.
 - An owner's own rule, written in the web app in a space they own, is confirmed by saving it.
+
+### Added
+- Owners can enter a new token or API key for a source on the Knowledge page: when it expired, or when the person who
+  connected the source left. The source's documents stay.
 
 ## [0.1.1] - 2026-12-17
 

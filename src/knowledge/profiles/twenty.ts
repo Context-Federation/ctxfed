@@ -392,6 +392,7 @@ export const twenty: SourceProfile = {
   },
 
   needsCredential: () => true,
+  target: (c) => cfgOf(c).base_url.toLowerCase(),
   summary: (c) => { const t = cfgOf(c); return `${new URL(t.base_url).host}; ${t.objects.join(", ")}`; },
   defaultName: (c) => `Twenty ${new URL(cfgOf(c).base_url).host}`.slice(0, 120),
 

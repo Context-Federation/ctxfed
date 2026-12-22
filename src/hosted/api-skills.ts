@@ -2,40 +2,37 @@
 // - for sync clients, under /skills/v1 with a device key (Bearer cfd_…): the index of confirmed skills, their files,
 //   and uploads of a new version (always proposed);
 // - for the web app, under /api/v1 (session cookie + CSRF): list, detail, the review diff, confirm, reject, end, delete.
-import express, { type Express, type Request, type Response, type Router } from "express";
+import express, { type Express, type NextFunction, type Request, type Response, type Router } from "express";
 import { rateLimit } from "express-rate-limit";
-import { unzipSync } from "fflate";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
+import { convert } from "../knowledge/convert.js";
+import { ReadError } from "../knowledge/normalise.js";
 import type { Library } from "../library/store.js";
 import { count } from "../metrics.js";
 import { SKILL_LIMITS, isUtf8 } from "../skills/format.js";
 import { blob, canConfirmSkill, confirmedFile, confirmedOf, confirmSkill, pendingSkillsFor, proposedOf, rejectSkill, reviewVersion, type SaveSkillIn,
          skillIndex, skillRecord, skillRecords, versions } from "../skills/store.js";
+import { isDiskFull } from "../storage.js";
 import { CFError, type Connection } from "../types.js";
 import { isCurrent } from "../util.js";
 import { spacesForUser } from "./accounts.js";
 import { clientLabel } from "./review.js";
 
-const status = (e: CFError) => ({ not_found: 404, forbidden_space: 403, limit_exceeded: 413, conflict: 409, secret_detected: 422, rate_limited: 429 } as Record<string, number>)[e.code] ?? 400;
+const status = (e: CFError) => (isDiskFull(e) ? 507 : ({ not_found: 404, forbidden_space: 403, limit_exceeded: 413, conflict: 409, secret_detected: 422, rate_limited: 429 } as Record<string, number>)[e.code] ?? 400);
 const fail = (res: Response, e: unknown) => {
   if (e instanceof CFError) { res.status(status(e)).json({ error: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) }); return; }
   res.status(500).json({ error: "internal_error", message: "Something went wrong." });
 };
 
-/** The files of a ZIP upload. A single top folder is taken as the skill folder; macOS extras are left out. */
-export function filesFromZip(data: Buffer): SaveSkillIn["files"] {
-  let entries: Record<string, Uint8Array>;
-  try { entries = unzipSync(new Uint8Array(data)); } catch { throw new CFError("invalid_input", "That isn't a ZIP file"); }
-  let paths = Object.keys(entries).filter((p) => !p.endsWith("/") && !p.startsWith("__MACOSX/") && !/(^|\/)\.DS_Store$/.test(p));
-  const tops = new Set(paths.map((p) => p.split("/")[0]));
-  if (!paths.includes("SKILL.md") && tops.size === 1 && paths.every((p) => p.includes("/"))) {
-    const top = [...tops][0];
-    const strip = (p: string) => p.slice(top.length + 1);
-    entries = Object.fromEntries(paths.map((p) => [strip(p), entries[p]]));
-    paths = paths.map(strip);
+/** The files of a ZIP upload, unpacked with the limits of a skill in a process of its own (skills/zip.ts). */
+export async function filesFromZip(data: Buffer): Promise<SaveSkillIn["files"]> {
+  try {
+    const files = await convert({ kind: "zip", data: new Uint8Array(data), limits: { files: SKILL_LIMITS.max_files, fileBytes: SKILL_LIMITS.max_file_bytes, totalBytes: SKILL_LIMITS.max_version_bytes } });
+    return files.map((f) => ({ path: f.path, base64: Buffer.from(f.data).toString("base64") }));
+  } catch (e) {
+    throw e instanceof ReadError ? new CFError(e.code === "limit_exceeded" ? "limit_exceeded" : "invalid_input", e.message) : e;
   }
-  return paths.map((p) => ({ path: p, base64: Buffer.from(entries[p]).toString("base64") }));
 }
 
 /** Sync client endpoints with a device key (§7.5). Needs the session library, which owns device keys. */
@@ -61,22 +58,33 @@ export function mountSkillsDeviceApi(app: Express, cf: CF, lib: Library, baseUrl
     res.set("Content-Type", "application/octet-stream").set("X-Content-Type", f.media_type).send(f.data);
   });
   const upload = rateLimit({ windowMs: 10 * 60_000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false });
-  const body = (req: Request): SaveSkillIn => {
+  const body = async (req: Request): Promise<SaveSkillIn> => {
     if (Buffer.isBuffer(req.body)) {
       const q = req.query as Record<string, string | undefined>;
-      return { space: q.space, files: filesFromZip(req.body), ...(q.base_version ? { base_version: Number(q.base_version) } : {}), ...(q.note ? { note: q.note } : {}) };
+      return { space: q.space, files: await filesFromZip(req.body), ...(q.base_version ? { base_version: Number(q.base_version) } : {}), ...(q.note ? { note: q.note } : {}) };
     }
     const b = (req.body ?? {}) as Record<string, unknown>;
     return { space: typeof b.space === "string" ? b.space : undefined, files: b.files as never,
              ...(b.base_version !== undefined && b.base_version !== null ? { base_version: b.base_version as number } : {}),
              ...(typeof b.note === "string" ? { note: b.note } : {}) };
   };
-  router.post("/skills", upload, express.json({ limit: "8mb" }), express.raw({ type: ["application/zip", "application/x-zip-compressed"], limit: SKILL_LIMITS.max_version_bytes + 1024 * 1024 }),
+  // Whether this key may add a skill at all, before up to 8 MB of it is read: a space it can write, and room for it.
+  const mayAdd = (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const d = conn(res), a = new Access(cf.store, d), path = req.query.space;
+      const space = typeof path === "string" ? a.byPath(path) : undefined;
+      if (path !== undefined && (!space || !a.readable.has(space.id))) throw new CFError("not_found", "That space doesn't exist or this key can't see it.");
+      if (space ? !a.writable.has(space.id) : !a.writable.size) throw new CFError("forbidden_space", "This key can't save to " + (space ? "that space." : "any space."));
+      cf.beforeStore({ kind: "skill", user: d.user, bytes: 0 });
+    } catch (e) { res.set("Connection", "close"); fail(res, e); return; }
+    next();
+  };
+  router.post("/skills", upload, mayAdd, express.json({ limit: "8mb" }), express.raw({ type: ["application/zip", "application/x-zip-compressed"], limit: SKILL_LIMITS.max_version_bytes + 1024 * 1024 }),
     async (req, res) => {
       try {
         const d = conn(res);
         // A device key never confirms: what it uploads waits for the space owner (§7.5).
-        const r = await cf.saveSkill(d, body(req), { actor: { kind: "human", client: d.client } });
+        const r = await cf.saveSkill(d, await body(req), { actor: { kind: "human", client: d.client } });
         count(cf.store.db, "saving", "skill_upload");
         res.status(r.merged ? 200 : 201).json(r);
       } catch (e) { fail(res, e); }

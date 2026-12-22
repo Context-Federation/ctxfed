@@ -73,6 +73,7 @@ export function mountLibraryApi(router: Router, cf: CF, lib: Library, me: (res: 
     const declared = req.headers["content-length"] === undefined ? undefined : Number(req.headers["content-length"]);
     let upload: Awaited<ReturnType<typeof receiveUpload>> | undefined;
     try {
+      lib.beforeStore(me(res), Number.isFinite(declared) ? declared : 0);  // before the file fills the disk
       upload = await receiveUpload(req, MAX_IMPORT_BYTES, Number.isFinite(declared) ? declared : undefined);
       if (!upload.bytes) throw new ImportError("Choose the export file first.");
       const user = me(res), space = q(req, "space") ?? "~";

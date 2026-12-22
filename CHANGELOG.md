@@ -42,8 +42,17 @@ All notable changes to this project are listed here. The format follows
 - `npm run app-commands`: runs every command the web app shows with the package npm would publish, in CI and in
   `npm run regression`.
 - A test that keeps what tool definitions and instructions cost every session within today's size.
+- Connections: change which spaces a connected AI tool uses and where it saves, without connecting it again
+  (`PATCH /api/v1/connections/:id`, and `/claude-code/keys/:id`; spec §4.7.3). Only its signed-in owner can, and it counts
+  at once. After creating or joining a space, one tap lets your tools use it.
+- Connections shows when each tool last read your context, so you can see that it works.
 
 ### Changed
+- Connecting a tool: one list of steps for Claude, ChatGPT, Claude Code, Codex, Cursor and others, on a page that notices by
+  itself when the tool is connected and has read your context. "I've added it", "Skip" and
+  `POST /api/v1/connections/:id/setup` are gone. Claude Code and keeping its chats are one set-up with one command.
+- The Allow page no longer asks someone who is signed in to sign in again; "Switch account" is one tap. It says in plain
+  words what the tool gets, lists restricted spaces apart, and keeps your choices after an error (spec §9.2).
 - `remember` answers in words what waits, for whom and where to confirm it, and what a new memory resembles. Errors
   say what to do next, suggest close names, and name the spaces a connection can save to. A brief whose `focus`
   matches nothing says so.

@@ -26,7 +26,9 @@ is signed in. Nothing is shared between tests, so they run in parallel.
 
 - `flows.e2e.ts`: what people do, one flow per test: sign in and out, add / edit / end / delete, search and filters,
   history, review (confirm, reject, keep as a preference, merge, keep one of two near-duplicates), map, timeline,
-  connections, spaces, not-found.
+  spaces, not-found.
+- `tools.e2e.ts`: connecting an AI tool with a real sign-in, seeing that it works, changing what it may use, letting it
+  into a new space, setting up a computer, and the Allow page.
 - `pages.e2e.ts`, for every page:
   - **accessibility**: axe, no serious or critical violations;
   - **layout**: no sideways scrolling; on phones, every field at least 16px (iOS zooms otherwise) and every tap

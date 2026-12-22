@@ -136,6 +136,10 @@ waits for your review, documents), each linking to that part of the overview.
   PKCE (S256). Client metadata is fetched with an SSRF guard (no private or internal addresses).
 - **Tokens:** opaque, stored hashed, bound to this server's `/mcp` resource, 1 hour; refresh tokens rotate (30 days)
   with reuse detection. `iss` is returned on redirect (RFC 9207).
+- **What a tool may use:** chosen on the Allow page, changed later under Connections (`PATCH /api/v1/connections/:id`), only by
+  the signed-in person it belongs to, never by the tool. It applies at once to tokens already issued. A space includes the
+  ones inside it, except restricted ones, which are ticked on their own.
+- **Proof that it works:** Connections shows when each tool last read your context, noted at most once a minute.
 - **Claude Code against a hosted server:** Connections creates a read-only key, then
   `ctxfed connect claude-code --hosted https://cf.example.com` (it asks for the `cfk_…` key) installs hooks that fetch the brief from
   it. Only the repository's git remote is sent, never paths or files.
@@ -162,7 +166,8 @@ provider-verified emails are ever used.
 
 ## Chat library
 
-Connect a computer on the Chats page (it creates a key), then on that computer:
+In the app: Connections, Claude Code, with "Keep my chats" ticked. It gives you one command and the keys to paste. Or
+step by step:
 
 ```bash
 ctxfed sessions login --url https://cf.example.com     # paste the cfd_… key when asked
@@ -204,7 +209,7 @@ ctxfed skills sync --project ~/code/app              # also .claude/skills and .
 ctxfed skills list
 ```
 
-The device key comes from the app (Settings, Chat library); give it the spaces whose skills you want. It may name
+The device key comes from the app (Connections, Claude Code, with "Keep my chats" ticked); give it the spaces whose skills you want. It may name
 spaces you can only read. Without a server login, `ctxfed skills …` uses your local store (`--local` forces that),
 where `ctxfed skills review`, `confirm <name> <version>` and `reject` do the review at the terminal, and
 `ctxfed skills push <folder> --confirm` confirms your own skill in the same step after showing the diff.

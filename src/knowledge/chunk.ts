@@ -13,7 +13,30 @@ export interface Chunk {
   text: string;
 }
 
-const HEADING = /^(#{1,3})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
+const isBlank = (c: string | undefined) => c === " " || c === "\t";
+const trimBlankEnd = (s: string) => { let e = s.length; while (e > 0 && isBlank(s[e - 1])) e--; return s.slice(0, e); };
+
+// Every chunk repeats the headings above it, so one very long heading would be stored hundreds of times (§4.3).
+const MAX_HEADING = 300;
+const clip = (s: string) => (s.length <= MAX_HEADING ? s : [...s.slice(0, 2 * MAX_HEADING)].slice(0, MAX_HEADING).join("").trimEnd());
+
+/**
+ * A Markdown heading of level 1 to 3, without its closing #s. Written out rather than as a regex: a lazy title
+ * followed by optional blanks and #s takes time squared on a line of many of them, and anyone may upload that line.
+ */
+export function headingOf(line: string): { level: number; title: string } | undefined {
+  let level = 0;
+  while (level < 4 && line[level] === "#") level++;
+  if (level < 1 || level > 3 || !isBlank(line[level]) || /[\u2028\u2029]/.test(line)) return undefined;
+  let i = level;
+  while (isBlank(line[i])) i++;
+  if (i === line.length) return i - level > 1 ? { level, title: "" } : undefined;
+  const body = trimBlankEnd(line.slice(i));
+  let e = body.length;
+  while (e > 0 && body[e - 1] === "#") e--;
+  return { level, title: clip((trimBlankEnd(body.slice(0, e)) || body[0]).trim()) };
+}
+
 const FENCE = /^[ \t]{0,3}(```|~~~)/;
 
 /** "sha256:" + the first 16 hex of the SHA-256 of the text with whitespace runs collapsed and trimmed (§4.3.5). */
@@ -36,7 +59,7 @@ function lines(text: string): Line[] {
     let heading: Line["heading"];
     let fence = false;
     if (f && (!inFence || f[1] === fenceMark)) { fence = true; if (inFence) inFence = false; else { inFence = true; fenceMark = f[1]; } }
-    else if (!inFence) { const h = HEADING.exec(t); if (h) heading = { level: h[1].length, title: h[2].trim() }; }
+    else if (!inFence) heading = headingOf(t);
     out.push({ start: pos, end, text: t, heading, fence, inFence: inFence && !fence });
     pos = end;
   }
@@ -52,16 +75,25 @@ export function chunkText(text: string, maxTokens = 800): Chunk[] {
   const starts: number[] = [];
   for (let i = 0; i < ls.length; i++) if (i === 0 || ls[i].heading) starts.push(i);
   const keep: number[] = [];
+  let joined = -1;                                                 // where a run of empty sections began
   for (let k = 0; k < starts.length; k++) {
-    const from = starts[k], to = k + 1 < starts.length ? starts[k + 1] : ls.length;
-    const empty = ls.slice(from, to).every((l) => !!l.heading || !l.text.trim());
-    if (empty && k + 1 < starts.length) { starts[k + 1] = from; continue; }   // join the next section
-    keep.push(from);
+    const to = k + 1 < starts.length ? starts[k + 1] : ls.length;
+    let i = starts[k];
+    while (i < to && (ls[i].heading || !ls[i].text.trim())) i++;
+    if (joined === -1) joined = starts[k];
+    if (i === to && k + 1 < starts.length) continue;                // empty: join the next section
+    keep.push(joined);
+    joined = -1;
   }
   // Fenced code ranges (UTF-16 offsets), to avoid cutting inside one.
   const fences: [number, number][] = [];
   { let open = -1; for (const l of ls) { if (l.fence) { if (open === -1) open = l.start; else { fences.push([open, l.end]); open = -1; } } } if (open !== -1) fences.push([open, text.length]); }
-  const inFence = (p: number) => fences.some(([a, b]) => p > a && p < b);
+  // Fences are in order and don't overlap: find the last one starting before p (there can be 100,000 of them).
+  const inFence = (p: number) => {
+    let lo = 0, hi = fences.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (fences[mid][0] < p) lo = mid + 1; else hi = mid; }
+    return lo > 0 && p < fences[lo - 1][1];
+  };
 
   const pieces: { start: number; end: number }[] = [];
   for (let k = 0; k < keep.length; k++) {

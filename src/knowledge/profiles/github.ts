@@ -5,6 +5,7 @@
 // - Only blobs whose SHA changed are fetched, one at a time and streamed, so memory holds one file's text at most.
 // - Public repositories need no credential (files come from raw.githubusercontent.com, outside the API's 60 requests
 //   an hour); private ones need a fine-grained token with read-only Contents and Metadata.
+import { headingOf } from "../chunk.js";
 import { createHash } from "node:crypto";
 import { ReadError, readText } from "../normalise.js";
 import { matchesAny } from "../glob.js";
@@ -48,7 +49,7 @@ function ghError(res: Response, what: string, hasToken: boolean): SourceError {
 
 const fingerprint = (c: ReturnType<typeof cfgOf>) => createHash("sha256").update(JSON.stringify([c.repo, c.ref ?? "", c.include, c.exclude, c.max_file_bytes])).digest("hex").slice(0, 16);
 const encPath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
-const titleOf = (text: string, path: string) => /^#\s+(.+?)\s*#*\s*$/m.exec(text.slice(0, 4000))?.[1]?.trim() || path;
+const titleOf = (text: string, path: string) => text.slice(0, 4000).split("\n").map(headingOf).find((h) => h?.level === 1 && h.title)?.title || path;
 
 export const github: SourceProfile = {
   kind: "github",

@@ -29,6 +29,10 @@ export interface KnowledgeWrite {
 }
 export type KnowledgeWriteHook = (w: KnowledgeWrite) => void;
 
+/** Chunks kept per document (§4.4). A million characters of prose make about 300; a page of nothing but one-letter
+ *  headings makes 160,000, and indexing them would hold up the server for seconds. */
+const MAX_CHUNKS = 10_000;
+
 /** Bytes a document counts for (§12): its normalised text, plus 64 bytes per chunk for the chunk row and index. */
 export const storedBytes = (text: string, chunks: number) => Buffer.byteLength(text, "utf8") + 64 * chunks;
 
@@ -312,6 +316,7 @@ export class Knowledge {
     let truncated = !!item.cut;
     const keep = chunks.findIndex((c) => c.end > L.max_document_chars);
     if (keep !== -1) { chunks = chunks.slice(0, Math.max(keep, 1)); truncated = true; }
+    if (chunks.length > MAX_CHUNKS) { chunks = chunks.slice(0, MAX_CHUNKS); truncated = true; }
     const text = chunks.map((c) => c.text).join("");
     const bytes = storedBytes(text, chunks.length);
     this.beforeWrite?.()?.({ user: by, space: src.space, action: existing ? "update" : "add", delta_bytes: bytes - (existing?.stored_bytes ?? 0) });

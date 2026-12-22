@@ -14,12 +14,20 @@ const RULES: [string, RegExp][] = [
   ["linear_key", /\blin_(?:api|oauth)_[A-Za-z0-9]{32,}\b/g],
   ["google_api_key", /\bAIza[0-9A-Za-z_-]{35}\b/g],
   ["cf_key", /\bcf[kd]_[A-Za-z0-9_-]{24,}\b/g],
-  ["jwt", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g],
   ["connection_string", /\b[a-z][a-z0-9+]{0,20}:\/\/[^\s:/@]{1,256}:[^\s@/]{3,256}@[^\s]+/gi],
 ];
 // KEY=value / "token": "value" assignments with a credential-ish name and a long value. Repeats are bounded so the
 // pattern stays linear on hostile input (e.g. "TOKENTOKEN…" without an "=").
 const ASSIGNMENT = /\b([A-Z0-9_]{0,40}(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|ACCESS_KEY)[A-Z0-9_]{0,40})\s*[:=]\s*["']?([^\s"']{12,})["']?/gi;
+
+// Signed tokens (JWT). A run of token characters is tried once, from its start: trying every "eyJ" inside it takes time
+// squared on "-eyJ-eyJ-eyJ…". The token starts at the first "eyJ" of the run's first part, or at its second part.
+const JWT = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{11,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const jwtStart = (run: string) => {
+  const [head, , last] = run.split(".");
+  return /\beyJ[A-Za-z0-9_-]{8}/.exec(head)?.index ?? (last.startsWith("eyJ") ? head.length + 1 : -1);
+};
+export const hasJwt = (text: string) => { for (const m of text.matchAll(JWT)) if (jwtStart(m[0]) !== -1) return true; return false; };
 
 const tag = (kind: string, secret: string) => `[REDACTED:${kind}:${createHash("sha256").update(secret).digest("hex").slice(0, 8)}]`;
 
@@ -45,6 +53,7 @@ function redactPrivateKeys(text: string, counted: () => void): string {
 export function redactText(text: string): { text: string; count: number } {
   let count = 0;
   let out = redactPrivateKeys(text, () => count++);
+  out = out.replace(JWT, (m) => { const i = jwtStart(m); if (i === -1) return m; count++; return m.slice(0, i) + tag("jwt", m.slice(i)); });
   for (const [kind, re] of RULES) out = out.replace(re, (m) => { if (m.startsWith("[REDACTED:")) return m; count++; return tag(kind, m); });
   out = out.replace(ASSIGNMENT, (m, name: string, value: string) => {
     if (value.startsWith("[REDACTED:") || /^\$\{?[A-Z_]+\}?$/.test(value) || /^(true|false|null|undefined)$/i.test(value)) return m;

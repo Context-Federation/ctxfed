@@ -11,12 +11,17 @@ const INVISIBLE = /[​-‏‪-‮⁠-⁤⁦-⁩﻿؜᠎]|\uDB40[\uDC00-\uDC7F]/
 // C0 and C1 controls other than \t and \n (\r is turned into \n first).
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
 
+// More than 30 combining marks in a row (no language has them): NFC sorts such a run in time squared, so it is broken up
+// with U+034F as Unicode's Stream-Safe Text Format says (UAX #15, section 13). The marks stay.
+const MARKS = /[^\P{M}\u034F]{31,}/gu;
+const streamSafe = (s: string) => s.replace(MARKS, (run) => { const m = [...run]; let out = ""; for (let i = 0; i < m.length; i += 30) out += (i ? "\u034F" : "") + m.slice(i, i + 30).join(""); return out; });
+
 export interface Normalised { text: string; invisible_removed: number }
 
 /** Normalises one complete piece of text (§4.1). Deterministic. */
 export function normalise(s: string): Normalised {
   let invisible = 0;
-  const text = s.replace(/\r\n?/g, "\n").normalize("NFC")
+  const text = streamSafe(s.replace(/\r\n?/g, "\n")).normalize("NFC")
     .replace(INVISIBLE, () => { invisible++; return ""; })
     .replace(CONTROL, "");
   return { text, invisible_removed: invisible };
@@ -112,7 +117,8 @@ export interface ReadOriginal extends ReadText {
 
 /**
  * Reads an upload of a supported media type (§4.1): Markdown and text as they are, HTML converted to Markdown, PDF as
- * its text layer page by page (the PDF reader loads only when a PDF arrives). Throws ReadError with a message for people.
+ * its text layer page by page. PDF and HTML are converted in a process of their own (convert.ts). Throws ReadError with a
+ * message for people, or a CFError (rate_limited) when too many files are waiting.
  */
 export async function readOriginal(mime: MediaType, stream: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>, opts: { maxBytes: number; keepChars: number }): Promise<ReadOriginal> {
   if (mime === "application/pdf") {
@@ -123,10 +129,9 @@ export async function readOriginal(mime: MediaType, stream: AsyncIterable<Uint8A
   if (mime === "text/html") {
     // The page's source is kept up to 4 times the text limit: markup is mostly tags.
     const r = await readText(stream, { maxBytes: opts.maxBytes, keepChars: opts.keepChars * 4 });
-    const { htmlToMarkdown } = await import("./html.js");
-    const n = normalise(htmlToMarkdown(r.text));
-    const cut = r.cut || n.text.length > opts.keepChars;
-    return { ...r, text: n.text.slice(0, opts.keepChars), cut, invisible_removed: r.invisible_removed + n.invisible_removed };
+    const { convert } = await import("./convert.js");
+    const c = await convert({ kind: "html", text: r.text, keepChars: opts.keepChars });
+    return { ...r, text: c.text, cut: r.cut || c.cut, invisible_removed: r.invisible_removed + c.invisible_removed };
   }
   return readText(stream, opts);
 }

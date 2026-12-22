@@ -11,7 +11,8 @@ journey here.
 | Unit and integration | `npm test` | Tools, writes, search, spaces, OAuth, the web API, migrations, security, observability (vitest, ~140 tests) |
 | Retrieval benchmark | part of `npm test` (`test/retrieval.test.ts`) | 49 real-style questions against a seeded store; fails below recall@5 0.95, recall@1 0.80, MRR 0.85 |
 | Access matrix | part of `npm test` (`test/authz-matrix.test.ts`) | Every web API endpoint tried signed out, without CSRF, by an outsider and by each role below the one needed, in a shared, a restricted and a personal space: refused, nothing leaked, nothing changed. A new endpoint without a row fails |
-| Conformance | `npm run conformance` | Spec fixtures F1–F21 |
+| Shared rules | part of `npm test` (`test/shared-rules.test.ts`) | Who may end, replace, move or merge away what others rely on, from an AI tool and in the web app, and that the brief keeps the rules |
+| Conformance | `npm run conformance` | Spec fixtures F1–F32 |
 | Browser | `npm run test:e2e` | Playwright, on desktop, iPhone, Android and iPad viewports (plus WebKit in CI) |
 
 ## Browser tests (`e2e/`)

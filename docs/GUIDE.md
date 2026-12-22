@@ -91,6 +91,20 @@ with `{ "description": "…" }` (owners, up to 200 characters), `GET /api/v1/gra
 overview) and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with a slash are URL-encoded
 (`novapay%2Fengineering`).
 
+### Who may change what in a shared space
+
+- **Rules** are in force once an owner of the space confirmed them, however they got there. An editor's rule, saved
+  there or moved in, waits in the owners' Review. An owner who writes one in the web app has confirmed it by saving.
+- **Ending, deleting, replacing or moving out** a confirmed rule or skill takes an owner, in the web app. An editor is
+  told so and can save a changed version, which waits; the current one stays in force. AI tools never can, and they
+  can't rename or move the project those rules apply to, or drop its other names.
+- **Taking anything else out**, so that others stop seeing it, is for the person who saved it or an owner. An AI tool's
+  request waits in that person's Review.
+- **Merging** duplicates keeps the one more people see. The other's names and description go there only if you tick it.
+- **Removing a member** lists the spaces inside where they'd stay, and removes them there too unless you untick it.
+
+The policy is in `src/policy.ts`; the rules behind it are in the spec, §4.7.4 and §8.1.
+
 ### Set up your company
 
 **Set up your company** (on Spaces, and offered to anyone without a shared space yet) makes a company's spaces in

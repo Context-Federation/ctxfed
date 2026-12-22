@@ -6,6 +6,28 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Security
+- One policy decides who may change what others in a shared space rely on (`src/policy.ts`, spec §4.7.4 and §8.1,
+  fixtures F28 to F31): a rule is in force there only once an owner confirmed it, also when it is moved in; ending,
+  deleting, replacing, splitting, merging or moving out a confirmed rule or skill takes an owner in the web app; and
+  taking anyone's shared record away from others takes its author or an owner, and waits in Review when an AI tool asks.
+- The brief keeps a space's rules when status and handoff texts are long: those are shortened first. When a rule still
+  doesn't fit, the footer says how many and what `max_tokens` to ask for (`omitted.rules`, fixture F32). It names who
+  wrote shared information, labels descriptions, decisions and links as information, drops invisible characters, and
+  no longer slows down with thousands of memories.
+- Removing a member says which spaces inside they still see and can remove them there too (`?inside=1`).
+- Merging keeps the one more people see and copies the other's names and description there only on request.
+- Deleting something that a colleague's rule was limited to ends that rule instead of making it apply everywhere.
+- Names of things in other people's private spaces are never shown in Review or among duplicates; item counts and
+  delete messages leave out what's in restricted spaces you can't read.
+- `helpful` counts once per memory, person and day. A bulk move leaves skills alone.
+
+### Changed
+- `remember` answers in words what waits, for whom and where to confirm it, and what a new memory resembles. Errors
+  say what to do next, suggest close names, and name the spaces a connection can save to. A brief whose `focus`
+  matches nothing says so.
+- An owner's own rule, written in the web app in a space they own, is confirmed by saving it.
+
 ## [0.1.1] - 2026-12-17
 
 ### Added

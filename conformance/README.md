@@ -13,7 +13,7 @@ python3 conformance/generate.py conformance/fixtures
 | File | Content |
 |---|---|
 | `fixtures/world.json` | The shared seed: users, spaces with members, entities, memories and links. Demo persona Sarah Chen / NovaPay. |
-| `fixtures/Fnn-*.json` | One fixture each, F1–F34 (files `F01`–`F34`), matching the table in spec §12. |
+| `fixtures/Fnn-*.json` | One fixture each, F1–F35 (files `F01`–`F35`), matching the table in spec §12. |
 | `fixtures/knowledge/Knn-*.json` | K1–K13, the [Knowledge Library](../knowledge-library.md) §13. |
 | `fixtures/skills/SKnn-*.json` | SK1–SK8, [Shared Skills](../skills.md) §10. |
 

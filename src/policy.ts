@@ -52,6 +52,7 @@ export function untilOf(m: Memory): string | null {
 export class Policy {
   private readonly users: string[];
   private guarding?: Map<string, Memory[]>;
+  private selves?: Set<string>;
 
   constructor(private readonly store: Store, private readonly access: Access, private readonly who: Who, users?: string[]) {
     this.users = users ?? store.userIds();
@@ -79,8 +80,14 @@ export class Policy {
       : `Only an owner of ${path} can end or delete its confirmed skills. Ask an owner, or save a new version: it waits for an owner to confirm it.`;
   }
 
-  /** retireRefusal for a record: only confirmed rules are held back. */
+  /** Whether this is somebody themself ("me"): it stays in their Personal space, whoever asks (§4.7.4). */
+  isSelf(id: string): boolean {
+    return id.startsWith("ent_") && (this.selves ??= this.store.selves()).has(id);
+  }
+
+  /** retireRefusal for a record: confirmed rules, and the card that stands for a person, are held back. */
   retireRecordRefusal(rec: AnyRecord): string | undefined {
+    if (this.isSelf(rec.id)) return "This stands for a person, so it can't be ended or deleted. Change what is saved about them instead.";
     return isConfirmedRule(rec) ? this.retireRefusal(rec.space) : undefined;
   }
 
@@ -113,6 +120,7 @@ export class Policy {
     const { access, who } = this;
     recordType(rec.id);
     if (rec.space === to.id) return { ask: false, widens: false, takes: false };
+    if (this.isSelf(rec.id)) return { refuse: "This stands for you, so it stays in Personal. What is saved about you can move." };
     if (isConfirmedRule(rec) && this.shared(rec.space)) {
       const r = this.retireRefusal(rec.space);
       if (r) return { refuse: who.person ? `Only an owner of ${this.name(rec.space)} can move its rules out.` : r };

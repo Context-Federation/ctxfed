@@ -73,8 +73,8 @@ export interface DuplicateSuggestion {
 /** Pairs of current entities of the same type that look like the same thing, both writable by this person. */
 export function duplicateSuggestions(cf: CF, user: string): DuplicateSuggestion[] {
   const access = new Access(cf.store, conn(cf, user));
-  const me = cf.store.user(user)?.me;
-  const ents = cf.store.entities(access.writable).filter((e: Entity) => isCurrent(e) && e.id !== me);
+  const selves = cf.store.selves();
+  const ents = cf.store.entities(access.writable).filter((e: Entity) => isCurrent(e) && !selves.has(e.id));
   const dismissed = new Set((cf.store.db.prepare("SELECT a, b FROM merge_dismissed WHERE user = ?").all(user) as { a: string; b: string }[]).map((r) => `${r.a}|${r.b}`));
   const users = cf.store.userIds();
   const mems = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m));
@@ -118,7 +118,8 @@ export function mergeEntities(cf: CF, user: string, keepId: string, dropId: stri
   const keep = cf.store.get(keepId) as Entity | undefined, drop = cf.store.get(dropId) as Entity | undefined;
   const ok = (e: Entity | undefined): e is Entity => !!e && e.id.startsWith("ent_") && isCurrent(e) && access.writable.has(e.space);
   if (!ok(keep) || !ok(drop) || keep.id === drop.id) throw new Error("Both must be current things you can edit.");
-  if (keep.id === cf.store.user(user)?.me || drop.id === cf.store.user(user)?.me) throw new Error("You can't merge yourself.");
+  const selves = cf.store.selves();
+  if (selves.has(keep.id) || selves.has(drop.id)) throw new Error("One of these stands for a person themself, so they can't be merged.");
   const users = cf.store.userIds();
   const seeKeep = access.audience(keep.space, users), seeDrop = access.audience(drop.space, users);
   if ([...seeDrop].some((u) => !seeKeep.has(u)))

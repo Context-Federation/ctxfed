@@ -19,6 +19,22 @@ export class Store {
       WHERE state = 'confirmed' AND skill IN (SELECT r.id FROM records r JOIN spaces s ON s.id = r.space
         WHERE r.id >= 'skl_' AND r.id < 'skl\`' AND r.type <> 'skill' AND json_extract(s.json, '$.kind') = 'shared')`);
     this.db.exec("UPDATE records SET type = 'skill' WHERE id >= 'skl_' AND id < 'skl`' AND type <> 'skill'");
+    this.keepSelves();
+  }
+
+  /** Each person's own card ("me") lives in their Personal space. One that was moved out, ended or deleted before that was
+   *  refused (spec §4.7.4) comes back at start-up: without it their AI tools have nothing to say things about. */
+  private keepSelves() {
+    const spaces = new Map(this.spaces().map((s) => [s.id, s]));
+    for (const u of this.users()) {
+      const e = this.get(u.me) as Entity | undefined, home = spaces.get(u.root_space), in_ = e && spaces.get(e.space);
+      if (!home || !u.me?.startsWith("ent_") || (e && in_?.kind === "personal" && !e.valid_to)) continue;
+      const now = new Date().toISOString(), own = in_?.kind === "personal";
+      this.put("entity", { ...(e ?? { id: u.me, type: "person", slug: "me", aliases: [], attributes: {}, scope: [], provenance: { actor: { kind: "system", client: "repair" }, sources: [], confirmed_by: null }, created_at: now, extensions: {} }),
+        // In a shared space others could have renamed it.
+        label: own ? e!.label : u.label, space: own ? e!.space : home.id, valid_to: null, updated_at: now });
+      this.dropMovesOf(u.me);
+    }
   }
 
   private depth = 0;
@@ -48,6 +64,10 @@ export class Store {
   }
   userIds(): string[] {
     return (this.db.prepare("SELECT id FROM users").all() as { id: string }[]).map((r) => r.id);
+  }
+  /** The entity ids that are somebody themself. */
+  selves(): Set<string> {
+    return new Set((this.db.prepare("SELECT json_extract(json, '$.me') AS me FROM users").all() as { me: string }[]).map((r) => r.me));
   }
   user(id: string): User | undefined {
     const r = this.db.prepare("SELECT json FROM users WHERE id = ?").get(id) as { json: string } | undefined;

@@ -2,7 +2,9 @@ import { ChevronRight, ListChecks, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem } from "../api";
-import { Button, Confirm, KindMark, Notice, Sheet, spaceName } from "../components/ui";
+import { DockBar, useChanges, useMessages } from "../components/Messages";
+import { MoveSheet } from "../components/MoveSheet";
+import { Button, Confirm, inputCls, KindMark, LoadError, Notice, plural, Sheet, spaceName } from "../components/ui";
 
 const TYPE: Record<string, string> = { you: "You", person: "Person", organization: "Organisation", project: "Project", repo: "Repository",
   system: "Tool or system", concept: "Topic", event: "Event", document: "Document" };
@@ -12,15 +14,17 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "", kind = params.get("kind") ?? "", space = params.get("space") ?? "", about = params.get("about") ?? "";
   const [data, setData] = useState<{ memories: MemoryItem[]; entities: EntityItem[] } | null>(null);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [failed, setFailed] = useState("");
+  const { setNotice } = useMessages();
   const [editing, setEditing] = useState<MemoryItem | "new" | null>(params.get("add") ? "new" : null);
   const [search, setSearch] = useState(q);
   // Selecting many items to move or tag at once (spec §5.4.4.1).
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [moving, setMoving] = useState<string[] | null>(null);
 
-  const load = useCallback(() => { api.context({ q, kind, space, about }).then(setData, (e: Error) => setError(e.message)); }, [q, kind, space, about]);
+  const load = useCallback(() => { api.context({ q, kind, space, about }).then((d) => { setData(d); setFailed(""); }, (e: Error) => setFailed(e.message)); }, [q, kind, space, about]);
+  useChanges(() => { load(); onChange(); });
   useEffect(load, [load]);
   useEffect(() => { const t = setTimeout(() => set("q", search.trim()), 250); return () => clearTimeout(t); }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -34,7 +38,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
     if (next.toString() !== now.toString()) setParams(next, { replace: true });
   }
   const done = (msg: string) => { setNotice(msg); setEditing(null); load(); onChange(); };
-  const toggle = (id: string) => setSelected((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const pick = (ids: string[], on: boolean) => setSelected((cur) => { const n = new Set(cur); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; });
   const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
 
   // Group by subject: you first, then the things with most memories.
@@ -86,9 +90,8 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
             className={`min-h-11 rounded-full border px-3 py-1 text-[13px] sm:min-h-8 ${kind === k.id ? "border-ink bg-ink text-paper" : "border-rule bg-sheet text-graphite hover:text-ink"}`}>{k.many}</button>))}
       </div>
 
-      <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
-
-      {data === null && !error ? <div aria-busy className="mt-8 space-y-4">{[1, 2, 3].map((i) => <div key={i} className="h-14 rounded bg-sheet" />)}</div> : null}
+      {failed ? <div className="mt-6"><LoadError message={failed} retry={load} /></div> : null}
+      {data === null && !failed ? <div aria-busy className="mt-8 space-y-4">{[1, 2, 3].map((i) => <div key={i} className="h-14 rounded bg-sheet" />)}</div> : null}
 
       {data && data.memories.length === 0 ? (
         <div className="mt-10 border-y border-rule py-10 text-center">
@@ -101,12 +104,16 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
       <div className="mt-6 space-y-10">
         {groups.map((g) => {
           const e = entity(g.id);
+          const own = g.items.filter((m) => m.writable).map((m) => m.id), on = own.filter((id) => selected.has(id)).length;
           return (
             <section key={g.id} aria-labelledby={`g-${g.id}`}>
-              <div className="flex items-baseline justify-between gap-3">
-                <h2 id={`g-${g.id}`} className="text-[17px] font-semibold">
+              <div className={`flex justify-between gap-3 ${selecting ? "items-center" : "items-baseline"}`}>
+                {selecting && own.length ? <label className="-my-2 flex min-h-11 flex-1 cursor-pointer items-center gap-3 pl-[17px]">
+                  <input type="checkbox" checked={on === own.length} ref={(el) => { if (el) el.indeterminate = on > 0 && on < own.length; }} onChange={() => pick(own, on < own.length)}
+                    aria-label={`Select all ${g.me ? "about you" : `about ${g.label}`}`} className="h-5 w-5 accent-[var(--color-iris)]" />
+                  <span id={`g-${g.id}`} role="heading" aria-level={2} className="text-[17px] font-semibold">{g.label}</span></label> : <h2 id={`g-${g.id}`} className="text-[17px] font-semibold">
                   {e && !g.me && !about ? <button className="inline-flex min-h-11 min-w-11 items-center hover:text-iris lg:min-h-0 lg:min-w-0" onClick={() => set("about", g.id)}>{g.label}</button> : g.label}
-                </h2>
+                </h2>}
                 <span className="text-[13px] text-graphite">{e && !g.me ? `${TYPE[e.type] ?? e.type}, ` : ""}{g.items.length} {g.items.length === 1 ? "item" : "items"}</span>
               </div>
               <ul className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">
@@ -114,7 +121,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                   <li key={m.id}>
                     {selecting ? (
                       <label className={`grid w-full grid-cols-[24px_1fr] gap-3 px-4 py-4 sm:grid-cols-[24px_116px_1fr] sm:gap-4 ${m.writable ? "cursor-pointer hover:bg-paper/60" : "opacity-60"}`}>
-                        <input type="checkbox" checked={selected.has(m.id)} disabled={!m.writable} onChange={() => toggle(m.id)}
+                        <input type="checkbox" checked={selected.has(m.id)} disabled={!m.writable} onChange={() => pick([m.id], !selected.has(m.id))}
                           aria-label={`Select: ${m.text}`} className="mt-1 h-5 w-5 accent-[var(--color-iris)]" />
                         <span className="hidden pt-1 sm:block"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
                         <span><span className="font-serif text-[17px] leading-snug">{m.text}</span>
@@ -139,68 +146,58 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
         })}
       </div>
 
-      {selecting && data ? <BulkBar me={me} entities={data.entities} ids={[...selected]}
+      {selecting && data ? <DockBar><SelectBar entities={data.entities} ids={[...selected]}
         all={data.memories.filter((m) => m.writable).map((m) => m.id)} onSelect={(ids) => setSelected(new Set(ids))}
-        onDone={(msg) => { setNotice(msg); stopSelecting(); load(); onChange(); }} onError={setError} /> : null}
+        onMove={() => setMoving([...selected])} onDone={(msg) => { setNotice(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
 
-      <Editor me={me} item={editing} entities={data?.entities ?? []} defaultAbout={about} onClose={() => setEditing(null)} onDone={done} />
+      <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} onClose={() => setEditing(null)} onDone={done} onMove={(id) => setMoving([id])} />
+      <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => { setEditing(null); stopSelecting(); }} />
     </div>
   );
 }
 
-/** The bar under a selection: move the selected items to a space, or file them under a person or project too. */
-function BulkBar({ me, entities, ids, all, onSelect, onDone, onError }: { me: Me; entities: EntityItem[]; ids: string[]; all: string[];
-  onSelect: (ids: string[]) => void; onDone: (msg: string) => void; onError: (msg: string) => void }) {
-  const [to, setTo] = useState("");
+/** The bar for a selection, above the bottom bar: move them, or file them under a person or project too. */
+function SelectBar({ entities, ids, all, onSelect, onMove, onDone }: { entities: EntityItem[]; ids: string[]; all: string[];
+  onSelect: (ids: string[]) => void; onMove: () => void; onDone: (msg: string) => void }) {
+  const { setError } = useMessages();
+  const [more, setMore] = useState(false);
   const [tag, setTag] = useState("");
   const [busy, setBusy] = useState(false);
   const n = ids.length;
-  const run = async (body: { move_to?: string; add_about?: string[] }, what: string) => {
-    onError(""); setBusy(true);
+  const file = async () => {
+    const e = entities.find((x) => x.id === tag);
+    if (!e || !n) return;
+    setError(""); setBusy(true);
     try {
-      const r = await api.bulk({ ids, ...body });
-      const parts = [
-        r.moved.done ? `Moved ${r.moved.done} to ${spaceName(body.move_to ?? "")}.` : "",
-        r.moved.proposed ? `${r.moved.proposed} ${r.moved.proposed === 1 ? "waits" : "wait"} for review in Review, because other people would start or stop seeing ${r.moved.proposed === 1 ? "it" : "them"}.` : "",
-        r.retagged ? `Filed ${r.retagged} under ${what}.` : "",
-        r.skipped.count ? `${r.skipped.count} left as ${r.skipped.count === 1 ? "it was" : "they were"}.` : "",
-        ...(r.skipped.reasons ?? []),
-      ].filter(Boolean);
-      onDone(parts.join(" ") || "Nothing needed changing.");
-    } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
+      const r = await api.bulk({ ids, add_about: [tag] });
+      onDone([r.retagged ? `Filed ${plural(r.retagged, "memory", "memories")} under ${e.label}.` : `Already under ${e.label}.`,
+        ...(r.skipped.count ? [`${r.skipped.count} left as ${r.skipped.count === 1 ? "it was" : "they were"}.`] : []), ...(r.skipped.reasons ?? [])].join(" "));
+    } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
   };
-  const field = "min-h-11 rounded-md border border-rule bg-sheet px-3 py-1 text-ink sm:min-h-9";
   return (
-    <div role="region" aria-label="Selected items" className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 mt-6 rounded-md border border-rule bg-sheet p-4 shadow-lg lg:bottom-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium" aria-live="polite">{n === 0 ? "Select items to move or tag" : `${n} selected`}</p>
-        <span className="flex gap-2">
-          <Button variant="plain" className="min-w-11" onClick={() => onSelect(all)}>Select all {all.length}</Button>
-          {n ? <Button variant="plain" className="min-w-11 text-graphite" onClick={() => onSelect([])}>Clear</Button> : null}
-        </span>
+    <div role="region" aria-label="Selected memories" className="border-t border-rule bg-sheet px-4 py-2 shadow-lg sm:rounded-t-lg sm:border-x lg:mb-4 lg:rounded-lg lg:border">
+      {more ? (
+        <div id="select-more" className="mb-2 border-b border-rule pb-3 pt-1">
+          <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void file(); }}>
+            <label className="min-w-0 flex-1 text-sm font-medium">File under a person or project
+              <select value={tag} onChange={(e) => setTag(e.target.value)} className={`mt-1 font-normal ${inputCls}`}>
+                <option value="">Choose…</option>{entities.filter((e) => e.type !== "you").map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
+              </select></label>
+            <Button type="submit" disabled={!n || !tag || busy}>File</Button>
+          </form>
+        </div>) : null}
+      <div className="flex items-center gap-2">
+        <p className="mr-auto text-sm font-medium" aria-live="polite">{n ? `${n} selected` : "Tick what you want"}</p>
+        {n < all.length ? <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={() => onSelect(all)}>All {all.length}</Button>
+          : <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={() => onSelect([])}>Clear</Button>}
+        <Button aria-expanded={more} aria-controls="select-more" onClick={() => setMore(!more)}>More</Button>
+        <Button variant="primary" disabled={!n} onClick={onMove}>Move</Button>
       </div>
-      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (to) void run({ move_to: to }, ""); }}>
-          <label className="flex flex-col text-sm font-medium">Move to
-            <select value={to} onChange={(e) => setTo(e.target.value)} className={`mt-1 font-normal ${field}`}>
-              <option value="">Choose a space…</option>{me.spaces.filter((s) => s.writable).map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}
-            </select></label>
-          <Button type="submit" disabled={!n || !to || busy}>Move {n || ""}</Button>
-        </form>
-        <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); const e2 = entities.find((x) => x.id === tag); if (e2) void run({ add_about: [tag] }, e2.label); }}>
-          <label className="flex flex-col text-sm font-medium">Also about
-            <select value={tag} onChange={(e) => setTag(e.target.value)} className={`mt-1 max-w-[16rem] font-normal ${field}`}>
-              <option value="">Choose a person or project…</option>{entities.filter((e) => e.type !== "you").map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
-            </select></label>
-          <Button type="submit" disabled={!n || !tag || busy}>Tag {n || ""}</Button>
-        </form>
-      </div>
-      <p className="mt-2 text-[12px] text-graphite">Moves that let more people see something wait for review first.</p>
     </div>
   );
 }
 
-function Editor({ me, item, entities, defaultAbout, onClose, onDone }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; onClose: () => void; onDone: (msg: string) => void }) {
+function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; onClose: () => void; onDone: (msg: string) => void; onMove: (id: string) => void }) {
   const isNew = item === "new";
   const m = isNew ? null : item;
   const [text, setText] = useState("");
@@ -236,7 +233,7 @@ function Editor({ me, item, entities, defaultAbout, onClose, onDone }: { me: Me;
 
   return (
     <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={isNew ? "Add to your context" : "Edit"}
-      description={m ? `${spaceName(m.space)}, from ${m.from}, ${date(m.created_at)}` : "Your AI tools will see this in their next conversation."}>
+      description={m ? `From ${m.from}, ${date(m.created_at)}` : "Your AI tools will see this in their next conversation."}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (empty) { document.getElementById("ed-text")?.focus(); return; } if (!readOnly) void save(); }} className="flex flex-col gap-4">
         <div>
           <label htmlFor="ed-kind" className="text-sm font-medium">What kind of thing is it?</label>
@@ -256,6 +253,14 @@ function Editor({ me, item, entities, defaultAbout, onClose, onDone }: { me: Me;
             : "Write it so it makes sense on its own, e.g. \"Prefers aisle seats on short flights.\""}</p>
         </div>
         <About entities={entities} value={aboutIds} onChange={setAboutIds} readOnly={readOnly} />
+        {m && !readOnly ? (
+          <div className="flex items-center justify-between gap-3">
+            <p className="min-w-0 text-sm"><span className="font-medium">Where</span> <span className="ml-2 break-words">{spaceName(m.space)}</span></p>
+            <Button type="button" className="shrink-0" onClick={() => {
+              if (text.trim() !== m.text || kind !== m.kind || aboutIds.join() !== m.about.map((a) => a.id).join()) { setError("Save your changes first, then move it."); return; }
+              onMove(m.id);
+            }}>Move…</Button>
+          </div>) : null}
         {isNew ? (
           <div>
             <label htmlFor="ed-space" className="text-sm font-medium">Save to</label>

@@ -109,7 +109,7 @@ export const api = {
   lookAtMove: (ids: string[], offer = false) => call<MoveLook>("/move/preview", { method: "POST", body: { ids, offer } }),
   /** Moves at once, as the person who was shown who will see it; 409 when that changed meanwhile. */
   move: (b: { ids: string[]; move_to: string; seen: string; restore?: string[] }) => call<Moved>("/bulk", { method: "POST", body: { ...b, confirm: true } }),
-  bulk: (b: { ids: string[]; move_to?: string; add_about?: string[]; remove_about?: string[] }) => call<BulkResult>("/bulk", { method: "POST", body: b }),
+  bulk: (b: { ids: string[]; add_about?: string[]; remove_about?: string[] }) => call<BulkResult>("/bulk", { method: "POST", body: b }),
   context: (p: { q?: string; kind?: string; space?: string; about?: string } = {}) =>
     call<{ memories: MemoryItem[]; entities: EntityItem[] }>(`/context?${new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][])}`),
   graph: (space?: string) => call<GraphData>(`/graph${space ? `?space=${encodeURIComponent(space)}` : ""}`),

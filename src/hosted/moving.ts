@@ -39,7 +39,8 @@ export interface Destination {
   seen: string;
 }
 export interface Offer { ids: string[]; what: "subject" | "memories"; label: string; type: string; description: string | null; texts: string[]; ticked: boolean }
-export interface MoveLook { ids: string[]; memories: number; others: number; offers: Offer[]; spaces: Destination[] }
+/** `names`: the people and projects among them; `from`: the spaces they are in now. */
+export interface MoveLook { ids: string[]; memories: number; others: number; names: string[]; from: string[]; offers: Offer[]; spaces: Destination[] }
 
 const NAMES = 3, STAYS = 20, TEXTS = 50;
 const text = (r: AnyRecord) => ("text" in r ? r.text : "label" in r && r.label ? r.label : "a link");
@@ -121,7 +122,8 @@ export function lookAtMove(cf: CF, user: string, ids: string[], opts: { offer?: 
              rules: { in_force, wait, owners: people(owners).names, yours: owners.includes(user) }, tools_lose: [...lose].sort(), one_way, stays: stays.slice(0, STAYS),
              seen: createHash("sha256").update(JSON.stringify([user, to.id, [...after].sort(), invited, facts])).digest("base64url") };
   }).sort((a, b) => Number(a.path.startsWith("~")) - Number(b.path.startsWith("~")) || a.path.localeCompare(b.path));
-  return { ids: records.map((r) => r.id), memories: records.filter((r) => r.id.startsWith("mem_")).length, others: records.filter((r) => !r.id.startsWith("mem_")).length, offers, spaces };
+  return { ids: records.map((r) => r.id), memories: records.filter((r) => r.id.startsWith("mem_")).length, others: records.filter((r) => !r.id.startsWith("mem_")).length,
+           names: records.filter((r) => r.id.startsWith("ent_")).map((r) => (r as Entity).label), from: [...new Set(records.map((r) => access.path(r.space)))].sort(), offers, spaces };
 }
 
 /** One way back: what to send to POST /bulk to undo a move. `restore`: rules that were in force before it. */

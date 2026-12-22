@@ -200,10 +200,10 @@ test("change what a tool can use: at once, restricted spaces apart, and never by
 
 test("a new space: one tap lets Claude use it", async ({ app, world }) => {
   const call = await connect(app, world.base);
-  await app.goto(`${world.base}/app/spaces`);
+  await app.goto(`${world.base}/app/share`);
   await app.getByLabel("Name", { exact: true }).fill("family");
-  await app.getByRole("button", { name: "Create space" }).click();
-  await expect(app.getByText("Created family. Only you are in it so far.")).toBeVisible();
+  await app.getByRole("button", { name: "Create family" }).click();
+  await expect(app.getByText("family is ready.")).toBeVisible();
   expect(await call("remember", { memories: [{ kind: "fact", text: "The boiler was serviced in May.", space: "family" }] })).toContain("forbidden_space");   // not by itself
   await app.getByRole("button", { name: "Let Claude use family" }).click();
   await expect(app.getByText("Claude can use family now.")).toBeVisible();
@@ -216,27 +216,25 @@ test("a new space: one tap lets Claude use it", async ({ app, world }) => {
   expect(world.hosted.provider.listConnections("sarah")[0]).toMatchObject({ granted: ["~"], default_write_space: "~" });
 });
 
-test("on a space's page the offer is one quiet line, and stays away once put away", async ({ world, browser }) => {
+test("on a space's page the offer is one row, and stays away once put away", async ({ world, browser }) => {
   createSharedSpace(world.cf, { path: "novapay/engineering", owner: "sarah" }); createSharedSpace(world.cf, { path: "novapay/sales", owner: "sarah" });
   createSharedSpace(world.cf, { path: "novapay/board", owner: "sarah", restricted: true });
   addMember(world.cf, "novapay", "rob", "reader");
   const page = await (await browser.newContext()).newPage();
   await signIn(page, world.base, "rob"); await connect(page, world.base);
-  const line = page.getByText("None of your AI tools use this space."), give = page.getByRole("button", { name: "Let Claude use novapay" });
+  const line = page.getByText("Let your AI tools use it"), give = page.getByRole("button", { name: "Let Claude use novapay" });
   await page.goto(`${world.base}/app/spaces/novapay`);
   await expect(page.getByRole("heading", { name: "novapay", exact: true })).toBeVisible();
-  await expect(line).toBeVisible(); await expect(give).toHaveCount(0);
-  await page.getByRole("button", { name: "Choose" }).click();
-  await expect(give).toBeFocused();
+  await expect(line).toBeVisible(); await expect(give).toBeVisible();
   await expect(page.getByText("The 2 spaces inside it are included. Rules other people write there come along.")).toBeVisible();
   await page.goto(`${world.base}/app/spaces/novapay/sales`);
   await page.getByRole("button", { name: "Don't show this again" }).click();
   await expect(line).toHaveCount(0);
-  await page.reload(); await expect(page.getByRole("heading", { name: "novapay/sales", exact: true })).toBeVisible(); await page.waitForLoadState("networkidle");
+  await page.reload(); await expect(page.getByRole("heading", { name: "sales", exact: true })).toBeVisible(); await page.waitForLoadState("networkidle");
   await expect(line).toHaveCount(0);
   // A link to it still opens it, for this space as well.
   await page.goto("about:blank"); await page.goto(`${world.base}/app/spaces/novapay/sales#let-tools`);
-  await expect(page.getByRole("button", { name: "Let Claude use novapay/sales" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Let Claude use sales" })).toBeFocused();
   await page.context().close();
 });
 

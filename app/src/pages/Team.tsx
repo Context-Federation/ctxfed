@@ -39,7 +39,7 @@ export function Team() {
         <p className="text-[24px] font-semibold">You're on {t.owner}'s team</p>
         <p className="mt-2 text-sm text-graphite">Their Team plan covers you: Team limits, the assistant, and work use. If they remove you, you keep everything you saved, on the Free plan.</p>
       </section>
-      <p className="mt-6 text-sm text-graphite">Want to share context with them? Create a shared space on <Link className="text-iris underline" to="/spaces">Spaces</Link> and invite them there. A team pays for people; spaces decide who sees what.</p>
+      <p className="mt-6 text-sm text-graphite">Want to share context with them? <Link className="text-iris underline" to="/share">Create a shared space</Link> and invite them there. A team pays for people; spaces decide who sees what.</p>
     </div>
   );
 

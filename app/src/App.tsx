@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import { api, type ApiError, type Me } from "./api";
 import { Layout } from "./components/Layout";
 import { MessagesProvider } from "./components/Messages";
@@ -16,7 +16,7 @@ import { Connections } from "./pages/Connections";
 import { Settings } from "./pages/Settings";
 import { Spaces } from "./pages/Spaces";
 import { SpaceOverviewPage } from "./pages/SpaceOverview";
-import { CompanySetup } from "./pages/CompanySetup";
+import { Share } from "./pages/Share";
 import { Admin } from "./pages/Admin";
 import { SkillPage, SkillReviewPage, Skills } from "./pages/Skills";
 import { Knowledge } from "./pages/Knowledge";
@@ -53,7 +53,8 @@ export function App() {
           <Route path="/skills/:id/versions/:version" element={<SkillReviewPage onChange={refresh} />} />
           <Route path="/connections" element={<Connections me={me} onChange={refresh} />} />
           <Route path="/spaces" element={<Spaces onChange={refresh} />} />
-          <Route path="/setup/company" element={<CompanySetup me={me} onChange={refresh} />} />
+          <Route path="/share" element={<Share me={me} onChange={refresh} />} />
+          <Route path="/setup/company" element={<Navigate to="/share" replace />} />
           {/* A space path can have slashes (novapay/engineering): the rest of the URL is the path. */}
           <Route path="/spaces/*" element={<SpaceOverviewPage me={me} onChange={refresh} />} />
           <Route path="/settings" element={<Settings me={me} onChange={refresh} />} />

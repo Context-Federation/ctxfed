@@ -167,14 +167,14 @@ test("no shared space yet: name one in the sheet, and the memory goes there", as
   await page.getByText("The spare key is with the neighbour.").click();
   await page.getByRole("button", { name: "Move…" }).click();
   await expect(page.getByRole("radio", { name: "New shared space" })).toBeChecked();
-  await page.getByRole("dialog").getByLabel("Name").fill("Our Family");
-  await page.getByRole("button", { name: "Create our-family" }).click();
+  await page.getByRole("dialog").getByLabel("Name", { exact: true }).fill("Our Family");
+  await page.getByRole("button", { name: "Create Our Family" }).click();
   // Made, chosen, and nothing moved yet: that takes its own click, after reading what it means.
-  await expect(page.getByRole("radio", { name: "our-family" })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Our Family" })).toBeChecked();
   await expect(facts(page)).toContainText("Nobody else is in it yet.");
   expect(spaceOf(world, id)).not.toBe("our-family");
-  await page.getByRole("button", { name: "Move this memory to our-family" }).click();
-  await expect(message(page)).toContainText("1 memory is now in our-family.");
+  await page.getByRole("button", { name: "Move this memory to Our Family" }).click();
+  await expect(message(page)).toContainText("1 memory is now in Our Family.");
   expect(spaceOf(world, id)).toBe("our-family");
 });
 

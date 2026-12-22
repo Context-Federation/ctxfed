@@ -46,14 +46,18 @@ export function Sheet({ open, onOpenChange, title, description, footer, children
   );
 }
 
+/** Opened by a `trigger`, or from elsewhere (a menu that is gone by then) with `open`: closing gives the focus back to `from`. */
+type Opened = { trigger: ReactNode; open?: undefined; onOpenChange?: undefined; from?: undefined } | { trigger?: undefined; open: boolean; onOpenChange: (v: boolean) => void; from?: HTMLElement | null };
+const backTo = (o: Opened) => (o.trigger ? undefined : (e: Event) => { e.preventDefault(); giveBack(o.from ?? null); });
+
 /** Asks before something that can't be undone. The confirm button names the action. */
-export function Confirm({ trigger, title, body, action, onConfirm }: { trigger: ReactNode; title: string; body: ReactNode; action: string; onConfirm: () => void }) {
+export function Confirm({ title, body, action, onConfirm, ...o }: Opened & { title: string; body: ReactNode; action: string; onConfirm: () => void }) {
   return (
-    <AlertDialog.Root>
-      <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>
+    <AlertDialog.Root {...(o.trigger ? {} : { open: o.open, onOpenChange: o.onOpenChange })}>
+      {o.trigger ? <AlertDialog.Trigger asChild>{o.trigger}</AlertDialog.Trigger> : null}
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-ink/30" />
-        <AlertDialog.Content className="fixed z-[70] left-1/2 top-1/2 w-[min(92vw,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-sheet p-6 shadow-xl">
+        <AlertDialog.Content onCloseAutoFocus={backTo(o as Opened)} className="fixed z-[70] left-1/2 top-1/2 w-[min(92vw,420px)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-sheet p-6 shadow-xl">
           <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
           <AlertDialog.Description asChild><div className="mt-2 text-sm text-graphite">{body}</div></AlertDialog.Description>
           <div className="mt-5 flex justify-end gap-2">
@@ -147,16 +151,16 @@ export function Section({ id, title, description, children }: { id?: string; tit
 export const inputCls = "w-full rounded-md border border-rule bg-sheet px-3 py-2 min-h-11 sm:min-h-0";
 
 /** For the most destructive actions: the confirm button only works after typing the exact name. */
-export function TypedConfirm({ trigger, title, body, word, action, onConfirm }: { trigger: ReactNode; title: string; body: ReactNode; word: string; action: string; onConfirm: () => void }) {
+export function TypedConfirm({ title, body, word, action, onConfirm, ...o }: Opened & { title: string; body: ReactNode; word: string; action: string; onConfirm: () => void }) {
   const [typed, setTyped] = useState("");
   const [tried, setTried] = useState(false);
   const ok = typed.trim() === word;
   return (
-    <AlertDialog.Root onOpenChange={(o) => { if (!o) { setTyped(""); setTried(false); } }}>
-      <AlertDialog.Trigger asChild>{trigger}</AlertDialog.Trigger>
+    <AlertDialog.Root {...(o.trigger ? {} : { open: o.open })} onOpenChange={(v) => { if (!v) { setTyped(""); setTried(false); } o.onOpenChange?.(v); }}>
+      {o.trigger ? <AlertDialog.Trigger asChild>{o.trigger}</AlertDialog.Trigger> : null}
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-ink/30" />
-        <AlertDialog.Content className="fixed z-[70] left-1/2 top-1/2 w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-sheet p-6 shadow-xl">
+        <AlertDialog.Content onCloseAutoFocus={backTo(o as Opened)} className="fixed z-[70] left-1/2 top-1/2 w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-sheet p-6 shadow-xl">
           <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
           <AlertDialog.Description asChild><div className="mt-2 text-sm text-graphite">{body}</div></AlertDialog.Description>
           <label htmlFor="typed-confirm" className="mt-4 block text-sm font-medium">Type <span className="font-mono">{word}</span> to confirm</label>

@@ -153,7 +153,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
         all={data.memories.filter((m) => m.writable).map((m) => m.id)} onAll={(ids) => pick(ids, true)} onClear={() => setSelected(new Set())}
         onMove={() => setMoving([...selected])} onDone={(msg) => { setNotice(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
 
-      <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} onClose={() => setEditing(null)} onDone={done} onMove={(id) => setMoving([id])} />
+      <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} defaultSpace={params.get("add") && me.spaces.some((s) => s.path === space && s.writable) ? space : "~"} onClose={() => setEditing(null)} onDone={done} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => { setEditing(null); stopSelecting(); }} />
     </div>
   );
@@ -202,12 +202,13 @@ function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { ent
   );
 }
 
-function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; onClose: () => void; onDone: (msg: string, id?: string) => void; onMove: (id: string) => void }) {
+function Editor({ me, item, entities, defaultAbout, defaultSpace, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; defaultSpace: string; onClose: () => void; onDone: (msg: string, id?: string) => void; onMove: (id: string) => void }) {
   const isNew = item === "new";
   const m = isNew ? null : item;
   const [text, setText] = useState("");
   const [kind, setKind] = useState<Kind>("preference");
   const [space, setSpace] = useState("~");
+  const others = space.startsWith("~") ? "" : me.spaces.find((s) => s.path === space)?.name ?? space;     // seen by the people there, so the panel says so at the top
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
@@ -218,7 +219,7 @@ function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: {
   useEffect(() => {
     let draft: { text?: string; kind?: Kind } = {};
     if (isNew) { try { draft = JSON.parse(localStorage.getItem(DRAFT) ?? "{}"); } catch { /* no draft */ } }
-    setText(m?.text ?? draft.text ?? ""); setKind(m?.kind ?? draft.kind ?? "preference"); setSpace(m?.space ?? "~"); setError(""); setTouched(false);
+    setText(m?.text ?? draft.text ?? ""); setKind(m?.kind ?? draft.kind ?? "preference"); setSpace(m?.space ?? defaultSpace); setError(""); setTouched(false);
     setAboutIds(m ? m.about.map((a) => a.id) : defaultAbout ? [defaultAbout] : []); setSplitting(null); setHistory(null);
   }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new entry survives closing the panel or reloading, until it's added.
@@ -237,8 +238,8 @@ function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: {
   const hint = KINDS.find((k) => k.id === kind)?.hint;
 
   return (
-    <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={isNew ? "Add to your context" : "Edit"}
-      description={m ? `From ${m.from}, ${date(m.created_at)}` : "Your AI tools will see this in their next conversation."}>
+    <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={!isNew ? "Edit" : others ? `Add to ${others}` : "Add to your context"}
+      description={m ? `From ${m.from}, ${date(m.created_at)}` : others ? `Everyone in ${others} and their AI tools can see this.` : "Your AI tools will see this in their next conversation."}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (empty) { document.getElementById("ed-text")?.focus(); return; } if (!readOnly) void save(); }} className="flex flex-col gap-4">
         <div>
           <label htmlFor="ed-kind" className="text-sm font-medium">What kind of thing is it?</label>

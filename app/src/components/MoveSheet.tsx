@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type ApiError, type Moved, type MoveLook, type MoveSpace, type MoveThing, type MoveUndo, type NotMoved, type People, type Stay } from "../api";
 import { announceChange, useMessages, type Message } from "./Messages";
-import { Button, inputCls, list, LoadError, Notice, plural, Sheet, spaceName } from "./ui";
+import { type Named, type NameError, nameError, shortOf, SpaceName, takenError } from "./SpaceName";
+import { Button, list, LoadError, Notice, plural, Sheet, spaceName } from "./ui";
 
 /** "Rob Diaz", "Rob Diaz and Mia Park", "Rob Diaz, Mia Park and 3 others". */
 const who = (p: People) => list(p.count > 3 ? [...p.names.slice(0, 2), plural(p.count - 2, "other")] : p.names);
@@ -18,7 +19,7 @@ function Who({ p }: { p: People }) {
 const things = (memories: number, names: string[]) =>
   list([...(memories || !names.length ? [plural(memories, "memory", "memories")] : []), ...(names.length > 2 ? [`${names.length} people or projects`] : names)]);
 /** A space by name in a sentence. */
-const place = (path: string) => (path === "~" ? "your own space" : spaceName(path));
+const place = (s: { path: string; name?: string }) => (s.path === "~" ? "your own space" : s.path.startsWith("~") ? spaceName(s.path) : s.name ?? s.path);
 const quote = (t: string) => `"${t.length > 60 ? `${t.slice(0, 57).trimEnd()}…` : t}"`;
 /** What stays behind, by name: one or two of them, or a few and how many more. */
 const staying = (n: number, stays: Stay[]) => list([...stays.slice(0, 2).map((s) => quote(s.text)), ...(n > 2 ? [`${n - 2} more`] : [])]);
@@ -38,19 +39,19 @@ function facts(s: MoveSpace, along: string[]): ReactNode[] {
   if (s.path.startsWith("~")) out.push(`Only you will see ${it}.`);
   else if (!s.sees.count) out.push(`Nobody else is in it yet.${invited(`see ${it} `)}`);
   else if (!s.more.count) out.push(s.fewer.count ? <><Who p={s.sees} /> already {s.sees.count === 1 ? "sees" : "see"} {it}.{invited(`see ${it} `)}</> : `The same people see ${it} as now.${invited(`see ${it} `)}`);
-  else out.push(<><Who p={s.more} /> will see {it}.{s.more.count < s.sees.count ? ` The others in ${s.path} see ${it} already.` : ""}{invited("too, ")}</>);
+  else out.push(<><Who p={s.more} /> will see {it}.{s.more.count < s.sees.count ? ` The others in ${s.name} see ${it} already.` : ""}{invited("too, ")}</>);
 
   const { in_force, wait, owners, yours } = s.rules, some = (n: number) => (one ? "This is a rule" : n === s.memories ? "These are rules" : n === 1 ? "1 of these is a rule" : `${n} of these are rules`);
-  if (in_force) out.push(`${some(in_force)}. You own ${s.path}, so ${s.sees.count || s.invited ? "everyone's AI tools" : "AI tools working in it"} will follow ${in_force === 1 ? "it" : "them"}.`);
+  if (in_force) out.push(`${some(in_force)}. You own ${s.name}, so ${s.sees.count || s.invited ? "everyone's AI tools" : "AI tools working in it"} will follow ${in_force === 1 ? "it" : "them"}.`);
   if (wait && yours) out.push(`${in_force ? `Another ${wait === 1 ? "rule" : `${wait} rules`}` : one ? "This rule" : plural(wait, "rule")} still ${wait === 1 ? "waits" : "wait"} for you to confirm ${wait === 1 ? "it" : "them"} in Review.`);
-  if (wait && !yours) out.push(`${some(wait)}. ${wait === 1 ? "It goes" : "They go"} to ${owners.length && owners.length <= 3 ? list(owners, "or") : "an owner"} to accept first. After that, only an owner of ${s.path} can take ${wait === 1 ? "it" : "them"} back. ${wait === 1 ? "If they say no, it is deleted" : "Any they turn down is deleted"}, for you too.`);
+  if (wait && !yours) out.push(`${some(wait)}. ${wait === 1 ? "It goes" : "They go"} to ${owners.length && owners.length <= 3 ? list(owners, "or") : "an owner"} to accept first. After that, only an owner of ${s.name} can take ${wait === 1 ? "it" : "them"} back. ${wait === 1 ? "If they say no, it is deleted" : "Any they turn down is deleted"}, for you too.`);
 
   if (s.writers.count) {
     const names = s.fewer.names.filter((n) => !s.writers.names.includes(n)), rest = { count: s.fewer.count - s.writers.count, names };
     out.push(<><Who p={s.writers} />, who wrote {one ? "it" : "some of these"}, will stop seeing {it}{rest.count ? <>, and so will <Who p={rest} /></> : null}.</>);
   } else if (s.fewer.count) out.push(<><Who p={s.fewer} /> will stop seeing {it}.</>);
-  if (s.tools_lose.length) out.push(`${list(s.tools_lose)} will stop seeing ${it}${s.path.startsWith("~") ? "" : ` until you let ${s.tools_lose.length === 1 ? "it" : "them"} use ${s.path}`}.`);
-  if (s.one_way) out.push(`You can't take ${one ? "it" : s.one_way === s.moves ? "them" : `${s.one_way} of them`} back out yourself: only an owner of ${s.path} can.`);
+  if (s.tools_lose.length) out.push(`${list(s.tools_lose)} will stop seeing ${it}${s.path.startsWith("~") ? "" : ` until you let ${s.tools_lose.length === 1 ? "it" : "them"} use ${s.name}`}.`);
+  if (s.one_way) out.push(`You can't take ${one ? "it" : s.one_way === s.moves ? "them" : `${s.one_way} of them`} back out yourself: only an owner of ${s.name} can.`);
   if (along.length) out.push(`${along.length > 3 ? `${along.length} people or projects` : list(along)} ${along.length === 1 ? "moves" : "move"} too.`);
   if (s.memories_here) out.push(`${s.memories_here} ${s.memories_here === 1 ? "is" : "are"} already there.`);
   if (s.stay) out.push(`${staying(s.stay, s.stays)} ${s.stay === 1 ? "stays" : "stay"} behind. ${reasons(s.stays)}`);
@@ -61,8 +62,8 @@ function facts(s: MoveSpace, along: string[]): ReactNode[] {
 function news(was: MoveSpace, now: MoveSpace | undefined): string {
   const names = (a: People, b: People) => a.names.filter((n) => !b.names.includes(n));
   const joined = now ? names(now.sees, was.sees) : [], left = now ? names(was.sees, now.sees) : [], since = "since you looked, so nothing was moved.";
-  return joined.length ? `${list(joined)} joined ${was.path} ${since} Move now?` : now && now.invited > was.invited ? `Someone was invited to ${was.path} ${since} Move now?`
-    : left.length ? `${list(left)} left ${was.path} ${since} Move now?` : `What you are moving changed ${since} Read it again before you move it.`;
+  return joined.length ? `${list(joined)} joined ${was.name} ${since} Move now?` : now && now.invited > was.invited ? `Someone was invited to ${was.name} ${since} Move now?`
+    : left.length ? `${list(left)} left ${was.name} ${since} Move now?` : `What you are moving changed ${since} Read it again before you move it.`;
 }
 
 const box = "mt-1 h-5 w-5 shrink-0 accent-[var(--color-iris)]";
@@ -80,7 +81,8 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
   const [offers, setOffers] = useState<MoveLook["offers"]>([]);
   const [ticked, setTicked] = useState<boolean[]>([]);
   const [chosen, setChosen] = useState("");
-  const [name, setName] = useState("");
+  const [name, setName] = useState<Named>({ name: "", slug: null });
+  const [badName, setBadName] = useState<NameError | null>(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [failed, setFailed] = useState("");
@@ -102,7 +104,7 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
     } catch (e) { if (n === latest.current) setFailed((e as Error).message); }
   };
   const key = ids?.join(",");
-  useEffect(() => { latest.current++; if (!ids) return; setLook(null); setOffers([]); setChosen(""); setName(""); setReading(false); setError(""); setBusy(false); void read(ids, true); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { latest.current++; if (!ids) return; setLook(null); setOffers([]); setChosen(""); setName({ name: "", slug: null }); setBadName(null); setReading(false); setError(""); setBusy(false); void read(ids, true); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   // Asked to read it again: the words are in view, not somewhere above the button.
   useEffect(() => { if (reading && error.includes("Read it again")) document.getElementById("mv-read")?.scrollIntoView({ block: "start" }); }, [reading, error]);
 
@@ -120,15 +122,19 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
   const moving = !dest ? "" : dest.moves === total ? what : things(dest.memories, ownGoing);
   // Longer notes, a project's details, where something came from: what the lists of the app don't show.
   const more = look?.items.some((x) => x.saved.length || (x.what === "memory" && x.detail)) ?? false;
-  const badName = !/^[a-z0-9][a-z0-9-]{0,39}$/.test(name);
 
   const move = async () => {
     if (!look || busy) return;
     if (chosen === NEW) {
-      if (badName) { setError(name ? "Use letters, digits and dashes in the name." : "Give the new space a name first."); document.getElementById("mv-new")?.focus(); return; }
-      setBusy(true); setError("");
-      try { await api.post("/spaces", { name }); announceChange(); await read(look.ids, false, name); document.querySelector<HTMLInputElement>("input[name=move-to]:checked")?.focus(); }
-      catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      const wrong = nameError(name);
+      setBadName(wrong); setError("");
+      if (wrong) return;
+      setBusy(true);
+      try { const r = await api.post<{ path: string }>("/spaces", { name: name.name, slug: shortOf(name) }); announceChange(); await read(look.ids, false, r.path); document.querySelector<HTMLInputElement>("input[name=move-to]:checked")?.focus(); }
+      catch (e) {
+        const taken = takenError((e as ApiError).data, shortOf(name));
+        if (taken) { setName({ ...name, slug: taken.free }); setBadName(taken.error); } else setError((e as Error).message);
+      } finally { setBusy(false); }
       return;
     }
     if (!dest) { setError("Choose where to first."); document.querySelector<HTMLInputElement>("input[name=move-to]:not(:disabled)")?.focus(); return; }
@@ -138,7 +144,7 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
       onClose(); say(result(r, dest, say)); announceChange(); onMoved?.();
     } catch (e) {
       const { status, message, data } = e as ApiError, reason = status === 409 ? (data as NotMoved).reason : undefined;
-      if (reason === "already") { onClose(); say({ text: dest.path.startsWith("~") ? "Moved. Only you can see it now." : `Moved to ${dest.path}.`, keep: true }); announceChange(); onMoved?.(); return; }
+      if (reason === "already") { onClose(); say({ text: dest.path.startsWith("~") ? "Moved. Only you can see it now." : `Moved to ${dest.name}.`, keep: true }); announceChange(); onMoved?.(); return; }
       if (!reason) { setError(message); return; }
       const now = await read(look.ids, false, dest.path), said = reason === "changed" ? news(dest, now?.spaces.find((s) => s.path === dest.path)) : message;
       setError(said);
@@ -146,9 +152,9 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
     } finally { setBusy(false); }
   };
 
-  const from = look?.from ?? [], itNow = what === "this memory" ? "it" : "them";
-  const now = from.every((f) => f.path === "~") ? `Only you can see ${itNow} now.` : from.length > 1 ? `Now in ${list(from.map((f) => place(f.path)))}.`
-    : `Now in ${spaceName(from[0].path)}${from[0].path.startsWith("~") ? "" : from[0].others ? `, where ${plural(from[0].others, "other")} ${from[0].others === 1 ? "sees" : "see"} ${itNow}` : ", where nobody else is yet"}.`;
+  const from = (look?.from ?? []).map((f) => ({ ...f, name: look!.spaces.find((s) => s.path === f.path)?.name })), itNow = what === "this memory" ? "it" : "them";
+  const now = from.every((f) => f.path === "~") ? `Only you can see ${itNow} now.` : from.length > 1 ? `Now in ${list(from.map(place))}.`
+    : `Now in ${from[0].path === "~" ? spaceName("~") : place(from[0])}${from[0].path.startsWith("~") ? "" : from[0].others ? `, where ${plural(from[0].others, "other")} ${from[0].others === 1 ? "sees" : "see"} ${itNow}` : ", where nobody else is yet"}.`;
   const said = dest ? facts(dest, going.filter((x) => offered.has(x.id)).map((x) => x.text)) : [];
   return (
     // While it moves, closing would look like cancelling: the sheet stays until there is an answer.
@@ -158,15 +164,15 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
           : chosen === NEW ? <p className="mb-3 text-sm">You'll own it, and nobody else sees it until you invite them.</p> : null}</div>
         {error ? <div className="mb-3"><Notice tone="error">{error}</Notice></div> : null}
         <Button variant="primary" className="w-full" aria-busy={busy} onClick={() => void move()}>{busy ? (chosen === NEW ? "Creating…" : "Moving…")
-          : dest ? `Move ${moving} to ${place(dest.path)}` : chosen === NEW ? `Create ${badName ? "the space" : name}` : "Move"}</Button></> : undefined}>
+          : dest ? `Move ${moving} to ${place(dest)}` : chosen === NEW ? `Create ${name.name.trim() || "the space"}` : "Move"}</Button></> : undefined}>
       {failed ? <LoadError message={failed} retry={() => void read(look?.ids ?? ids, !look)} /> : null}
       {!look && !failed ? <div aria-busy aria-label="Looking at your spaces" className="space-y-3">{[1, 2].map((i) => <div key={i} className="h-16 rounded-md bg-paper" />)}</div> : null}
       {look ? <div className="space-y-5">
-        {nowhere ? <Notice>{spaces.every((s) => s.here === total) ? `Already in ${to}.` : `You can't move ${itNow}. ${reasons(spaces.flatMap((s) => s.stays))}`}</Notice>
+        {nowhere ? <Notice>{spaces.every((s) => s.here === total) ? `Already in ${spaces[0].name}.` : `You can't move ${itNow}. ${reasons(spaces.flatMap((s) => s.stays))}`}</Notice>
         : to ? null : (
           <fieldset>
             <legend className="text-sm font-medium">Where to?</legend>
-            <ul className="mt-2 divide-y divide-rule overflow-hidden rounded-md border border-rule">{[...spaces.map((s) => ({ path: s.path, label: spaceName(s.path), note: s.moves ? inIt(s) : s.stays[0]?.why ?? "", off: !s.moves })),
+            <ul className="mt-2 divide-y divide-rule overflow-hidden rounded-md border border-rule">{[...spaces.map((s) => ({ path: s.path, label: s.path.startsWith("~") ? spaceName(s.path) : s.name, note: s.moves ? inIt(s) : s.stays[0]?.why ?? "", off: !s.moves })),
               { path: NEW, label: "New shared space", note: "For a family, a team or a club", off: false }].map((s, i) => {
               const on = s.path === chosen;
               return (
@@ -179,9 +185,7 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
                     </span>
                   </label>
                   {on && s.path === NEW ? <div className="px-4 pb-3 pl-12">
-                    <label htmlFor="mv-new" className="text-sm font-medium">Name</label>
-                    <input id="mv-new" value={name} maxLength={40} autoComplete="off" autoCapitalize="none" placeholder="e.g. family" onChange={(e) => { setName(e.target.value.toLowerCase().replace(/\s+/g, "-")); setError(""); }}
-                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void move(); } }} className={`mt-1 ${inputCls}`} /></div> : null}
+                    <SpaceName id="mv-new" value={name} onChange={(v) => { setName(v); setBadName(null); setError(""); }} error={badName} onEnter={() => void move()} /></div> : null}
                 </li>);
             })}</ul>
           </fieldset>)}
@@ -222,19 +226,19 @@ function result(r: Moved, s: MoveSpace, say: (m: Message) => void): Message {
   const one = r.moved === 1, all = things(r.memories, r.names), own = r.to.startsWith("~");
   const waits = r.wait ? (r.yours ? `${one ? "It" : r.wait === 1 ? "1 rule" : `${r.wait} rules`} still ${r.wait === 1 ? "waits" : "wait"} for you in Review.`
     : `${one ? "It is a rule, so it waits" : r.wait === 1 ? "1 is a rule and waits" : `${r.wait} are rules and wait`} for ${r.owners.length && r.owners.length <= 3 ? list(r.owners, "or") : "an owner"} to accept ${r.wait === 1 ? "it" : "them"}.`) : "";
-  const text = [own ? `Moved. Only you can see ${one ? "it" : "them"} now.` : `${all.charAt(0).toUpperCase()}${all.slice(1)} ${one ? "is" : "are"} now in ${r.to}.`, waits,
+  const text = [own ? `Moved. Only you can see ${one ? "it" : "them"} now.` : `${all.charAt(0).toUpperCase()}${all.slice(1)} ${one ? "is" : "are"} now in ${s.name}.`, waits,
     r.stay ? `${staying(r.stay, r.stays)} stayed behind.` : "",
   ].filter(Boolean).join(" ");
   // The one thing left to do, on the space's page: it offers each tool with one tap.
   const lose = own ? [] : s.tools_lose;
-  return { text: lose.length ? <>{text} {list(lose)} can't see {r.to} yet. <Link to={`/spaces/${r.to}#let-tools`} className="relative font-semibold underline underline-offset-4 after:absolute after:-inset-x-1 after:-inset-y-3">Let {lose.length === 1 ? "it" : "them"} use {r.to}</Link></> : text, keep: true, short: own ? "Moved. Only you can see it now.".replace("it", one ? "it" : "them") : `${one ? "Moved" : `${r.moved} moved`} to ${r.to}.`, link: seeThem(r),
-    ...(r.undo.length ? { action: { label: "Undo", run: takeBack(r, s.more.count > 0, say, r.undo, 0) } } : {}) };
+  return { text: lose.length ? <>{text} {list(lose)} can't see {s.name} yet. <Link to={`/spaces/${r.to}#let-tools`} className="relative font-semibold underline underline-offset-4 after:absolute after:-inset-x-1 after:-inset-y-3">Let {lose.length === 1 ? "it" : "them"} use {s.name}</Link></> : text, keep: true, short: own ? "Moved. Only you can see it now.".replace("it", one ? "it" : "them") : `${one ? "Moved" : `${r.moved} moved`} to ${s.name}.`, link: seeThem(r),
+    ...(r.undo.length ? { action: { label: "Undo", run: takeBack(r, place(s), s.more.count > 0, say, r.undo, 0) } } : {}) };
 }
 const seeThem = (r: Moved) => ({ to: `/context?space=${encodeURIComponent(r.to)}`, label: r.moved === 1 ? "See it" : "See them" });
 
 /** Undo: moves them back, space by space. When the connection drops halfway, Try again goes on with what is `left`. */
-const takeBack = (r: Moved, read: boolean, say: (m: Message) => void, left: MoveUndo[], done: number) => async () => {
-  const one = r.moved === 1, it = one ? "it" : "them", place = r.to.startsWith("~") ? "your own space" : r.to;
+const takeBack = (r: Moved, place: string, read: boolean, say: (m: Message) => void, left: MoveUndo[], done: number) => async () => {
+  const one = r.moved === 1, it = one ? "it" : "them";
   let back = done;
   for (; left.length; left = left.slice(1)) {
     try { back += (await api.move(left[0])).moved; }
@@ -243,7 +247,7 @@ const takeBack = (r: Moved, read: boolean, say: (m: Message) => void, left: Move
       if (reason === "already") { back += left[0].ids.length; continue; }      // the answer to an earlier try got lost
       const some = back ? `${back} of ${r.moved} are back. ` : "";
       if (!status || status >= 500) {
-        say({ tone: "error", text: `${some}We couldn't reach Context Federation, so ${one ? "it is" : back ? "the rest are" : "they are"} probably still in ${place}. Check your connection.`, action: { label: "Try again", run: takeBack(r, read, say, left, back) } });
+        say({ tone: "error", text: `${some}We couldn't reach Context Federation, so ${one ? "it is" : back ? "the rest are" : "they are"} probably still in ${place}. Check your connection.`, action: { label: "Try again", run: takeBack(r, place, read, say, left, back) } });
         return;                                          // nothing to read again either: the lists behind stay as they are
       }
       say({ tone: "error", focus: true, link: reason === "gone" ? undefined : seeThem(r), text: some + (reason === "gone" ? `Not taken back: ${one ? "it is" : "they are"} gone. ${r.wait ? `An owner of ${place} didn't accept ${it}, or somebody` : "Somebody"} deleted ${it}.`

@@ -4,7 +4,7 @@
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { isConfirmedRule, type Connection, type Entity, type Link, type Memory } from "../types.js";
-import { Policy } from "../policy.js";
+import { ENDED_REASON, Policy, REPLACED_BY } from "../policy.js";
 import { tokens } from "../text.js";
 import { isCurrent, nowIso } from "../util.js";
 import { NEAR_DUPLICATE } from "../write.js";
@@ -170,6 +170,6 @@ export function keepMemory(cf: CF, user: string, keepId: string, dropId: string)
   if (isConfirmedRule(drop) && access.byId.get(drop.space)?.kind === "shared" && keep.space !== drop.space) throw new Error(`The rule you'd keep doesn't apply in ${access.path(drop.space)}, so the people there would lose it.`);
   const now = nowIso();
   cf.store.tx(() => {
-    cf.store.put("memory", { ...drop, valid_to: now, updated_at: now, extensions: { ...drop.extensions, "dev.contextfederation/ended_reason": "duplicate", "dev.contextfederation/replaced_by": keep.id } });
+    cf.store.put("memory", { ...drop, valid_to: now, updated_at: now, extensions: { ...drop.extensions, [ENDED_REASON]: "duplicate", [REPLACED_BY]: keep.id } });
   });
 }

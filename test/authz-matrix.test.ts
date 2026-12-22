@@ -9,10 +9,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
 import { createHookKey, listHookKeys } from "../src/hosted/hookkeys.js";
+import { Past } from "../src/hosted/back.js";
 import { pendingFor } from "../src/hosted/review.js";
 import { lookAtMove, moveOutcomes } from "../src/hosted/moving.js";
 import { createHostedApp } from "../src/hosted/server.js";
-import type { Connection } from "../src/types.js";
+import { ended } from "../src/policy.js";
+import type { Connection, Memory } from "../src/types.js";
 
 const PW = "correct horse battery staple";
 const CANARY = /CANARY-[a-z]+/;
@@ -76,6 +78,8 @@ interface Row {
   /** The least allowed role isn't tried (say why): everything that must be refused still is. */
   skipAllowed?: string;
 }
+const over = (id: string) => { cf.store.put("memory", ended(cf.store.get(id) as Memory)); return id; };
+const shownBack = (user: string, id: string) => (new Past(cf, user).undo(id) as { seen: string } | undefined)?.seen ?? "";
 const seenBy = (user: string, id: string, to: string) => lookAtMove(cf, user, [id]).spaces.find((s) => s.path === to)!.seen;
 /** Sarah's own tool asked to move this to novapay: the waiting move, and what her page shows for it. */
 const asked = (record: string) => {
@@ -100,6 +104,10 @@ const ROWS: Row[] = [
   { method: "GET", route: "/memories/:id/history", min: "reader", make: fact },
   { method: "POST", route: "/items/:id/end", min: "editor", make: fact },
   { method: "DELETE", route: "/items/:id", min: "editor", make: fact },
+  // Bringing back what ended (§8.1): for those who may write there; what a rule needs besides is in back.test.ts.
+  { method: "POST", route: "/memories/:id/reopen", min: "editor", make: async (w) => over(await fact(w)), body: (id, w) => ({ seen: shownBack(w === "team" ? "rob" : "sarah", id) }) },
+  { method: "POST", route: "/memories/:id/reopen", what: "an ended rule, which waits for an owner then", min: "editor", make: async (w) => over(await confirmedRule(w)), body: (id, w) => ({ seen: shownBack(w === "team" ? "rob" : "sarah", id) }) },
+  { method: "POST", route: "/memories/:id/reopen", what: "with what an owner's page showed", min: "owner", make: async (w) => over(await confirmedRule(w)), body: (id) => ({ seen: shownBack("sarah", id) }) },
   { method: "POST", route: "/review/:id", min: "owner", make: rule, body: (id) => ({ action: "confirm", seen: pendingFor(cf, "sarah").proposed.find((p) => p.id === id)!.seen }) },
   { method: "POST", route: "/review/:id", what: "a move an AI tool asked for", min: "owner", make: fact, where: ["personal"], url: (id) => `/review/${asked(id).id}`, body: (id) => ({ action: "confirm", seen: asked(id).seen }) },
   { method: "POST", route: "/review/:id", what: "taking an accepted rule back", min: "owner", make: confirmedRule, body: () => ({ action: "undo" }) },

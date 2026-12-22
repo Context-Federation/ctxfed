@@ -22,8 +22,22 @@ export function recordType(id: string): RecordType {
 /** `widens`: more people would see it. `takes`: others would no longer see it. */
 export type MovePlan = { refuse: string } | { refuse?: undefined; ask: boolean; widens: boolean; takes: boolean };
 
-/** The end date a memory had of its own before an accepted one ended it, for taking that back. */
+/** The end date of its own a record had before it was ended, for bringing it back. */
 const WAS_UNTIL = "dev.contextfederation/was_until";
+/** Who brought an ended memory back, when, and when it had ended. */
+export const REOPENED = "dev.contextfederation/reopened";
+
+/** Why it ended, when nobody ended it by itself: its scope was deleted, or it was the duplicate of another. */
+export const ENDED_REASON = "dev.contextfederation/ended_reason", REPLACED_BY = "dev.contextfederation/replaced_by";
+
+/** The record, ended now. */
+export const ended = <T extends AnyRecord>(r: T, now = nowIso()): T =>
+  ({ ...r, valid_to: now, updated_at: now, ...(r.valid_to && r.valid_to > now ? { extensions: { ...r.extensions, [WAS_UNTIL]: r.valid_to } } : {}) });
+/** The end date an ended memory gets back: its own, when that is still ahead. */
+export function untilOf(m: Memory): string | null {
+  const until = m.extensions?.[WAS_UNTIL] ?? m.valid_to;
+  return typeof until === "string" && until > nowIso() ? until : null;
+}
 
 export class Policy {
   private readonly users: string[];
@@ -156,10 +170,15 @@ export class Policy {
    */
   ends(m: Memory, there?: Memory[]): Memory[] {
     const old = this.replaces(m);
-    if (m.kind !== "status" && m.kind !== "handoff" && !(m.kind === "fact" && m.key)) return old;
+    return [...old, ...this.holders(m, there).filter((o) => !old.some((x) => x.id === o.id))];
+  }
+
+  /** The memories in force that hold the slot of this one (§4.3.2): the current status of the same project, for one. */
+  holders(m: Memory, there?: Memory[]): Memory[] {
+    if (m.kind !== "status" && m.kind !== "handoff" && !(m.kind === "fact" && m.key)) return [];
     const same = (x: string[]) => JSON.stringify([...x].sort());
-    return [...old, ...(there ?? this.store.memories([m.space])).filter((o) => o.id !== m.id && !old.some((x) => x.id === o.id) && isCurrent(o) && o.state === "confirmed"
-      && o.kind === m.kind && o.about[0] === m.about[0] && (o.key ?? null) === (m.key ?? null) && same(o.scope) === same(m.scope))];
+    return (there ?? this.store.memories([m.space])).filter((o) => o.id !== m.id && isCurrent(o) && o.state === "confirmed"
+      && o.kind === m.kind && o.about[0] === m.about[0] && (o.key ?? null) === (m.key ?? null) && same(o.scope) === same(m.scope));
   }
 
   /** A person puts a waiting memory in force: it ends what it replaces, and takes its slot. */
@@ -167,7 +186,7 @@ export class Policy {
     const now = nowIso(), old = this.ends(m);
     this.store.put("memory", { ...m, state: "confirmed", updated_at: now,
       provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: now, user: this.who.user } } });
-    for (const o of old) this.store.put("memory", { ...o, valid_to: now, updated_at: now, ...(o.valid_to ? { extensions: { ...o.extensions, [WAS_UNTIL]: o.valid_to } } : {}) });
+    for (const o of old) this.store.put("memory", ended(o, now));
   }
 
   /**
@@ -190,6 +209,29 @@ export class Policy {
       this.store.put("memory", { ...o, valid_to: typeof until === "string" ? until : null, updated_at: now, extensions });
     }
     return true;
+  }
+
+  /**
+   * Whether this person may bring an earlier memory back (§8.1): `to` is the space it would count in, `over` the memory in
+   * force that it would replace. `waits`: it is a rule of a space somebody else owns, so it is only a suggestion until an
+   * owner accepts it. An AI tool never may.
+   */
+  bringBack(m: Memory, to: string, over?: Memory): { refuse: string; code: "forbidden_space" | "conflict" } | { refuse?: undefined; waits: boolean } {
+    if (!this.who.person) return { refuse: "Only a person can bring a memory back, in the app. Save it as a new one instead.", code: "conflict" };
+    for (const s of [m.space, to]) if (!this.edits(s)) return { refuse: `You can't change things in ${this.name(s)}.`, code: "forbidden_space" };
+    const apply = (id: string) => { const e = this.store.get(id) as Entity | undefined; return !!e && isCurrent(e); };
+    if (m.kind === "rule" && (m.extensions?.[ENDED_REASON] === "scope_deleted" || (m.scope.length > 0 && !m.scope.some(apply))))
+      return { refuse: "What this rule was for is gone, so it can't come back. Add it again if you still want it.", code: "conflict" };
+    const no = over && m.kind !== "rule" ? this.retireRecordRefusal(over) : undefined;
+    if (no) return { refuse: no, code: "conflict" };
+    return { waits: m.kind === "rule" && this.shared(to) && !this.owns(to) };
+  }
+
+  /** Puts an ended memory back as it was. One that waited waits again; a rule is in force by this person's own click. */
+  reopen(m: Memory): void {
+    const now = nowIso(), { [WAS_UNTIL]: _until, [ENDED_REASON]: _why, [REPLACED_BY]: _by, ...extensions } = m.extensions ?? {};
+    const mine = isConfirmedRule(m) ? { provenance: { ...m.provenance, confirmed_by: { kind: "human" as const, via: "review_ui" as const, at: now, user: this.who.user } } } : {};
+    this.store.put("memory", { ...m, ...mine, valid_to: untilOf(m), updated_at: now, extensions: { ...extensions, [REOPENED]: { at: now, user: this.who.user, ended_at: m.valid_to } } });
   }
 
   /** Whether this person may confirm a waiting move of `rec` to the space `to`. Not of something that ended meanwhile. */

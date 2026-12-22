@@ -1,0 +1,70 @@
+{
+  "id": "F34",
+  "title": "No AI tool brings a memory back",
+  "required": true,
+  "spec": [
+    "7.5",
+    "8.1",
+    "5.4.5"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "forget",
+      "as": "sarah",
+      "args": {
+        "ref": "$pref_prs"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.mode",
+          "equals": "end"
+        }
+      ]
+    },
+    {
+      "tool": "forget",
+      "as": "sarah",
+      "args": {
+        "ref": "$pref_prs",
+        "mode": "reopen"
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "invalid_input"
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "small PRs test plan"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "not_contains": "$pref_prs"
+        }
+      ]
+    }
+  ],
+  "notes": "A person may bring it back in the server's own web app. A tool saves it as a new memory instead."
+}

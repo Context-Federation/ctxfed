@@ -1,7 +1,7 @@
 // remember and forget (spec §5.4.4–5.4.5, §7).
 import type { Ctx } from "./cf.js";
 import { createHash } from "node:crypto";
-import { isPerson, Policy, recordType, whoOf } from "./policy.js";
+import { ended, ENDED_REASON, isPerson, Policy, recordType, whoOf } from "./policy.js";
 import { didYouMean, isId } from "./resolve.js";
 import { findSecret } from "./secrets.js";
 import type { AnyRecord, Connection, Entity, ErrorCode, Link, Memory, MemoryKind, Provenance, RecordType, Source, Space } from "./types.js";
@@ -249,7 +249,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     return "done";
   };
   const end = (m: Memory, reason: "slot_replaced" | "superseded") => {
-    store.put("memory", { ...m, valid_to: now, updated_at: now });
+    store.put("memory", ended(m, now));
     report.ended.push({ id: m.id, reason });
   };
 
@@ -401,7 +401,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       throw new Skip("conflict", "A person rejected this proposal from this document before, so it isn't offered again.", { details: { reason: "previously_rejected" } });
 
     // Duplicate → merge (§7.3)
-    const dup = current.find((m) => m.kind === it.kind && normText(m.text) === normText(it.text) &&
+    // A new version that only changes the detail is no duplicate of the one it replaces.
+    const dup = current.find((m) => !(m.id === it.supersedes && (m.detail ?? null) !== (it.detail ?? null)) && m.kind === it.kind && normText(m.text) === normText(it.text) &&
       JSON.stringify(m.about) === JSON.stringify(about) && JSON.stringify([...m.scope].sort()) === JSON.stringify([...scope].sort()));
     // A person saving a rule that already waits as a proposal, or replacing another with it, confirms the one that's there.
     if (dup && person && !proposed && (dup.state === "proposed" || (it.supersedes && it.supersedes !== dup.id))) {
@@ -665,7 +666,7 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
   }
   for (const a of affected) {
     if (mode === "delete") store.delete(a.id);
-    else { const r = store.get(a.id)!; if (isCurrent(r as Memory)) store.put(a.kind, { ...r, valid_to: now, updated_at: now } as never); }
+    else { const r = store.get(a.id)!; if (isCurrent(r as Memory)) store.put(a.kind, ended(r, now)); }
   }
   if (mode === "delete") {
     for (const m of foreign.mems) store.put("memory", withoutScope(m, (x) => x === rec.id, now));
@@ -681,7 +682,7 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
 export function withoutScope(m: Memory, gone: (id: string) => boolean, now = nowIso()): Memory {
   const scope = m.scope.filter((x) => !gone(x)), about = m.about.filter((x) => !gone(x));
   const everywhere = m.kind === "rule" && m.scope.length > 0 && !scope.length && isCurrent(m);
-  return { ...m, scope, about, ...(everywhere ? { valid_to: now, updated_at: now, extensions: { ...m.extensions, "dev.contextfederation/ended_reason": "scope_deleted" } } : {}) };
+  return { ...m, scope, about, ...(everywhere ? { valid_to: now, updated_at: now, extensions: { ...m.extensions, [ENDED_REASON]: "scope_deleted" } } : {}) };
 }
 
 /**

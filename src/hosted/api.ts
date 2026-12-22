@@ -15,6 +15,7 @@ import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
+import { type Back, bringBack, Past, undoEdit } from "./back.js";
 import { moveSuggestions, STALE_DAYS, setSpaceDescription, spaceOverview } from "./overview.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountKnowledgeApi } from "./api-knowledge.js";
@@ -253,14 +254,16 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const b = (req.body ?? {}) as Record<string, unknown>;
     const text = typeof b.text === "string" ? b.text : old.text;
     const kind = typeof b.kind === "string" ? b.kind : old.kind;
+    const detail = typeof b.detail === "string" ? b.detail.trim() : old.detail ?? "";
     // Subjects this person can't see (a colleague's own entry, for one) aren't in what the page sent: they stay.
     const about = Array.isArray(b.about) ? keepHidden(access, old, b.about.filter((x): x is string => typeof x === "string").slice(0, 10)) : old.about;
-    if (text.trim() === old.text && kind === old.kind && JSON.stringify(about) === JSON.stringify(old.about)) { res.json({ id: old.id, unchanged: true }); return; }
-    const r = await tool(res, "remember", { memories: [{ kind, text, about: about.length ? about : ["me"], scope: old.scope, space: access.path(old.space),
+    if (text.trim() === old.text && kind === old.kind && detail === (old.detail ?? "") && JSON.stringify(about) === JSON.stringify(old.about)) { res.json({ id: old.id, unchanged: true }); return; }
+    const r = await tool(res, "remember", { memories: [{ kind, text, ...(detail ? { detail } : {}), about: about.length ? about : ["me"], scope: old.scope, space: access.path(old.space),
                                                           ...(old.key ? { key: old.key } : {}), supersedes: old.id }] });
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; merged?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
-    res.json(saved(sc));
+    const now = saved(sc);
+    res.json({ ...now, ...(now.id ? { undo: undoEdit(cf, user, old.id, { id: now.id, created: !!sc.created?.length }) } : {}) });
   });
 
   // Split one memory that mixes subjects into several: the first part is the new version (history kept), the rest are new.
@@ -290,26 +293,40 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     res.json({ ids: (sc.created ?? []).map((c) => c.id) });
   });
 
-  // Earlier versions of a memory: follow supersedes back, newest first.
+  // One memory and its earlier versions, newest first, also when it ended: what it says, what replaced it, and for each
+  // what bringing it back would do (`back`), for people who may write there.
   router.get("/memories/:id/history", (req, res) => {
-    const access = new Access(cf.store, conn(cf, me(res)));
-    const versions: { id: string; kind: string; text: string; from: string; created_at: string; ended_at: string | null }[] = [];
-    let cur = cf.store.get(String(req.params.id)) as Memory | undefined;
-    const seen = new Set<string>();
-    while (cur && cur.id.startsWith("mem_") && access.readable.has(cur.space) && !seen.has(cur.id) && versions.length < 50) {
+    const user = me(res), past = new Past(cf, user), { access } = past, id = String(req.params.id);
+    const versions: { id: string; kind: string; text: string; detail: string | null; from: string; space: string; created_at: string; ended_at: string | null; in_force: boolean; back?: Back; why?: string }[] = [];
+    const top = cf.store.get(id) as Memory | undefined, seen = new Set<string>();
+    for (let cur = top; cur && cur.id.startsWith("mem_") && access.readable.has(cur.space) && !seen.has(cur.id) && versions.length < 50; cur = cur.supersedes ? cf.store.get(cur.supersedes) as Memory | undefined : undefined) {
       seen.add(cur.id);
-      versions.push({ id: cur.id, kind: cur.kind, text: cur.text, from: writerLabel(cf, access, cur),
-                      created_at: cur.created_at, ended_at: cur.valid_to ?? null });
-      cur = cur.supersedes ? cf.store.get(cur.supersedes) as Memory | undefined : undefined;
+      // Of one that counts now, its earlier versions can take its place; of one that ended, only itself.
+      const x = access.writable.has(cur.space) && (isCurrent(top!) ? cur.id !== id : cur.id === id) ? past.offer(cur.id, isCurrent(top!) ? id : undefined) : undefined;
+      versions.push({ id: cur.id, kind: cur.kind, text: cur.text, detail: cur.detail ?? null, from: writerLabel(cf, access, cur), space: access.path(cur.space),
+                      created_at: cur.created_at, ended_at: cur.valid_to ?? null, in_force: isCurrent(cur) && cur.state === "confirmed", ...(x ? "why" in x ? { why: x.why } : { back: x } : {}) });
     }
     if (!versions.length) return fail(res, 404, "That memory is gone.", "not_found");
-    res.json({ versions });
+    const newer = isCurrent(top!) ? undefined : past.newest(top!);
+    res.json({ versions, newer: newer && isCurrent(newer) ? { id: newer.id, text: newer.text } : null });
+  });
+
+  // "Undo" after ending or editing, "Bring it back" and "Use this version" (§8.1): for exactly what the page showed (`seen`).
+  router.post("/memories/:id/reopen", json, async (req, res) => {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    try {
+      const r = await bringBack(cf, conn(cf, me(res)), String(req.params.id), { ...(typeof b.over === "string" ? { over: b.over } : {}), seen: String(b.seen ?? "") });
+      if ("why" in r) return fail(res, r.code === "not_found" ? 404 : r.code === "forbidden_space" ? 403 : 409, r.why, r.code);
+      res.json(r);
+    } catch (e) { if (e instanceof CFError) return fail(res, 400, e.message, e.code); throw e; }
   });
 
   const forget = (mode: "end" | "delete") => async (req: Request, res: Response) => {
     const r = await tool(res, "forget", { ref: String(req.params.id), mode, reason: mode === "end" ? "ended in the web app" : "deleted in the web app" });
     if (r.isError) return fail(res, 400, String(r.content?.[0]?.text ?? "Couldn't do that.").replace(/^[a-z_]+: /, ""));
-    res.json({ ok: true });
+    // The way back, for the message: not after deleting, which is final.
+    const undo = mode === "end" && String(req.params.id).startsWith("mem_") ? new Past(cf, me(res)).undo(String(req.params.id)) : undefined;
+    res.json({ ok: true, ...(undo ? { undo } : {}) });
   };
   router.post("/items/:id/end", forget("end"));
   router.delete("/items/:id", forget("delete"));

@@ -184,10 +184,15 @@ Let me know if you want more!`);
     const hidden = parsePaste("Likes tea.\u{E0041}\u200B\u202E\nA second note.");
     expect(hidden.memories.map((m) => m.text)).toEqual(["Likes tea.", "A second note."]);
     const t = Date.now();
-    for (const s of ["{".repeat(200_000), "[".repeat(200_000), "`".repeat(200_000), `"text": "${"\\".repeat(100_000)}`, `${"* ".repeat(100_000)}x`, `a${" ".repeat(200_000)}b`, `${"word ".repeat(40_000)}`, `{"a":`.repeat(50_000)]) {
+    for (const s of ["{".repeat(200_000), "[".repeat(200_000), "`".repeat(200_000), `"text": "${"\\".repeat(100_000)}`, `${"* ".repeat(100_000)}x`, `a${" ".repeat(200_000)}b`, `${"word ".repeat(40_000)}`, `{"a":`.repeat(50_000), "字".repeat(900_000), "\\".repeat(900_000)]) {
       try { const p = parsePaste(s); expect(p.memories.length).toBeLessThanOrEqual(300); expect(p.memories.every((m) => m.text.length <= 2000)).toBe(true); } catch (e) { expect((e as Error).name).toBe("Error"); expect((e as Error).message).toMatch(/paste/i); }
     }
     expect(Date.now() - t).toBeLessThan(5000);
+    // A line without a single space is cut into pieces that follow each other, not one that starts at every character.
+    const run = Array.from({ length: 4400 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join(""), pieces = parsePaste(run).memories.map((m) => m.text);
+    expect([pieces.length, pieces.join("")]).toEqual([3, run]);
+    expect(parsePaste("Likes &#99999999999; tea &#x200B;and &#99;ake.").memories[0].text).toBe("Likes &#99999999999; tea and cake.");
+    expect(() => parsePaste("a ".repeat(600_000))).toThrow(/too long for one answer/);
   });
 
   it("never ends what is there, and undo leaves what changed since", async () => {

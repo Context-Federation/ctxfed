@@ -197,7 +197,7 @@ describe("the data page", () => {
     await cf.callTool({ user: "sarah", granted: ["~", "acme"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }, "remember", { memories: [{ kind: "fact", text: "Acme closes at five.", space: "acme" }] });
     const shared = exportBundle(cf, "sarah");
     for (const m of cf.store.memories([cf.store.spaces().find((s) => s.slug === "acme")!.id])) cf.store.delete(m.id);
-    const post = async (path: string, body?: unknown) => { const r = await fetch(`${base}/api/v1${path}`, { method: "POST", headers: { cookie: sarah, "content-type": "application/json", "x-csrf-token": sCsrf }, body: JSON.stringify(body ?? {}) }); return { status: r.status, ...(await r.json()) as Record<string, any> }; };
+    const post = async (path: string, body?: unknown): Promise<Record<string, any>> => { const r = await fetch(`${base}/api/v1${path}`, { method: "POST", headers: { cookie: sarah, "content-type": "application/json", "x-csrf-token": sCsrf }, body: JSON.stringify(body ?? {}) }); return { status: r.status, ...(await r.json()) as Record<string, any> }; };
     const seen = await post("/data/import", { bundle: shared });
     expect(seen.into).toContainEqual({ path: "acme", name: "acme", count: 1, others: 1 });
     expect(JSON.stringify(seen.report)).not.toContain('"made"');

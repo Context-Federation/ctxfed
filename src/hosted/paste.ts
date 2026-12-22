@@ -37,6 +37,8 @@ How to fill it in:
 
 const MAX = { entities: 500, memories: 2000, links: 1000 };
 const MAX_NOTES = 300;
+/** More than any answer, and little enough to read while others wait. */
+const MAX_CHARS = 1_000_000;
 const KINDS = new Set(["rule", "preference", "fact", "decision", "status", "handoff"]);
 
 export interface PastedContext {
@@ -85,10 +87,11 @@ export function parseLenient(text: string): Record<string, unknown> {
  * and Markdown escapes such as \_ that aren't valid JSON escapes.
  */
 export function unMarkdown(text: string): string {
+  const char = (n: number, typed: string) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : typed);
   const named: Record<string, string> = { nbsp: " ", amp: "&", quot: '"', lt: "<", gt: ">", apos: "'" };
   return text
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (all, h) => char(parseInt(h, 16), all))
+    .replace(/&#(\d+);/g, (all, d) => char(Number(d), all))
     .replace(/&(nbsp|amp|quot|lt|gt|apos);/g, (_, n) => named[n])
     .replace(/\u00a0/g, " ")
     .replace(/\\[ \t]*(\r?\n)/g, "$1")                 // Markdown hard line breaks
@@ -144,10 +147,12 @@ export function plainNotes(text: string): { text: string; chat?: boolean }[] {
     const chat = CHAT.test(t);
     if (heading || (t.endsWith(":") && t.length <= 60)) { head = chat ? "" : t.replace(/:$/, ""); continue; }
     let rest = head && t.split(" ").length <= 4 && !/[.!?:]/.test(t) ? `${head}: ${t}` : t;
-    while (rest) {
-      const cut = rest.length <= LIMITS.max_text_chars ? rest.length : (rest.lastIndexOf(". ", LIMITS.max_text_chars - 1) + 1 || rest.lastIndexOf(" ", LIMITS.max_text_chars) || LIMITS.max_text_chars);
-      const note = rest.slice(0, cut > 0 ? cut : LIMITS.max_text_chars).trim();
-      rest = rest.slice(Math.max(cut, 1)).trim();
+    while (rest && out.length <= MAX_NOTES) {
+      // Too long for one memory: cut after a sentence, else between words, else (no spaces at all) where it is full.
+      const max = LIMITS.max_text_chars, stop = rest.lastIndexOf(". ", max - 1) + 1, gap = rest.lastIndexOf(" ", max);
+      const cut = rest.length <= max ? rest.length : stop > 0 ? stop : gap > 0 ? gap : max;
+      const note = rest.slice(0, cut).trim();
+      rest = rest.slice(cut).trim();
       if (!note || seen.has(normText(note))) continue;
       seen.add(normText(note)); out.push({ text: note, ...(chat || t.endsWith(":") ? { chat: true } : {}) });
     }
@@ -169,7 +174,8 @@ function valuesOf(v: unknown, name = "", out: string[] = [], depth = 0): string[
 export function parsePaste(raw: string): PastedContext {
   let text = stripUnseen(raw).trim();
   if (!text) throw new PasteError("Paste its answer first.");
-  if (/&#x?[0-9a-f]+;|\\\r?\n/i.test(text)) text = unMarkdown(text);   // a rendered copy: undo it first
+  if (text.length > MAX_CHARS) throw new PasteError("That is too long for one answer. Paste it in parts. For old chats, use Your old chats.");
+  if (/&#x?[0-9a-f]+;|\\\r?\n/i.test(text)) text = stripUnseen(unMarkdown(text)).trim();   // a rendered copy: undo it first
   // Long answers often come in several parts: read every code block (or the whole text if there are none),
   // take every complete top-level {...} in them, and combine.
   const fences = codeBlocks(text), body = fences.length ? fences.join("\n") : text;

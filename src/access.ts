@@ -13,7 +13,7 @@ export class Access {
   /** Spaces the user is a member of but this connection is not granted (for hidden counts). */
   readonly ungranted = new Set<string>();
 
-  constructor(store: Store, readonly conn: Connection) {
+  constructor(readonly store: Store, readonly conn: Connection) {
     for (const s of store.spaces()) this.byId.set(s.id, s);
     for (const m of store.members()) {
       if (!this.memberRoles.has(m.space)) this.memberRoles.set(m.space, new Map());

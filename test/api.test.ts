@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
-import { addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
+import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
 import { primaryEmail } from "../src/hosted/signin.js";
 import { createHostedApp } from "../src/hosted/server.js";
 
@@ -221,5 +221,32 @@ describe("security review", () => {
     const brief = await api(sarah, `/brief?focus=${encodeURIComponent("space:team")}`);
     expect(brief.body.markdown).toContain("## Focus: team");
     close();
+  });
+});
+
+describe("editing a colleague's shared memory", () => {
+  it("keeps who it's about, though the editor can't see that entry", async () => {
+    const cf = new CF();
+    addUser(cf, "ann", "Ann"); addUser(cf, "ben", "Ben"); setPassword(cf, "ben", "correct horse battery staple");
+    createSharedSpace(cf, { path: "acme", owner: "ann" }); addMember(cf, "acme", "ben", "editor");
+    await cf.callTool({ user: "ann", granted: ["~", "acme"], default_write_space: "acme", elicitation: false, trusted_for_rules: false, client: "t" }, "remember",
+      { memories: [{ kind: "preference", text: "Prefers short stand-ups." }] });
+    const all = () => cf.store.memories(cf.store.spaces().map((s) => s.id));
+    const old = all()[0];
+    expect(old.about).toEqual([cf.store.user("ann")!.me]);
+    const server = createServer();
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    server.on("request", createHostedApp(cf, { baseUrl: new URL(base) }).app);
+    const cookie = (await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "user=ben&password=correct+horse+battery+staple&return=/app" })).headers.get("set-cookie")!.split(";")[0];
+    const csrf = ((await (await fetch(`${base}/api/v1/me`, { headers: { cookie } })).json()) as { csrf: string }).csrf;
+    // What the page sends: the subjects it could show, which is none.
+    const r = await fetch(`${base}/api/v1/memories/${old.id}`, { method: "PATCH", headers: { cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: JSON.stringify({ text: "Prefers short stand-ups, before ten.", about: [] }) });
+    expect(r.status, await r.clone().text()).toBe(200);
+    const now = cf.store.get(((await r.json()) as { id: string }).id) as { about: string[]; supersedes: string };
+    expect(now.about).toEqual(old.about);
+    expect(now.supersedes).toBe(old.id);
+    server.close();
   });
 });

@@ -39,6 +39,7 @@
     "pretest": "npm run build",
     "prepare": "npm run build",
     "build:app": "cd app && npm ci && npm run build",
+    "regression": "node scripts/regression.mjs",
     "e2e": "playwright test",
     "test:e2e": "playwright test",
     "test:embeddings-real": "CF_TEST_REAL_EMBEDDINGS=1 vitest run test/embeddings-real.test.ts"

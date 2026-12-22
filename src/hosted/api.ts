@@ -57,6 +57,14 @@ function conn(cf: CF, user: string): Connection {
            trusted_for_rules: true, client: "web" };
 }
 
+/** The subjects of a memory that this person can't read. */
+const hiddenAbout = (access: Access, m: Memory) => m.about.filter((id) => { const e = access.store.get(id); return !!e && !access.readable.has(e.space); });
+/** The subjects a person picked, with the ones they couldn't see kept; the main subject stays first when it's hidden. */
+function keepHidden(access: Access, old: Memory, picked: string[]) {
+  const hidden = hiddenAbout(access, old);
+  return [...new Set(hidden.includes(old.about[0]) ? [...hidden, ...picked] : [...picked, ...hidden])];
+}
+
 export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOptions = {}) {
   const json = express.json({ limit: "64kb" });
   const router = express.Router();
@@ -177,7 +185,8 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const b = (req.body ?? {}) as Record<string, unknown>;
     const text = typeof b.text === "string" ? b.text : old.text;
     const kind = typeof b.kind === "string" ? b.kind : old.kind;
-    const about = Array.isArray(b.about) ? b.about.filter((x): x is string => typeof x === "string").slice(0, 10) : old.about;
+    // Subjects this person can't see (a colleague's own entry, for one) aren't in what the page sent: they stay.
+    const about = Array.isArray(b.about) ? keepHidden(access, old, b.about.filter((x): x is string => typeof x === "string").slice(0, 10)) : old.about;
     if (text.trim() === old.text && kind === old.kind && JSON.stringify(about) === JSON.stringify(old.about)) { res.json({ id: old.id, unchanged: true }); return; }
     const r = await tool(res, "remember", { memories: [{ kind, text, about: about.length ? about : ["me"], scope: old.scope, space: access.path(old.space),
                                                           ...(old.key ? { key: old.key } : {}), supersedes: old.id }] });
@@ -201,7 +210,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (parts.length < 2) return fail(res, 400, "Write at least two parts.");
     if (parts.length > 10) return fail(res, 400, "At most 10 parts.");
     const space = access.path(old.space);
-    const r = await tool(res, "remember", { memories: parts.map((p, i) => ({ kind: p.kind, text: p.text, about: p.about.length ? p.about : ["me"], scope: old.scope, space,
+    const r = await tool(res, "remember", { memories: parts.map((p, i) => ({ kind: p.kind, text: p.text, about: i === 0 ? keepHidden(access, old, p.about.length ? p.about : ["me"]) : p.about.length ? p.about : ["me"], scope: old.scope, space,
       ...(old.key && i === 0 ? { key: old.key } : {}), ...(i === 0 ? { supersedes: old.id } : {}) })) });
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);

@@ -308,8 +308,13 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     checkSecret("text", it.text);
     checkSecret("detail", it.detail);
     const space = targetSpace(path, it.space);
-    const about = (it.about?.length ? it.about : ["me"]).map((r) => ref(r, space.id, "about").id);
-    const scope = (it.scope ?? []).map((r) => ref(r, space.id, "scope").id);
+    // A new version may keep the subjects of the one it replaces, by id, even those this connection can't read (a shared
+    // memory about its author, say): the reference is already in the space, so nothing new is shown to anyone.
+    const prev = it.supersedes ? store.get(it.supersedes) as Memory | undefined : undefined;
+    const carried = new Set(prev && it.supersedes!.startsWith("mem_") && access.readable.has(prev.space) && prev.space === space.id ? [...prev.about, ...prev.scope] : []);
+    const refId = (r: string, what: string) => (carried.has(r) && store.get(r) ? r : ref(r, space.id, what).id);
+    const about = (it.about?.length ? it.about : ["me"]).map((r) => refId(r, "about"));
+    const scope = (it.scope ?? []).map((r) => refId(r, "scope"));
     const key = it.key ?? null;
     const current = store.memories([space.id]).filter((m) => isCurrent(m));
     // A document citation (Knowledge Library §9.2): it must be readable here; it gets the chunk's hash and version when

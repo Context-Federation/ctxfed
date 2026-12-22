@@ -1,0 +1,116 @@
+{
+  "id": "F33",
+  "title": "No tool argument confirms a move",
+  "required": true,
+  "spec": [
+    "8.1",
+    "4.7.4",
+    "5.4.4"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "rob": {
+      "user": "rob",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "bulk": [
+          {
+            "select": {
+              "ids": [
+                "$pref_prs"
+              ]
+            },
+            "move_to": "novapay"
+          }
+        ],
+        "confirm": true
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "invalid_input"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "bulk": [
+          {
+            "select": {
+              "ids": [
+                "$pref_prs"
+              ]
+            },
+            "move_to": "novapay",
+            "confirm": true
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "invalid_input"
+        },
+        {
+          "path": "structuredContent.moved",
+          "length": 0
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "rob",
+      "args": {
+        "query": "small PRs test plan"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "not_contains": "$pref_prs"
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "sarah",
+      "args": {
+        "query": "small PRs test plan"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[record.id=$pref_prs].space",
+          "equals": "~"
+        }
+      ]
+    }
+  ],
+  "notes": "A person may confirm a move with the click that makes it, in the server's own web app; a tool never can."
+}

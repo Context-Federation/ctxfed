@@ -342,7 +342,7 @@ const RECORD_TYPE: Record<string, string> = { project: "Project", repo: "Reposit
   place: "Place", topic: "Topic", concept: "Topic", event: "Event", customer: "Customer" };
 
 /**
- * "Move your existing items" (Company brain design §2.2, step 2): personal items that look as if they belong here, for
+ * "Move what you already have" (Company brain design §2.2, step 2): personal items that look as if they belong here, for
  * the owner to pick. Nothing is ticked or moved on its own: the Move sheet says who will see them first.
  */
 function MoveYourItems({ path }: { path: string }) {
@@ -359,8 +359,8 @@ function MoveYourItems({ path }: { path: string }) {
   useChanges(() => { if (!hidden) void load(); });
   if (hidden) return null;
   if (error) return <div className="mt-6"><LoadError message={error} retry={() => void load()} /></div>;
-  if (!data) return <div aria-busy aria-label="Looking for items to move" className="mt-6 h-20 rounded-lg bg-sheet" />;
-  if (!data.items.length) return null;
+  // No placeholder: usually there is nothing to suggest, and taking one away would move the page under a link to a section.
+  if (!data?.items.length) return null;
   const hide = () => { setHidden(true); try { localStorage.setItem(key, "1"); } catch { /* storage off */ } };
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const all = picked.size === data.items.length;

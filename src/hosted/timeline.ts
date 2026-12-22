@@ -31,6 +31,7 @@ export function timeline(cf: CF, user: string, opts: { before?: string; limit?: 
   const ents = new Map((cf.store.entities(access.readable) as Entity[]).map((e) => [e.id, e]));
   const label = (id: string | undefined) => (id ? ents.get(id)?.label : undefined);
   const by = (r: Entity | Memory | Link) => ({ import: "an import", system: "" } as Record<string, string>)[r.provenance?.actor?.kind] ?? (r.provenance?.actor ? writerLabel(cf, access, r) : "you");
+  const mine = cf.store.user(user)?.me;                   // about the reader: nothing to say
   const events: TimelineEvent[] = [];
   const push = (e: TimelineEvent) => { if ((e.at < bAt || (e.at === bAt && key(e) > (bKey ?? ""))) && e.at <= now) events.push(e); };
 
@@ -42,7 +43,7 @@ export function timeline(cf: CF, user: string, opts: { before?: string; limit?: 
   for (const m of mems) {
     const prev = m.supersedes ? (cf.store.get(m.supersedes) as Memory | undefined) : undefined;
     const old = prev && access.readable.has(prev.space) ? prev : undefined;          // the earlier text only if you may read it
-    const rec = { kind: "memory" as const, id: m.id, text: m.text, type: m.kind, space: access.path(m.space), ...(label(m.about[0]) ? { about: label(m.about[0]) } : {}), current: isCurrent(m) };
+    const rec = { kind: "memory" as const, id: m.id, text: m.text, type: m.kind, space: access.path(m.space), ...(label(m.about[0]) && m.about[0] !== mine ? { about: label(m.about[0]) } : {}), current: isCurrent(m) };
     push({ at: m.created_at, type: old ? "changed" : "added", record: rec, by: by(m), ...(old ? { replaces: { id: old.id, text: old.text } } : {}) });
     const re = m.extensions?.[REOPENED] as { at?: unknown; user?: unknown } | undefined;
     if (typeof re?.at === "string") push({ at: re.at, type: "back", record: rec, by: re.user === user ? "you" : cf.store.user(String(re.user))?.label ?? "someone" });

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { api, kindName, type Duplicate, type MemoryDuplicate, type ReviewItem, type SourceChangedItem } from "../api";
+import { api, kindName, type Duplicate, type MemoryDuplicate, type ReviewItem, type SourceChangedItem, type Undo } from "../api";
 import { useChanges } from "../components/Messages";
 import { Back } from "../components/Nav";
+import { useUndoable } from "../components/Past";
 import { More } from "../components/SpacePicker";
 import { type Act, memories, MoveQuestion, SkillQuestion, Suggestion, useWaiting } from "../components/Waiting";
 import { Button, Confirm, KindMark, LoadError, spaceName, Still, useResting } from "../components/ui";
@@ -115,6 +116,7 @@ function SameRow({ d, act }: { d: MemoryDuplicate; act: Act }) {
 
 /** A memory whose document changed: what it says, and the passage as it is now (Knowledge Library §9.5). */
 function SourceChangedRow({ m, act }: { m: SourceChangedItem; act: Act }) {
+  const undoable = useUndoable();
   const c = m.citation, d = c.document, gone = c.status === "deleted";
   return (
     <li className={li}>
@@ -125,8 +127,7 @@ function SourceChangedRow({ m, act }: { m: SourceChangedItem; act: Act }) {
         {c.passage ? <blockquote tabIndex={0} className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap text-[14px] leading-relaxed">{c.passage}</blockquote> : null}</figure> : null}
       <div className="mt-4 flex flex-wrap gap-2">
         <Button onClick={() => act(() => api.stillTrue(m.id), "Kept.")}>Keep it</Button>
-        <Confirm title="End this memory?" action="End it" onConfirm={() => act(() => api.end(m.id), "Ended. Your AI tools stop using it.")}
-          body={<><p className="font-serif text-[16px] text-ink">"{m.text}"</p><p className="mt-2">Your AI tools stop using it. It stays in the history.</p></>} trigger={<Button>End it</Button>} />
+        <Button onClick={() => act(() => api.end(m.id), (r) => undoable({ text: "Ended. Your AI tools stop using it." }, (r as { undo?: Undo }).undo))}>End it</Button>
       </div>
     </li>);
 }

@@ -1,16 +1,17 @@
 import { ChevronRight, Ellipsis, FileText, History, Import, ListChecks, MessagesSquare, Network, Plus, ScrollText, Search, SlidersHorizontal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, KINDS, kindName, type EntityItem, type Me, type MemoryItem } from "../api";
+import { api, KINDS, kindName, type EntityItem, type Me, type MemoryItem, type Undo } from "../api";
 import { Editor } from "../components/Editor";
 import { sharing } from "../components/Layout";
 import { ActionMenu, type MenuItem } from "../components/ActionMenu";
 import { DockBar, useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
 import { ContextTabs } from "../components/Nav";
+import { useUndo } from "../components/Past";
 import { Button, day, inputCls, KindMark, LoadError, plural, Sheet, spaceName } from "../components/ui";
 
-const TYPE: Record<string, string> = { you: "You", person: "Person", organization: "Organisation", project: "Project", repo: "Repository",
+export const TYPE: Record<string, string> = { you: "You", person: "Person", organization: "Organisation", project: "Project", repo: "Repository",
   system: "Tool or system", tool: "Tool", place: "Place", concept: "Topic", event: "Event", document: "Document" };
 const memories = (n: number) => plural(n, "memory", "memories");
 const LIMIT = 500;                 // what the server sends at once
@@ -51,9 +52,10 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   // Saving makes a new version: the focus goes to its row, once the list shows it.
   const saved = useRef("");
   useLayoutEffect(() => { const row = saved.current && document.getElementById(`m-${saved.current}`); if (row) { saved.current = ""; row.focus({ preventScroll: true }); } }, [data]);
-  const done = (msg: string, id?: string, where = "~") => {
+  const tell = useUndo();
+  const done = (msg: string, id?: string, where = "~", undo?: Undo) => {
     if (!into.startsWith("~") && editing === "new") { back(); say({ text: msg, link: { to: `/context?space=${encodeURIComponent(where)}`, label: "See it" } }); onChange(); return; }
-    saved.current = id ?? ""; setNotice(msg); setEditing(null); load(); onChange();
+    saved.current = id ?? ""; tell({ text: msg }, undo); setEditing(null); load(); onChange();
   };
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const n = new Set(cur); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; });
   // The button that was pressed is gone: the focus goes to the one that took its place.

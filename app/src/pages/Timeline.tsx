@@ -1,83 +1,99 @@
-import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, kindName, type Me } from "../api";
+import { api, kindName, type EntityItem, type Me, type MemoryItem, type TimelineEvent } from "../api";
+import { Editor } from "../components/Editor";
 import { sharing } from "../components/Layout";
+import { useChanges, useMessages } from "../components/Messages";
+import { MoveSheet } from "../components/MoveSheet";
 import { Back } from "../components/Nav";
+import { PastSheet, useBringBack, useUndo } from "../components/Past";
+import { TYPE } from "./Context";
 import { Button, inputCls, KindMark, LoadError, spaceName } from "../components/ui";
 
-interface Event {
-  at: string; type: "added" | "changed" | "ended";
-  record: { kind: "memory" | "entity" | "link"; id: string; text: string; type: string; space: string; about?: string };
-  by: string; replaces?: { id: string; text: string };
-}
-
-const VERB = { added: "Added", changed: "Changed", ended: "Ended" } as const;
+const VERB = { added: "Added", changed: "Changed", ended: "Ended", back: "Brought back" } as const;
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const PAGE = 50;
 
-// What changed in your context, newest first: what your AI tools (and you) added, changed and ended.
-export function Timeline({ me }: { me: Me }) {
-  const [events, setEvents] = useState<Event[] | null>(null);
+/** What changed in your context, newest first. Each memory opens; one that ended can be brought back. */
+export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
+  const [events, setEvents] = useState<TimelineEvent[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
-  const space = params.get("space") ?? "";
-  const setSpace = (v: string) => setParams(v ? { space: v } : {}, { replace: true });
+  const space = params.get("space") ?? "", shares = sharing(me);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const load = async (before?: string) => {
+  const [open, setOpen] = useState<{ item: MemoryItem; entities: EntityItem[] } | null>(null), [past, setPast] = useState<string | null>(null), [moving, setMoving] = useState<string[] | null>(null);
+  const { say } = useMessages(), tell = useUndo(), { bring, busy } = useBringBack();
+  const latest = useRef(0), shown = useRef(PAGE);
+  shown.current = Math.min(Math.max(events?.length ?? 0, PAGE), 200);
+  /** `before`: the next page. Else from the top again, as much as there was. */
+  const load = useCallback(async (before?: string) => {
+    const n = ++latest.current;
     setLoading(true); setError("");
     try {
-      const q = new URLSearchParams({ ...(before ? { before } : {}), ...(space ? { space } : {}) });
-      const r = await api.get<{ events: Event[]; next: string | null }>(`/timeline?${q}`);
+      const q = new URLSearchParams({ limit: String(before ? PAGE : shown.current), ...(before ? { before } : {}), ...(space ? { space } : {}) });
+      const r = await api.get<{ events: TimelineEvent[]; next: string | null }>(`/timeline?${q}`);
+      if (n !== latest.current) return;
       setEvents((cur) => (before && cur ? [...cur, ...r.events] : r.events)); setNext(r.next);
-    } catch (e) { setError((e as Error).message); } finally { setLoading(false); }
-  };
-  useEffect(() => { setEvents(null); void load(); }, [space]); // eslint-disable-line react-hooks/exhaustive-deps
+    } catch (e) { if (n === latest.current) setError((e as Error).message); } finally { if (n === latest.current) setLoading(false); }
+  }, [space]);
+  useEffect(() => { setEvents(null); void load(); }, [load]);
+  useChanges(() => { void load(); onChange(); });
 
-  const days: [string, Event[]][] = [];
+  /** One that counts now opens to be changed, one that doesn't to be read and brought back. */
+  const show = async (id: string, current: boolean) => {
+    if (!current) { setPast(id); return; }
+    try { const d = await api.context({ id }); setPast(null); if (d.memories[0]) setOpen({ item: d.memories[0], entities: d.entities }); else setPast(id); }
+    catch (e) { say({ text: (e as Error).message, tone: "error" }); }
+  };
+
+  const days: [string, TimelineEvent[]][] = [];
   for (const e of events ?? []) {
     const d = day(e.at);
     if (days.at(-1)?.[0] === d) days.at(-1)![1].push(e); else days.push([d, [e]]);
   }
+  const line = (e: TimelineEvent) => {
+    const r = e.record, over = e.type === "ended", arrow = r.kind === "memory" || (r.kind === "entity" && r.current);
+    const cls = "group flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper/60";
+    const body = <><span className="min-w-0 flex-1">
+      <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-graphite"><span className={over ? "" : "font-medium text-ink"}>{VERB[e.type]}</span>
+        {r.kind === "memory" ? <KindMark kind={r.type} label={kindName(r.type)} /> : <span>{r.kind === "entity" ? TYPE[r.type] ?? r.type : "Link"}</span>}<span className="ml-auto tabular-nums">{time(e.at)}</span></span>
+      <span className={`mt-0.5 block font-serif text-[17px] leading-snug [overflow-wrap:anywhere] ${over ? "text-graphite" : ""} ${arrow ? "group-hover:text-iris" : ""}`}>{r.text}</span>
+      {e.replaces ? <span className="mt-1 block text-[13px] text-graphite [overflow-wrap:anywhere]">Was: {e.replaces.text}</span> : null}
+      <span className="mt-1 block text-[13px] text-graphite empty:hidden">{[r.about ? `about ${r.about}` : "", shares ? spaceName(r.space) : "", e.by ? `by ${e.by}` : ""].filter(Boolean).join(", ")}</span></span>
+      {arrow ? <ChevronRight size={18} aria-hidden className="shrink-0 text-graphite group-hover:text-iris" /> : null}</>;
+    return r.kind === "memory" ? <button className={cls} onClick={() => void show(r.id, r.current)}>{body}</button>
+      : arrow ? <Link className={cls} to={`/context?about=${encodeURIComponent(r.id)}`}>{body}</Link> : <div className="flex items-center gap-3 px-4 py-3">{body}</div>;
+  };
 
   return (
     <div>
-      <Back to="/context">Context</Back>
+      <Back to={space && !space.startsWith("~") ? `/spaces/${space}` : "/context"}>{space && !space.startsWith("~") ? spaceName(space) : "Context"}</Back>
       <h1 className="text-[28px] font-semibold tracking-tight">History</h1>
-      <p className="mt-1 max-w-[65ch] text-graphite">What you and your AI tools added, changed and ended.</p>
-      {sharing(me) ? <div className="mt-5 flex flex-wrap items-end gap-3">
-        <label className="text-sm font-medium">Space<br />
-          <select value={space} onChange={(e) => setSpace(e.target.value)} className={`${inputCls} mt-1 w-56`}>
-            <option value="">All spaces</option>
-            {me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}
-          </select>
-        </label>
-      </div> : null}
-      <div className="mt-4" aria-live="polite">{error ? <LoadError message={error} retry={() => void load(events ? next ?? undefined : undefined)} /> : null}</div>
+      {shares ? <label className="mt-2 flex items-center gap-2 text-sm text-graphite">Space:
+        <select value={space} onChange={(e) => setParams(e.target.value ? { space: e.target.value } : {}, { replace: true })} className={`${inputCls} !w-auto min-w-0 max-w-full truncate !py-1 text-ink`}>
+          <option value="">All</option>{me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label> : null}
+      {error ? <div className="mt-4"><LoadError message={error} retry={() => void load(events ? next ?? undefined : undefined)} /></div> : null}
 
       {events === null ? error ? null : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : events.length === 0
         ? <div className="mt-8 border-y border-rule py-10 text-center"><p className="font-medium">Nothing here yet.</p>
-            <p className="mt-1 text-sm text-graphite">When your AI tools save something, it shows up here. <Link to="/connections" className="text-iris underline">Connect an AI tool</Link></p></div>
+            <p className="mt-1 text-sm text-graphite">What you and your AI tools save, change and end shows up here. <Link to="/connections" className="text-iris underline">Connect an AI tool</Link></p></div>
         : days.map(([d, es]) => (
-          <section key={d} className="mt-8" aria-label={d}>
-            <h2 className="text-[13px] font-semibold uppercase tracking-wide text-graphite">{d}</h2>
+          <section key={d} className="mt-6" aria-label={d}>
+            <h2 className="text-[15px] font-semibold">{d}</h2>
             <ol className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">{es.map((e) => (
-              <li key={`${e.type}${e.record.id}${e.at}`} className="grid grid-cols-[4.5rem_1fr] gap-x-4 px-4 py-3">
-                <span className="pt-0.5 text-[13px] tabular-nums text-graphite">{time(e.at)}</span>
-                <div className="min-w-0">
-                  <p className="text-[13px] text-graphite">
-                    <span className={e.type === "ended" ? "text-graphite" : "font-medium text-ink"}>{VERB[e.type]}</span>{" "}
-                    {e.record.kind === "memory" ? <KindMark kind={e.record.type} label={kindName(e.record.type)} /> : <span>{e.record.kind === "entity" ? e.record.type : "link"}</span>}
-                  </p>
-                  <p className={`mt-0.5 font-serif text-[17px] leading-snug ${e.type === "ended" ? "text-graphite line-through decoration-rule" : ""}`}>
-                    {e.record.text}
-                  </p>
-                  {e.replaces ? <p className="mt-1 text-[13px] text-graphite">Was: <span className="line-through decoration-rule">{e.replaces.text}</span></p> : null}
-                  <p className="mt-1 text-[12px] text-graphite">{[e.record.about ? `about ${e.record.about}` : "", sharing(me) ? spaceName(e.record.space) : "", e.by ? `by ${e.by}` : ""].filter(Boolean).join(" · ")}</p>
-                </div>
+              <li key={`${e.type}${e.record.id}${e.at}`}>{line(e)}
+                {e.back ? <div className="-mt-1 px-4 pb-3"><Button aria-label={`Bring it back: ${e.record.text}`} aria-busy={busy === e.record.id} onClick={() => { if (e.back!.ask) setPast(e.record.id); else void bring(e.record.id, e.back!.seen); }}>Bring it back</Button></div> : null}
               </li>))}</ol>
           </section>))}
-      {next ? <div className="mt-6"><Button onClick={() => load(next)} disabled={loading}>{loading ? "Loading…" : "Show older"}</Button></div> : null}
+      {next ? <div className="mt-6"><Button onClick={() => void load(next)} disabled={loading}>{loading ? "Loading…" : "Show older"}</Button></div> : null}
+
+      <PastSheet id={past} onClose={() => setPast(null)} onOpen={(id) => void show(id, true)} />
+      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} onClose={() => setOpen(null)}
+        onDone={(msg, _id, _where, undo) => { setOpen(null); tell({ text: msg, focus: true }, undo); void load(); onChange(); }} onMove={(id) => setMoving([id])} />
+      <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => setOpen(null)} />
     </div>
   );
 }

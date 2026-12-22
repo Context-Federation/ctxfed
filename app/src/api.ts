@@ -17,6 +17,13 @@ export interface MemoryItem { id: string; kind: Kind; text: string; detail: stri
   yours_to_accept?: boolean;
   /** Where an AI tool asked to move it, and the question on Needs you; this person decides. */
   move_to?: string; move_ask?: string }
+/** The way back from what was just done (src/hosted/back.ts): end the new one, or bring the earlier one back in place of `over`. */
+export type Undo = { end: string } | { back: string; over?: string; seen: string };
+/** What bringing a memory back would do: what `ends`, who else would see it (`more`, in `to`), whether it only `waits` for one of `owners`. */
+export interface Back { ends: { id: string; text: string }[]; more: People; to: string; waits: boolean; owners: string[]; withdraws?: true; seen: string }
+export type Brought = Back & { id: string; state: "proposed" | "confirmed"; undo?: Undo };
+export interface MemoryVersion { id: string; kind: Kind; text: string; detail: string | null; from: string; space: string; created_at: string; ended_at: string | null; in_force: boolean; back?: Back; /** Why it can't come back. */ why?: string }
+export interface MemoryHistory { versions: MemoryVersion[]; /** What counts now, when this one was replaced. */ newer: { id: string; text: string } | null }
 /** One line of what AI tools read first. */
 export interface BriefLine { id: string; kind: Kind; text: string; space: string; about: string | null }
 export interface Brief { markdown: string; focus: { id: string; type: string; label: string } | null; sections: Record<"rules" | "you" | "now" | "more", BriefLine[]>; omitted: number }
@@ -143,9 +150,12 @@ export const api = {
   graph: (space?: string) => call<GraphData>(`/graph${space ? `?space=${encodeURIComponent(space)}` : ""}`),
   add: (b: { kind: Kind; text: string; space?: string; about?: string[] }) => call<{ id: string; state: "proposed" | "confirmed" | null }>("/memories", { method: "POST", body: b }),
   split: (id: string, parts: { text: string; kind: Kind; about: string[] }[]) => call<{ ids: string[] }>(`/memories/${encodeURIComponent(id)}/split`, { method: "POST", body: { parts } }),
-  history: (id: string) => call<{ versions: { id: string; kind: string; text: string; from: string; created_at: string; ended_at: string | null }[] }>(`/memories/${encodeURIComponent(id)}/history`),
-  edit: (id: string, b: { text?: string; kind?: Kind; about?: string[] }) => call<{ id: string; state?: "proposed" | "confirmed" | null }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
-  end: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
+  history: (id: string) => call<MemoryHistory>(`/memories/${encodeURIComponent(id)}/history`),
+  edit: (id: string, b: { text?: string; detail?: string; kind?: Kind; about?: string[] }) => call<{ id: string; state?: "proposed" | "confirmed" | null; undo?: Undo }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
+  end: (id: string) => call<{ ok: true; undo?: Undo }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
+  /** Brings a memory back, for what the page showed (`seen`). `over`: the one it takes the place of. 409: nothing happened. */
+  reopen: (id: string, seen: string, over?: string) => call<Brought>(`/memories/${encodeURIComponent(id)}/reopen`, { method: "POST", body: { seen, over } }),
+  undo: (u: Undo): Promise<unknown> => ("end" in u ? api.end(u.end) : api.reopen(u.back, u.seen, u.over)),
   remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
   review: () => call<{ proposed: ReviewItem[]; moves: MoveAsk[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] }>("/review"),
   /** One memory that waits for this person, as Needs you shows it. */
@@ -215,8 +225,10 @@ export interface HealthData { hours: { hour: string; requests: number; errors: n
 /** Something that brings documents into a space. `current`: its last sync worked and is recent enough. */
 export interface OverviewSource { id: string; name: string; space: string; state: "active" | "paused" | "error" | "disabled"; running: boolean; current: boolean; last_ok_at: string | null;
   last_run: { finished_at: string; outcome: "ok" | "partial" | "failed"; errors: { code: string; message: string }[] } | null }
-export interface TimelineEvent { at: string; type: "added" | "changed" | "ended";
-  record: { kind: "memory" | "entity" | "link"; id: string; text: string; type: string; space: string; about?: string }; by: string; replaces?: { id: string; text: string } }
+export interface TimelineEvent { at: string; type: "added" | "changed" | "ended" | "back";
+  record: { kind: "memory" | "entity" | "link"; id: string; text: string; type: string; space: string; about?: string; current: boolean }; by: string; replaces?: { id: string; text: string };
+  /** This person can bring it back; `ask`: something else happens with it, so its panel says that first. */
+  back?: { seen: string; ask: boolean } }
 /** Someone in a space. `role`: what they can do, wherever it comes from; `direct`: what was set here, which can be less. `through`: the space around it that lets them in as well. Email and `also_in` (spaces inside where they have a place of their own): owners only. */
 export interface SpaceMember { user: string; label: string; role: SpaceRole; direct: SpaceRole | null; you: boolean; inherited: boolean; through: { name: string; role: SpaceRole } | null; email?: string | null; also_in?: string[] }
 /** `parent`: the path of the space around it, when they can see that; `outer`: what it is called. `tools`: how many of their AI tools read this space. */

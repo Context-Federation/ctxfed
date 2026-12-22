@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type Brief, type BriefLine, type Connection, type ConnectionsData, type EntityItem, type Invitation, type Me, type MemoryItem } from "../api";
 import { CopyButton, Dot, OpenLink, QUESTION, toolFor, Value, WAIT_MS, Works } from "../components/AddTool";
 import { Editor } from "../components/Editor";
+import { useUndo } from "../components/Past";
 import { focusPage } from "../components/focus";
 import { inviters, later, setLater, sharing } from "../components/Layout";
 import { LetTools } from "../components/LetTools";
@@ -32,7 +33,7 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
   const [text, setText] = useState("");         // the field's words, until they are saved
   const [moving, setMoving] = useState<string[] | null>(null);
   const [joined, setJoined] = useState("");
-  const { say, setError } = useMessages();
+  const { say, setError } = useMessages(), tell = useUndo();
   const load = useCallback(() => api.brief(focus || undefined).then((b) => { setBrief(b); setFailed(""); }, (e: Error) => setFailed(e.message)), [focus]);
   useEffect(() => { setBrief(null); void load(); }, [load]);
   const changed = () => { onChange(); void load(); };
@@ -98,7 +99,7 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
         </section></>}
 
       <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} words={{ text, set: setText }} onClose={() => setOpen(null)}
-        onDone={(msg) => { setOpen(null); say({ text: msg, focus: true }); changed(); }} onMove={(id) => setMoving([id])} />
+        onDone={(msg, _id, _where, undo) => { setOpen(null); tell({ text: msg, focus: true }, undo); changed(); }} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => setOpen(null)} />
     </div>
   );

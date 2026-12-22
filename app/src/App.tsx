@@ -41,7 +41,7 @@ export function App() {
           <Route path="/" element={<Home me={me} onChange={refresh} />} />
           <Route path="/context" element={<Context me={me} onChange={refresh} />} />
           <Route path="/map" element={<Suspense fallback={<p className="p-8 text-graphite">Loading the map…</p>}><MapPage /></Suspense>} />
-          <Route path="/timeline" element={<Timeline me={me} />} />
+          <Route path="/timeline" element={<Timeline me={me} onChange={refresh} />} />
           {me.features.includes("plan") ? <Route path="/billing" element={<Billing />} /> : null}
           {me.features.includes("team") ? <Route path="/team" element={<Team />} /> : null}
           {me.features.includes("library") ? <><Route path="/chats" element={<Chats me={me} />} /><Route path="/sessions/:id" element={<Chats me={me} />} /></> : null}

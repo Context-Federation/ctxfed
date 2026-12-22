@@ -34,6 +34,26 @@ describe("MCP surface", () => {
       spec_version: "0.2", optional_tools: ["get_dossier"], search_modes: ["lexical"], limits: { max_bulk_records: 500, max_dossier_tokens: 16000 } });
   });
 
+  // Every session of every connected tool pays for these before any work starts (about 4 characters a token). The limits
+  // are the size on the day they were set: to add something, shorten something else, or raise them on purpose.
+  it("keeps the fixed cost of a session within its token budget", async () => {
+    const cost = async (opts: Parameters<typeof buildServer>[2]) => {
+      const { cf, connection } = openLocal(":memory:");
+      const c = new Client({ name: "test", version: "0" });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await Promise.all([buildServer(cf, () => connection, opts).connect(a), c.connect(b)]);
+      const { tools } = await c.listTools();
+      return { tools: Math.ceil(JSON.stringify(tools).length / 4), instructions: Math.ceil(c.getInstructions()!.length / 4),
+               remember: Math.ceil(JSON.stringify(tools.find((t) => t.name === "remember")).length / 4) };
+    };
+    const local = await cost({}), hosted = await cost({ sharedSpaces: true, library: {} as never });
+    expect(local.tools).toBeLessThanOrEqual(4025);
+    expect(local.remember).toBeLessThanOrEqual(1341);
+    expect(local.instructions).toBeLessThanOrEqual(785);
+    expect(hosted.tools).toBeLessThanOrEqual(4640);
+    expect(hosted.instructions).toBeLessThanOrEqual(880);
+  });
+
   it("remembers and briefs end to end", async () => {
     const c = await connect();
     const r = await c.callTool({ name: "remember", arguments: {

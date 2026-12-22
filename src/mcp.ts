@@ -96,8 +96,8 @@ const schemas = {
         record_types: z.array(z.enum(["memory", "entity", "link"])).optional(), about: z.string().optional().describe("Entity ref: memories about it"),
         query: z.string().optional().describe("Selects every record search would return"),
       }).describe("Needs ids, space or query; all given filters must match"),
-      move_to: z.string().optional().describe("Space path; moves that let more people see a record wait for the person's review"),
-      add_about: z.array(z.string()).optional().describe("Entity refs to file the selected memories under too (tags are entities)"),
+      move_to: z.string().optional().describe("Space path; moves that let more people see a record wait for review"),
+      add_about: z.array(z.string()).optional().describe("Entity refs to file them under too"),
       remove_about: z.array(z.string()).optional().describe("Entity refs to remove; never the main subject (about[0])"),
       max: z.number().int().optional().describe("Refuse if more records match; default 100, at most 500"),
     })).optional().describe("Move or re-tag many records at once; try dry_run first to see the count"),
@@ -130,7 +130,7 @@ const schemas = {
   save_skill: z.looseObject({
     space: z.string().optional().describe("Space path; default the connection's save location"),
     files: z.array(z.looseObject({ path: z.string(), text: z.string().optional(), base64: z.string().optional(), executable: z.boolean().optional() }))
-      .describe("The complete skill folder: SKILL.md (frontmatter with name and description) and any other files"),
+      .describe("The whole folder: SKILL.md (frontmatter with name and description) and any other files"),
     base_version: z.number().int().optional().describe("The confirmed version this was written against"),
     note: z.string().optional().describe("What changed, for the reviewer"),
     about: z.array(z.string()).optional(), scope: z.array(z.string()).optional(),
@@ -148,8 +148,8 @@ const schemas = {
     max_tokens: z.number().int().optional().describe("Upper bound, default 2000, at most 8000"),
   }),
   get_document: z.looseObject({
-    id: z.string().describe("Document id, a citation such as doc_…#c3, or the document's upstream URL"),
-    hash: z.string().optional().describe("With a citation: the cited chunk's hash, so it resolves after the document changed"),
+    id: z.string().describe("Document id, citation (doc_…#c3) or upstream URL"),
+    hash: z.string().optional().describe("With a citation: its hash, so it resolves after the document changed"),
     chunks: z.string().optional().describe("\"c3\", \"c3-c7\" or \"c2,c5\"; default from c1"),
     around: z.number().int().optional().describe("With a citation: chunks of context on each side, default 1"),
     max_tokens: z.number().int().optional().describe("Upper bound, default 4000, at most 20000"),
@@ -161,17 +161,17 @@ const schemas = {
 // and in testing it didn't change claude.ai's choice anyway. Steering belongs to the user's own settings
 // (the "Make your AI use it" line), which worked (spec OQ-1).
 const DESCRIPTIONS: Record<keyof typeof schemas, string> = {
-  get_context_brief: "The user's context brief from Context Federation, the context store their AI tools share: their rules, preferences, people, projects, decisions and current status. Useful at the start of a conversation. Pass focus when the topic is clear.",
-  search: "Searches the user's Context Federation store for facts, preferences, decisions, people and projects, for example when they ask what you know or refer to something from earlier. Results include their space and id.",
-  get_entity: "Everything the user keeps about one person, project or thing: its current memories and direct links, with ids.",
-  remember: `Saves to the user's Context Federation store, which their connected AI tools share: memories (kinds: ${MEMORY_KINDS.join(", ")}), entities and links, in batches. Useful when the user asks you to remember something or states a preference, rule, fact or decision. Each memory holds one thing about one main subject (first in about); a changed memory is saved with supersedes. Rules written by an assistant wait for the user's confirmation. Per-item results say what was skipped and why. Entity types: ${VOCABULARY.entity_types.join(", ")}. Link types: ${VOCABULARY.link_types.join(", ")}. Can also create sub-spaces, move records (one by one, or many at once with bulk, which also re-tags memories by adding entities to about) and mark memories helpful.`,
-  get_dossier: "Everything the user's Context Federation store holds about one topic (a person, project, repo, space or free text): status, rules, decisions, facts, links and what they connect to, within a token budget, with ids to cite. Useful when a task needs depth rather than the session-start brief.",
-  list_skills: "Lists the shared skills (SKILL.md instructions confirmed by the user or their team) this connection can read, with names, descriptions and spaces.",
-  get_skill: "Loads one confirmed shared skill: its SKILL.md instructions, or another file of it, plus its file list. Scripts are returned as text to read.",
-  save_skill: "Shares a skill (a SKILL.md folder in the Agent Skills format) in a space, as a new skill or a new version. It waits for the space owner's confirmation, with a diff, before it is served or synced to anyone.",
-  search_knowledge: "Searches the knowledge library: long documents (runbooks, READMEs, docs, notes) kept in the user's spaces, not part of the context brief. Returns passages with citations (doc_…#c3), their document, space and source; without a query, lists documents. Useful when the brief and search don't answer how something works or what was written down.",
-  get_document: "Reads a document from the knowledge library: all of it, a chunk range (\"c3-c7\"), or the passage around a citation (doc_…#c3) with context. Long documents come back in parts with an outline and where to continue.",
-  forget: 'Ends a record in the user\'s Context Federation store when it is no longer true (mode "end", keeps history), or deletes it when the user asks to erase it (mode "delete"). Confirmed rules are ended by the person in the app; to change one, save the new rule with supersedes.',
+  get_context_brief: "The user's brief from Context Federation, the context store their AI tools share: rules, preferences, people, projects, decisions and current status. Useful at the start of a conversation. Pass focus when the topic is clear.",
+  search: "Searches the user's Context Federation store (facts, preferences, decisions, people, projects), for example when they ask what you know or refer to something earlier. Results include space and id.",
+  get_entity: "One person, project or thing: its current memories and direct links, with ids.",
+  remember: `Saves to the user's Context Federation store, which their AI tools share: memories, entities and links, in batches. Useful when the user asks you to remember something or states a preference, rule, fact or decision. Each memory holds one thing about one main subject (first in about); a changed one is saved with supersedes. Rules written by an assistant wait for the user's confirmation. Results say what was skipped and why. Entity types: ${VOCABULARY.entity_types.join(", ")}. Link types: ${VOCABULARY.link_types.join(", ")}. Can also create sub-spaces, move records (moves, or many at once with bulk, which also re-tags) and mark memories helpful.`,
+  get_dossier: "Everything the user's store holds about one topic: status, rules, decisions, facts, links and what they connect to, within a token budget, with ids to cite. Useful when a task needs more depth than the brief.",
+  list_skills: "Lists the shared skills (SKILL.md instructions confirmed by the user or their team), with descriptions and spaces.",
+  get_skill: "Loads one confirmed shared skill: its SKILL.md or another of its files, plus the file list. Scripts come back as text to read.",
+  save_skill: "Shares a skill (a SKILL.md folder in the Agent Skills format) in a space, new or as a new version. Nobody gets it until the space's owner has confirmed the diff.",
+  search_knowledge: "Searches the knowledge library: long documents (runbooks, READMEs, docs, notes) in the user's spaces, which aren't in the brief. Returns passages with citations (doc_…#c3), document, space and source. Useful when the brief and search don't answer how something works or what was written down.",
+  get_document: "Reads a document from the knowledge library: all of it, a chunk range, or the passage around a citation (doc_…#c3). Long documents come in parts, with an outline and where to continue.",
+  forget: 'Ends a record that is no longer true (mode "end", keeps history), or erases it when the user asks for that (mode "delete"). Confirmed rules are ended by the person in the app; to change one, save the new rule with supersedes.',
 };
 
 // Display names (MCP tool titles); directories such as Claude's require one per tool.

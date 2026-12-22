@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
-import { addUser, createSharedSpace, inviteEmail } from "../src/hosted/accounts.js";
+import { addMember, addUser, cancelSpaceInvite, createSharedSpace, deleteUser, inviteEmail, invitesForUser, inviteToSpace, setSpaceRole } from "../src/hosted/accounts.js";
 import { createHostedApp, type HostedOptions } from "../src/hosted/server.js";
 import { identitiesForUser, providersFromEnv, signupAllowed, signupPolicyFromEnv } from "../src/hosted/signin.js";
 
@@ -215,9 +215,9 @@ describe("shared spaces in the browser", () => {
     expect(await call(sarah, "POST", "/spaces", { name: "family" })).toContain("is taken");
     expect(await call(sarah, "POST", "/spaces/family/invites", { email: "Bob@NovaPay.example", role: "editor" })).toContain("Invited");
     expect(await call(sarah, "POST", "/spaces/family/invites", { email: "zoe@novapay.example", role: "reader" })).toContain("Invited");
-    expect(await call(sarah, "GET", "/spaces")).toContain("bob@novapay.example");
+    expect(await call(sarah, "GET", "/spaces/family/overview")).toContain("bob@novapay.example");
 
-    expect(await call(sarah, "POST", "/spaces", { name: "family/announcements" })).toContain("Use lowercase letters");
+    expect(await call(sarah, "POST", "/spaces", { name: "Announcements", slug: "family/announcements" })).toContain("Use lowercase letters");
     const bobRes = await signIn(h.base, (await startAuthorize(h.base, h.clientId)).txn, { sub: "b1", email: "bob@novapay.example", email_verified: true });
     expect(await bobRes.text()).not.toContain('value="family"');                   // invited, not joined: nothing on the consent page yet
     expect(spacesForUser(h.cf, idOf("bob@novapay.example")).map((x) => x.path)).not.toContain("family");
@@ -226,7 +226,7 @@ describe("shared spaces in the browser", () => {
     expect(spacesForUser(h.cf, zoe).map((x) => x.path)).not.toContain("family"); // unverified email doesn't redeem invites
 
     const bob = sessionFrom(bobRes);
-    expect(await call(bob, "GET", "/spaces")).toContain('"invitations":[{"space":"family"');
+    expect(await call(bob, "GET", "/spaces")).toContain('"invitations":[{"space":"family","name":"family"');
     expect(await call(bob, "POST", "/invitations/family", { answer: "accept" })).toContain("You joined family");
     expect(spacesForUser(h.cf, idOf("bob@novapay.example")).map((x) => x.path)).toContain("family");
     expect(await call(bob, "POST", "/invitations/family", { answer: "accept" })).toContain("no longer there");
@@ -264,6 +264,64 @@ describe("invite-only sign-up (allowSignup)", () => {
     const friend = await signIn(h.base, (await startAuthorize(h.base, h.clientId)).txn, { sub: "f1", email: "friend@x.example", email_verified: true });
     expect(friend.status).toBe(200);
     h.close();
+  });
+});
+
+describe("an invitation to a space as the way in", () => {
+  const person = (n: string, email = `${n}@x.example`, email_verified = true) => ({ sub: n, email, email_verified });
+  /** Sarah owns choir, on a server where people come by invitation. */
+  const choir = async (opts: Partial<HostedOptions> = {}) => {
+    const h = await hosted(opts, (cf) => { for (const u of ["sarah", "mia"]) addUser(cf, u, u); createSharedSpace(cf, { path: "choir", owner: "sarah" }); });
+    const arrive = async (claims: Record<string, unknown>) => signIn(h.base, (await startAuthorize(h.base, h.clientId)).txn, claims);
+    return { ...h, arrive, invite: (email: string, by = "sarah") => inviteToSpace(h.cf, "choir", email, "editor", by) };
+  };
+
+  it("opens an account for the invited address only, verified, while the invitation waits; joining stays a choice", async () => {
+    const h = await choir();
+    h.invite("Rob@x.example"); h.invite("ana@x.example"); h.invite("tom@x.example");
+    expect((await h.arrive(person("eve"))).status).toBe(403);
+    expect((await h.arrive(person("rob0", "rob@x.example", false))).status).toBe(403);
+    expect((await h.arrive(person("rob"))).status).toBe(200);
+    const rob = (h.cf.store.db.prepare("SELECT user FROM identities WHERE subject = 'rob'").get() as { user: string }).user;
+    expect(invitesForUser(h.cf, rob)).toMatchObject([{ space: "choir" }]);
+    expect(h.cf.store.members().some((m) => m.user === rob)).toBe(false);
+    // Taken back, or from someone who doesn't own the space any more: no way in.
+    cancelSpaceInvite(h.cf, "choir", "ana@x.example");
+    expect((await h.arrive(person("ana"))).status).toBe(403);
+    addMember(h.cf, "choir", "mia", "owner"); setSpaceRole(h.cf, "choir", "sarah", "editor");
+    expect((await h.arrive(person("tom"))).status).toBe(403);
+    h.close();
+  });
+
+  it("stops at a number of accounts per owner, says why, and counts again when one is deleted", async () => {
+    const h = await choir({ invitesOpenAccounts: { perOwner: 1 } });
+    for (const n of ["one", "two", "three"]) h.invite(`${n}@x.example`);
+    expect((await h.arrive(person("one"))).status).toBe(200);
+    const full = await h.arrive(person("two"));
+    expect(full.status).toBe(429);
+    expect(await full.text()).toContain("the person who invited you");
+    // Someone else's invitation still works.
+    addMember(h.cf, "choir", "mia", "owner"); h.invite("three@x.example", "mia");
+    expect((await h.arrive(person("three"))).status).toBe(200);
+    deleteUser(h.cf, (h.cf.store.db.prepare("SELECT user FROM identities WHERE subject = 'one'").get() as { user: string }).user);
+    expect((await h.arrive(person("two"))).status).toBe(200);
+    h.close();
+  });
+
+  it("counts towards the day's places, and is off where sign-up works by domain or was turned off", async () => {
+    const day = await choir({ maxSignupsPerDay: 1 });
+    day.invite("one@x.example"); day.invite("two@x.example");
+    expect((await day.arrive(person("one"))).status).toBe(200);
+    expect((await day.arrive(person("two"))).status).toBe(429);
+    day.close();
+    for (const opts of [{ invitesOpenAccounts: false }, { signup: { domains: ["novapay.example"] } }]) {
+      const h = await choir(opts); h.invite("rob@x.example");
+      expect((await h.arrive(person("rob"))).status).toBe(403);
+      h.close();
+    }
+    const both = await choir({ signup: { domains: ["novapay.example"] }, invitesOpenAccounts: true }); both.invite("rob@x.example");
+    expect((await both.arrive(person("rob"))).status).toBe(200);
+    both.close();
   });
 });
 

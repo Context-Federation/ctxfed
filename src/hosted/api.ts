@@ -14,7 +14,7 @@ import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
-import { moveSuggestions, setSpaceDescription, spaceOverview, spacesHealth } from "./overview.js";
+import { moveSuggestions, setSpaceDescription, spaceOverview } from "./overview.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountKnowledgeApi } from "./api-knowledge.js";
 import { mountSourcesApi } from "./api-sources.js";
@@ -116,7 +116,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
         return { connected: conns.length, setup_done: conns.filter((c) => !!c.last_read_at || c.untracked).length, saved_from_tools: fromTools,
                  devices: opts.library ? opts.library.devices(user).length : null };
       })(),
-      spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
+      spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, name: s.name, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
       features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false,
     });
   });
@@ -406,18 +406,11 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   // One space at a glance (the space overview page) and its description (owners).
   router.get("/spaces/:path/overview", (req, res) => {
     try {
-      const stale = Number(req.query.stale_days);
-      res.json(spaceOverview(cf, me(res), String(req.params.path), { staleDays: Number.isFinite(stale) && stale > 0 ? stale : undefined,
-        connections: opts.provider ? (u) => [...opts.provider!.listConnections(u), ...listHookKeys(cf, u).map((k) => ({ granted: k.spaces }))] : undefined }));
+      res.json(spaceOverview(cf, me(res), String(req.params.path)));
     } catch (e) {
       if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : 400, e.message, e.code);
       throw e;
     }
-  });
-  // A compact health line per space for the Spaces list: the overview's own figures, counted the same way.
-  router.get("/spaces/health", (req, res) => {
-    const stale = Number(req.query.stale_days);
-    res.json(spacesHealth(cf, me(res), { staleDays: Number.isFinite(stale) && stale > 0 ? stale : undefined }));
   });
   // Personal items that look as if they belong in a shared space, for its owners to pick and move (nothing moves here).
   router.get("/spaces/:path/move-suggestions", (req, res) => {

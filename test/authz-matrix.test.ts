@@ -82,7 +82,7 @@ const at = (rest: string) => (_: string, w: Where) => `/spaces/${enc(PATH[w])}${
 
 const ROWS: Row[] = [
   // Only your own view, whoever you are.
-  ...["/me", "/brief", "/context", "/graph", "/review", "/timeline", "/duplicates", "/spaces", "/spaces/health", "/connections", "/claude-code/keys", "/knowledge", "/skills",
+  ...["/me", "/brief", "/context", "/graph", "/review", "/timeline", "/duplicates", "/spaces", "/connections", "/claude-code/keys", "/knowledge", "/skills",
     "/sessions", "/devices", "/data/export", "/data/prompts", "/account/deletion"].map((route): Row => ({ method: "GET", route, min: "any" })),
   { method: "GET", route: "/dossier", min: "any", url: () => "/dossier?topic=CANARYtopic" },
   { method: "GET", route: "/knowledge/sources", min: "any" },
@@ -115,6 +115,8 @@ const ROWS: Row[] = [
   { method: "DELETE", route: "/skills/:id", what: "a confirmed skill", min: "owner", make: confirmedSkill },
   // Spaces.
   { method: "POST", route: "/spaces", min: "owner", body: (_i, w) => ({ name: `sub-${++n}`, parent: PATH[w] }), where: spaces },
+  { method: "POST", route: "/spaces", what: "with spaces inside it and invitations", min: "owner", where: spaces,
+    body: (_i, w) => ({ name: `Sub ${++n}`, parent: PATH[w], areas: [{ name: "Engineering" }, { name: "Leadership", restricted: true }], invite: [`q${n}@example.com`] }) },
   { method: "GET", route: "/spaces/:path/overview", min: "reader", url: at("/overview"), where: spaces },
   { method: "GET", route: "/spaces/:path/move-suggestions", min: "owner", url: at("/move-suggestions"), where: spaces },
   { method: "PATCH", route: "/spaces/:path", min: "owner", url: at(""), body: () => ({ description: `Described ${++n}` }), where: spaces },

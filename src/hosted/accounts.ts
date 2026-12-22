@@ -69,8 +69,17 @@ export function checkPassword(cf: CF, user: string, password: string): boolean {
   return timingSafeEqual(actual, Buffer.from(hashB64, "base64")) && !!row;
 }
 
-/** Creates a shared space. With no parent it is a new root, owned by `owner`. */
-export function createSharedSpace(cf: CF, opts: { path: string; owner: string; description?: string; restricted?: boolean }): Space {
+/** A space's short name, as paths use it. */
+export const SHORT_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** The short name made from the one a person typed: "Apollo Labs" → "apollo-labs"; "" when nothing in it can be used. The
+ *  web app shows the same while they type (app/src/components/SpaceName.tsx). */
+export const shortName = (name: string) => name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
+/** A name as typed, on one line and without characters that could hide what follows. */
+const typedName = (name: string) => [...name.replace(/[\p{C}\p{Z}]+/gu, " ").trim()].slice(0, 60).join("").trim();
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+/** Creates a shared space. With no parent it is a new root, owned by `owner`. `name`: what people call it, if not its slug. */
+export function createSharedSpace(cf: CF, opts: { path: string; owner: string; name?: string; description?: string; restricted?: boolean }): Space {
   const parts = opts.path.split("/").filter(Boolean);
   const slug = parts.pop()!;
   if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error("Space slugs are lowercase letters, digits and dashes");
@@ -82,11 +91,56 @@ export function createSharedSpace(cf: CF, opts: { path: string; owner: string; d
   }
   if (findShared(cf, opts.path)) throw new Error(`Space "${opts.path}" already exists`);
   const now = nowIso();
-  const s: Space = { id: newId("spc"), name: slug, slug, parent: parent?.id ?? null, kind: "shared", inherit_members: !opts.restricted,
+  const s: Space = { id: newId("spc"), name: opts.name || slug, slug, parent: parent?.id ?? null, kind: "shared", inherit_members: !opts.restricted,
                      description: opts.description ?? "", created_at: now, updated_at: now, extensions: {} };
   cf.store.putSpace(s);
   if (!parent || opts.restricted) cf.store.setMember(s.id, opts.owner, "owner");
   return s;
+}
+
+/** The short name is in use; `suggestion` is a free one like it. */
+export class NameTaken extends Error {
+  constructor(path: string, readonly suggestion: string) { super(`${path} is taken. Try another name`); }
+}
+
+export interface NewSpace {
+  /** As typed; `slug` only when the person chose the short name themselves. */
+  name: string; slug?: string; parent?: string; description?: string; restricted?: boolean;
+  /** Spaces inside it, made with it. */
+  areas?: { name: string; slug?: string; description?: string; restricted?: boolean }[];
+  /** Email addresses to invite, as editors. */
+  invite?: string[];
+}
+const oneLine = (s = "") => s.replace(/\s+/g, " ").trim().slice(0, 200);
+
+/** A new shared space with the spaces inside it and its invitations: all of it, or nothing. */
+export function shareSpace(cf: CF, owner: string, n: NewSpace): { path: string; name: string; areas: string[]; invited: string[] } {
+  const named = (x: { name: string; slug?: string }) => {
+    const name = typedName(x.name), slug = (x.slug ?? shortName(name)).trim();
+    if (!name) throw new Error("Give it a name.");
+    if (!slug) throw new Error("Give it a short name too: lowercase letters, digits and dashes.");
+    if (!SHORT_NAME.test(slug)) throw new Error("Use lowercase letters, digits and dashes for the short name, up to 40 characters.");
+    return { name, slug };
+  };
+  const top = named(n), path = n.parent ? `${n.parent}/${top.slug}` : top.slug, areas = (n.areas ?? []).map((a) => ({ ...a, ...named(a) }));
+  const twice = areas.find((a, i) => areas.findIndex((b) => b.slug === a.slug) !== i);
+  if (twice) throw new Error(`Two spaces inside it are called ${twice.slug}.`);
+  if (areas.length > 20) throw new Error("Make at most 20 spaces inside it at once.");
+  const invited = [...new Set((n.invite ?? []).map((e) => e.trim().toLowerCase()).filter(Boolean))], bad = invited.filter((e) => !EMAIL.test(e));
+  if (bad.length) throw new Error(`Check ${bad.slice(0, 3).join(", ")}: an email address looks like name@example.com.`);
+  if (invited.length > 50) throw new Error("Invite at most 50 people at once.");
+  const own = verifiedEmails(cf, owner).find((e) => invited.includes(e));
+  if (own) throw new Error(`${own} is your own address. You're in it already.`);
+  if (findShared(cf, path)) {
+    const free = (i: number): string => { const s = `${top.slug.slice(0, 36).replace(/-+$/, "")}-${i}`; return findShared(cf, n.parent ? `${n.parent}/${s}` : s) ? free(i + 1) : s; };
+    throw new NameTaken(path, free(2));
+  }
+  cf.store.tx(() => {
+    createSharedSpace(cf, { path, owner, name: top.name, description: oneLine(n.description), restricted: n.restricted });
+    for (const a of areas) createSharedSpace(cf, { path: `${path}/${a.slug}`, owner, name: a.name, description: oneLine(a.description), restricted: a.restricted });
+    for (const e of invited) inviteToSpace(cf, path, e, "editor", owner);
+  });
+  return { path, name: top.name, areas: areas.map((a) => `${path}/${a.slug}`), invited };
 }
 
 export function addMember(cf: CF, path: string, user: string, role: Role) {
@@ -109,13 +163,13 @@ function findShared(cf: CF, path: string): Space | undefined {
 }
 
 /** Every space path a user has a role on, for the consent screen. */
-export function spacesForUser(cf: CF, user: string): { path: string; writable: boolean; restricted: boolean; description: string }[] {
+export function spacesForUser(cf: CF, user: string): { path: string; name: string; writable: boolean; restricted: boolean; description: string }[] {
   const probe = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
   const out = [];
   for (const s of probe.byId.values()) {
     const role = probe.role(user, s.id);
     if (!role) continue;
-    out.push({ path: probe.path(s.id), writable: role !== "reader", restricted: s.kind === "shared" && !s.inherit_members, description: s.description ?? "" });
+    out.push({ path: probe.path(s.id), name: s.name, writable: role !== "reader", restricted: s.kind === "shared" && !s.inherit_members, description: s.description ?? "" });
   }
   return out.sort((a, b) => Number(!a.path.startsWith("~")) - Number(!b.path.startsWith("~")) || a.path.localeCompare(b.path));
 }
@@ -152,7 +206,7 @@ export function inviteToSpace(cf: CF, path: string, email: string, role: Role, b
   if (!s) throw new Error(`No shared space "${path}"`);
   if (!["reader", "editor", "owner"].includes(role)) throw new Error("Role is reader, editor or owner");
   const addr = email.trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(addr)) throw new Error("That doesn't look like an email address");
+  if (!EMAIL.test(addr)) throw new Error("That doesn't look like an email address");
   cf.store.db.prepare("INSERT OR REPLACE INTO space_invites (email, space, role, invited_by, created_at) VALUES (?, ?, ?, ?, ?)")
     .run(addr, s.id, role, by, nowIso());
   return "invited";
@@ -164,8 +218,27 @@ export function cancelSpaceInvite(cf: CF, path: string, email: string) {
   cf.store.db.prepare("DELETE FROM space_invites WHERE email = ? AND space = ?").run(email.toLowerCase(), s.id);
 }
 
+const INVITED_DAYS = 30;
+/**
+ * Whether an invitation may open an account for this address, which its provider verified: only one still waiting, from
+ * someone who still owns that space. Each owner's invitations open at most `perOwner` accounts in 30 days ("full").
+ */
+export function invitedSignup(cf: CF, email: string, perOwner: number): { by: string } | "full" | undefined {
+  const access = new Access(cf.store, { user: "", granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
+  const rows = cf.store.db.prepare("SELECT space, invited_by FROM space_invites WHERE email = ? ORDER BY created_at").all(email.toLowerCase()) as { space: string; invited_by: string }[];
+  const owners = [...new Set(rows.filter((r) => access.byId.has(r.space) && access.role(r.invited_by, r.space) === "owner").map((r) => r.invited_by))];
+  const since = new Date(Date.now() - INVITED_DAYS * 86_400_000).toISOString();
+  const opened = cf.store.db.prepare("SELECT COUNT(*) AS n FROM invited_signups WHERE invited_by = ? AND created_at >= ?");
+  const by = owners.find((o) => (opened.get(o, since) as { n: number }).n < perOwner);
+  return by ? { by } : owners.length ? "full" : undefined;
+}
+/** Remembers whose invitation opened an account, for the limit above. */
+export function countInvitedSignup(cf: CF, user: string, by: string) {
+  cf.store.db.prepare("INSERT OR REPLACE INTO invited_signups (user, invited_by, created_at) VALUES (?, ?, ?)").run(user, by, nowIso());
+}
+
 /** Invitations waiting for this user: to any of their verified emails, for spaces they're not in yet. */
-export function invitesForUser(cf: CF, user: string): { space: string; role: Role; invited_by: string }[] {
+export function invitesForUser(cf: CF, user: string): { space: string; name: string; role: Role; invited_by: string }[] {
   let emails: string[] = [];
   try { emails = (cf.store.db.prepare("SELECT DISTINCT email FROM identities WHERE user = ? AND verified = 1 AND email IS NOT NULL").all(user) as { email: string }[]).map((r) => r.email.toLowerCase()); }
   catch { return []; }
@@ -175,7 +248,7 @@ export function invitesForUser(cf: CF, user: string): { space: string; role: Rol
   const probe = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
   const seen = new Set<string>();
   return rows.filter((r) => probe.byId.has(r.space) && !probe.role(user, r.space) && !seen.has(r.space) && seen.add(r.space))
-    .map((r) => ({ space: probe.path(r.space), role: r.role, invited_by: cf.store.user(r.invited_by)?.label ?? r.invited_by }));
+    .map((r) => ({ space: probe.path(r.space), name: probe.byId.get(r.space)!.name, role: r.role, invited_by: cf.store.user(r.invited_by)?.label ?? r.invited_by }));
 }
 
 /** Accepts (joins) or declines an invitation shown by invitesForUser. Returns false if there was none. */
@@ -329,6 +402,7 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
     // dismissed duplicate pairs, and their daily activity rows.
     tryRun("DELETE FROM oauth_txns WHERE json_extract(json, '$.user') = ?", user);
     tryRun("DELETE FROM space_invites WHERE invited_by = ?", user);
+    tryRun("DELETE FROM invited_signups WHERE user = ? OR invited_by = ?", user, user);
     tryRun("DELETE FROM merge_dismissed WHERE user = ?", user);
     tryRun("DELETE FROM activity_daily WHERE user = ?", user);
     db.prepare("DELETE FROM users WHERE id = ?").run(user);

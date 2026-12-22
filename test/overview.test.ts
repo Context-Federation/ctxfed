@@ -1,6 +1,6 @@
-// The space overview (GET /api/v1/spaces/:path/overview), its description edit, and the graph's space filter:
-// what each member sees, that nothing from a sub-space they can't read is counted or named, the checklist's ticks
-// from real state, and a product's plan refusal shown as unavailable rather than an error.
+// The space overview (GET /api/v1/spaces/:path/overview), the list of spaces, the description edit, and the graph's space
+// filter: what each member sees, that nothing from a sub-space they can't read is counted or named, and a product's plan
+// refusal shown as unavailable rather than an error.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
@@ -67,7 +67,8 @@ describe("space overview", () => {
     const rob = (await api("rob", overview)).body;
     expect(rob.you).toMatchObject({ role: "editor", can_edit: false, can_write: true });
     expect(rob.members.map((m: { label: string; role: string }) => `${m.label}:${m.role}`)).toEqual(["Rob Diaz:editor", "Sarah Chen:owner", "Mia Park:reader"]);
-    expect(rob.members.every((m: { email: string | null }) => m.email === null)).toBe(true);
+    // Addresses, invitations and who is where else are for the people who manage it.
+    expect(rob.members.every((m: object) => !("email" in m) && !("also_in" in m))).toBe(true);
     expect(rob.invites).toEqual([]);
     expect(rob.counts.entities).toBe(3);
     expect(rob.sub_spaces).toEqual([]);
@@ -81,26 +82,16 @@ describe("space overview", () => {
     close();
   });
 
-  it("gives where things stand from the space brief, types with freshness, gaps and review", async () => {
+  it("gives where things stand, what it knows about with old statuses marked, and nothing of what they can't read", async () => {
     const { api, close } = await setup();
     const o = (await api("rob", overview)).body;
-    expect(o.standing.map((s: { text: string }) => s.text)).toEqual(expect.arrayContaining(["Checkout: Checkout is in beta with five merchants. (from Sarah Chen)", "Payouts: Payouts are blocked on the bank. (from Sarah Chen)"]));
-    expect(o.standing.find((s: { text: string }) => s.text.startsWith("Payouts")).stale).toBe(true);
-    expect(o.standing.find((s: { text: string }) => s.text.startsWith("Checkout")).stale).toBe(false);
-    expect(o.decisions.map((d: { text: string }) => d.text)).toContain("We use Stripe for card payments. (from Sarah Chen)");
-    expect(o.types.map((t: { type: string; count: number }) => `${t.type}:${t.count}`)).toEqual(["project:2", "organization:1"]);
-    expect(o.types[0].last_updated).toBeTruthy();
-    expect(o.gaps.stale_status.items.map((i: { label: string }) => i.label)).toEqual(["Payouts"]);
-    expect(o.gaps.no_description.items.map((i: { label: string }) => i.label)).toEqual(["Payouts", "Stripe"]);
-    expect(o.gaps.no_status.count).toBe(0);
-    expect(o.gaps.no_links.items.map((i: { label: string }) => i.label)).toEqual(["Payouts"]);
-    expect(o.health.freshness).toEqual({ active_projects: 2, fresh: 1, stale_statuses: 1 });
-    // A shorter threshold makes both stale.
-    expect((await api("rob", `${overview}?stale_days=1`)).body.health.freshness.stale_statuses).toBe(1);
+    const by = Object.fromEntries(o.standing.map((s: { text: string }) => [s.text, s]));
+    expect(by["Checkout is in beta with five merchants."]).toMatchObject({ kind: "status", about: { label: "Checkout" }, by: "Sarah Chen", stale: false });
+    expect(by["Payouts are blocked on the bank."]).toMatchObject({ stale: true });
+    expect(o.standing.at(-1)).toMatchObject({ kind: "decision", text: "We use Stripe for card payments." });
+    expect(o.things.map((t: { label: string; type: string; memories: number; stale: boolean }) => [t.label, t.type, t.memories, t.stale]).sort()).toEqual([["Checkout", "project", 1, false], ["Payouts", "project", 1, true], ["Stripe", "organization", 1, false]]);
     // Homelab is in Sarah's personal space: Rob sees neither it nor the link to it.
-    expect(o.graph).toEqual({ nodes: 3, neighbours: 0, edges: 1 });
-    expect(o.recent.length).toBeGreaterThan(0);
-    expect(o.recent.every((e: { record: { space: string } }) => e.record.space === "novapay")).toBe(true);
+    expect(JSON.stringify(o)).not.toMatch(/Homelab|Acquisition/);
     close();
   });
 
@@ -109,41 +100,23 @@ describe("space overview", () => {
     expect((await api("rob", "/knowledge/documents", { method: "POST", body: { space: "novapay", name: "runbook.md", text: "# Deploys\n\nWe deploy on Tuesdays." } })).status).toBe(200);
     const rob = (await api("rob", overview)).body;
     expect(rob.knowledge).toMatchObject({ available: true, documents: 1, sources: { enabled: false, items: [] } });
-    expect(rob.knowledge.newest[0].title).toBe("runbook");
+    expect(rob.knowledge.updated_at).toBeTruthy();
     const mia = (await api("mia", overview)).body;
     expect(mia.knowledge).toMatchObject({ available: true, documents: 1, sources: null });
     close();
   });
 
-  it("ticks the getting-started steps from real state, and lets owners describe the space", async () => {
+  it("lets only owners describe the space, and says what waits for whom", async () => {
     const { api, cf, close } = await setup();
-    const steps = async () => Object.fromEntries((await api("sarah", overview)).body.checklist.map((s: { id: string; done: boolean }) => [s.id, s.done]));
-    expect(await steps()).toEqual({ describe: false, invite: true, knowledge: false, drafting: false, review: false, tools: false });
-
     expect((await api("rob", "/spaces/novapay", { method: "PATCH", body: { description: "Payments team" } })).status).toBe(403);
     expect((await api("sarah", "/spaces/novapay", { method: "PATCH", body: { description: "x".repeat(201) } })).status).toBe(400);
-    const saved = await api("sarah", "/spaces/novapay", { method: "PATCH", body: { description: "  Payments   team " } });
-    expect(saved.body).toMatchObject({ ok: true, description: "Payments team" });
-
-    await api("sarah", "/knowledge/documents", { method: "POST", body: { space: "novapay", name: "runbook.md", text: "# Deploys\n\nWe deploy on Tuesdays." } });
-    const doc = cf.knowledge.documents(cf.store.spaces().map((s) => s.id))[0];
-    // An agent drafts a memory from the document (proposed), then a person confirms it.
-    const r = await cf.callTool(conn("rob", ["novapay"]), "remember", { memories: [{ kind: "fact", text: "Deploys happen on Tuesdays.", about: [(cf.store.entities(cf.store.spaces().map((s) => s.id)).find((e) => e.label === "Checkout"))!.id],
-      source: { kind: "document", id: doc.id, chunk: "c1" } }] });
-    expect(r.isError).toBeFalsy();
-    const id = (r.structuredContent as { created: { id: string }[] }).created[0].id;
-    let s = await steps();
-    expect(s).toMatchObject({ describe: true, knowledge: true, drafting: true });
-    // Drafted from a document: always proposed (Knowledge Library §9.3), and listed for the owner to review.
-    expect((cf.store.get(id) as Memory).state).toBe("proposed");
-    expect(s.review).toBe(false);
-    const o = (await api("sarah", overview)).body;
-    expect(o.review.items.find((i: { id: string }) => i.id === id)).toMatchObject({ what: "proposal", from_document: true });
-    expect((await api("sarah", `/review/${id}`, { method: "POST", body: { action: "confirm" } })).status).toBe(200);
-    s = await steps();
-    expect(s.review).toBe(true);
-    // Personal spaces have no checklist.
-    expect((await api("sarah", "/spaces/~/overview")).body.checklist).toBeNull();
+    expect((await api("sarah", "/spaces/novapay", { method: "PATCH", body: { description: "  Payments   team " } })).body).toMatchObject({ ok: true, description: "Payments team" });
+    await cf.callTool(conn("rob", ["novapay"]), "remember", { entities: [{ handle: "d", type: "system", label: "Deploys" }], memories: [{ kind: "rule", text: "Never deploy on Fridays.", about: ["d"], space: "novapay" }] });
+    expect((await api("sarah", overview)).body.review).toMatchObject({ total: 1, items: [{ what: "proposal", kind: "rule", text: "Never deploy on Fridays.", space: "novapay" }] });
+    expect((await api("mia", overview)).body.review).toEqual({ total: 0, items: [] });
+    const row = async (user: string) => (await api(user, "/spaces")).body.spaces.find((x: { path: string }) => x.path === "novapay");
+    expect(await row("sarah")).toMatchObject({ needs_you: 1, people: { count: 2, names: ["Mia Park", "Rob Diaz"] }, invited: 0, role: "owner" });
+    expect(await row("mia")).toMatchObject({ needs_you: 0, role: "reader" });
     close();
   });
 
@@ -153,7 +126,6 @@ describe("space overview", () => {
     const o = await api("rob", overview);
     expect(o.status).toBe(200);
     expect(o.body.knowledge).toEqual({ available: false, message: "Knowledge is part of the Team plan.", details: { upgrade_to: "team" } });
-    expect(o.body.checklist.filter((s: { available: boolean }) => !s.available).map((s: { id: string }) => s.id)).toEqual(["knowledge", "drafting", "review"]);
     expect((await api("sarah", overview)).body.knowledge.available).toBe(true);
     close();
   });
@@ -170,7 +142,7 @@ describe("space overview", () => {
   });
 });
 
-describe("company set-up, health lines and moving personal items", () => {
+describe("spaces inside a space, the list of spaces and moving personal items", () => {
   it("creates sub-spaces under a space the person owns, restricted ones too, and lets inherited owners invite", async () => {
     const { cf, api, close } = await setup();
     const mk = (user: string, body: Record<string, unknown>) => api(user, "/spaces", { method: "POST", body });
@@ -181,7 +153,7 @@ describe("company set-up, health lines and moving personal items", () => {
     // Only owners of the parent add spaces inside it; a root can't be restricted.
     expect((await mk("rob", { name: "sales", parent: "novapay" })).status).toBe(403);
     expect((await mk("sarah", { name: "solo", restricted: true })).status).toBe(400);
-    expect((await mk("sarah", { name: "engineering", parent: "novapay" })).body.message).toBe("novapay/engineering is taken. Try another name");
+    expect((await mk("sarah", { name: "engineering", parent: "novapay" })).body).toMatchObject({ message: "novapay/engineering is taken. Try another name", suggestion: "engineering-2" });
     const spaces = cf.store.spaces();
     const eng = spaces.find((s) => s.slug === "engineering")!, ld = spaces.find((s) => s.slug === "leadership")!;
     expect([eng.inherit_members, ld.inherit_members]).toEqual([true, false]);
@@ -196,21 +168,12 @@ describe("company set-up, health lines and moving personal items", () => {
     close();
   });
 
-  it("gives each space a health line with the overview's own figures, counting only what the person can read", async () => {
+  it("lists only the spaces a person can see, with who is in them", async () => {
     const { api, close } = await setup();
-    const h = (await api("sarah", "/spaces/health")).body;
-    const byPath = (b: Record<string, any>) => Object.fromEntries(b.spaces.map((s: { path: string }) => [s.path, s]));
-    const o = (await api("sarah", overview)).body;
-    const novapay = byPath(h).novapay as Record<string, any>;
-    expect(novapay.freshness).toEqual(o.health.freshness);
-    expect(novapay.gaps).toBe(o.gaps.no_description.count + o.gaps.no_status.count + o.gaps.no_links.count + o.gaps.stale_status.count);
-    expect(novapay.review).toBe(o.health.review.for_you);
-    expect(novapay.documents).toBe(o.knowledge.documents);
-    expect(Object.keys(byPath(h))).toEqual(["~", "novapay", "novapay/board"]);
-    // Rob can't read the board: no line for it, and novapay's figures leave it out.
-    const rob = byPath((await api("rob", "/spaces/health")).body) as Record<string, any>;
-    expect(Object.keys(rob)).toEqual(["~", "novapay"]);
-    expect(rob.novapay.freshness.active_projects).toBe(novapay.freshness.active_projects - 1);
+    const of = async (user: string) => (await api(user, "/spaces")).body;
+    expect((await of("sarah")).spaces.map((s: { path: string }) => s.path)).toEqual(["~", "novapay", "novapay/board"]);
+    const rob = await of("rob");
+    expect(rob.spaces.map((s: { path: string }) => s.path)).toEqual(["~", "novapay"]);
     expect(JSON.stringify(rob)).not.toMatch(/board/);
     close();
   });

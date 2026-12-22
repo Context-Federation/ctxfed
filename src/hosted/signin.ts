@@ -68,6 +68,15 @@ export function signupPolicyFromEnv(v = process.env.CF_SIGNUP): SignupPolicy {
   throw new Error(`CF_SIGNUP must be off, open or domains:example.com,example.org (got "${v}")`);
 }
 
+/** CF_SPACE_INVITES: whether an invitation to a shared space also opens an account: on, off, or how many accounts one owner's
+ *  invitations may open in 30 days. Unset: on while CF_SIGNUP is off. */
+export function invitesOpenAccountsFromEnv(v = process.env.CF_SPACE_INVITES): boolean | { perOwner: number } | undefined {
+  if (!v) return undefined;
+  if (v === "on" || v === "off") return v === "on";
+  if (/^[1-9]\d{0,4}$/.test(v)) return { perOwner: Number(v) };
+  throw new Error(`CF_SPACE_INVITES must be on, off or a number of accounts (got "${v}")`);
+}
+
 export class OidcSignIn {
   private discovery = new Map<string, { doc: Discovery; until: number }>();
   readonly providers: Map<string, OidcProviderConfig>;

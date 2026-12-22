@@ -102,6 +102,8 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
   };
   const key = ids?.join(",");
   useEffect(() => { latest.current++; if (!ids) return; setLook(null); setOffers([]); setChosen(""); setName(""); setReading(false); setError(""); setBusy(false); void read(ids, true); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Asked to read it again: the words are in view, not somewhere above the button.
+  useEffect(() => { if (reading && error.includes("Read it again")) document.getElementById("mv-read")?.scrollIntoView({ block: "start" }); }, [reading, error]);
 
   if (!ids) return null;
   const picked = (t: boolean[]) => [...new Set([...ids, ...offers.filter((_, i) => t[i]).flatMap((o) => o.ids)])];
@@ -139,7 +141,7 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
       if (!reason) { setError(message); return; }
       const now = await read(look.ids, false, dest.path), said = reason === "changed" ? news(dest, now?.spaces.find((s) => s.path === dest.path)) : message;
       setError(said);
-      if (said.includes("Read it again")) { setReading(true); requestAnimationFrame(() => document.getElementById("mv-read")?.scrollIntoView({ block: "start" })); }
+      if (said.includes("Read it again")) setReading(true);
     } finally { setBusy(false); }
   };
 

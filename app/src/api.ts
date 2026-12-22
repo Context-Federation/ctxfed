@@ -1,6 +1,7 @@
 // Talks to core's /api/v1 with the session cookie; changes carry the CSRF token from /me.
 export type Kind = "rule" | "preference" | "fact" | "decision" | "status" | "handoff";
-export interface Me { user: string; label: string; email: string | null; csrf: string; counts: { memories: number; review: number; duplicates: number; setup?: number; skills?: number };
+export interface Me { user: string; label: string; email: string | null; csrf: string; counts: { memories: number; review: number; duplicates: number; setup?: number; skills?: number;
+    waiting?: { rules: number; memories: number; moves: number; skills: number; sources: number } };
   onboarding?: { connected: number; setup_done: number; saved_from_tools: number; devices: number | null };
   spaces: { path: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean }
 export interface MemoryItem { id: string; kind: Kind; text: string; detail: string | null; space: string; state: "proposed" | "confirmed";
@@ -10,6 +11,14 @@ export interface MemoryDuplicate { similarity: number; items: { id: string; kind
 /** `widens`: more people see the first than the second. */
 export interface Duplicate { reason: string; widens: boolean; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
 export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string; widens?: boolean; takes?: boolean; then_owner?: boolean }
+/** What moving some things to each space would mean (POST /move/preview); `seen` goes back with the move. */
+export interface People { count: number; names: string[] }
+export interface MoveSpace { path: string; moves: number; here: number; sees: People; more: People; fewer: People; invited: number;
+  rules: { in_force: number; wait: number; owners: string[]; yours: boolean }; tools_lose: string[]; one_way: number; stays: { id: string; text: string; why: string }[]; seen: string }
+export interface MoveOffer { ids: string[]; what: "subject" | "memories"; label: string; type: string; description: string | null; texts: string[]; ticked: boolean }
+export interface MoveLook { ids: string[]; memories: number; others: number; names: string[]; from: string[]; offers: MoveOffer[]; spaces: MoveSpace[] }
+export interface MoveUndo { ids: string[]; move_to: string; seen: string; restore: string[] }
+export interface Moved { to: string; moved: number; memories: number; names: string[]; wait: number; owners: string[]; yours: boolean; stays: { id: string; text: string; why: string }[]; undo: MoveUndo[] }
 export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number>; reasons?: string[] }; review_group?: string }
 export interface ReviewCitation { document: { id: string; title: string; url: string | null; space: string; source_kind: string } | null; anchor: string | null;
   passage: string | null; heading_path: string[]; status: "current" | "moved" | "changed" | "deleted" }
@@ -38,8 +47,12 @@ export interface GraphData { nodes: { id: string; label: string; type: string; s
 let csrf = "";
 export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
 
+const OFFLINE = "We couldn't reach Context Federation. Check your connection and try again.";
+/** fetch, with plain words when the server can't be reached (status 0). */
+const reach = (path: string, init: RequestInit) => fetch(`/api/v1${path}`, { credentials: "same-origin", ...init }).catch(() => { throw new ApiError(OFFLINE, 0); });
+
 async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const r = await fetch(`/api/v1${path}`, { method: init.method ?? "GET", credentials: "same-origin",
+  const r = await reach(path, { method: init.method ?? "GET",
     headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.method && init.method !== "GET" ? { "x-csrf-token": csrf } : {}) },
     body: init.body === undefined ? undefined : JSON.stringify(init.body) });
   if (r.status === 401) { location.href = `/login?return=${encodeURIComponent(location.pathname + location.search)}`; throw new ApiError("Signed out", 401); }
@@ -50,7 +63,7 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 
 /** Uploads a file as the request body (export imports). */
 async function upload<T>(path: string, file: Blob): Promise<T> {
-  const r = await fetch(`/api/v1${path}`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
+  const r = await reach(path, { method: "POST", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError((data as { message?: string }).message ?? "The upload didn't work. Try again.", r.status);
   return data as T;
@@ -58,7 +71,7 @@ async function upload<T>(path: string, file: Blob): Promise<T> {
 
 /** Sends a file as the request body with PUT (knowledge uploads: streamed by the server, never held whole). */
 async function putFile<T>(path: string, file: Blob): Promise<T> {
-  const r = await fetch(`/api/v1${path}`, { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
+  const r = await reach(path, { method: "PUT", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError((data as { message?: string }).message ?? "The upload didn't work. Try again.", r.status);
   return data as T;
@@ -93,6 +106,9 @@ export const api = {
   putFile,
   me: async () => { const m = await call<Me>("/me"); csrf = m.csrf; return m; },
   brief: (focus?: string) => call<{ markdown: string }>(`/brief${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`),
+  lookAtMove: (ids: string[], offer = false) => call<MoveLook>("/move/preview", { method: "POST", body: { ids, offer } }),
+  /** Moves at once, as the person who was shown who will see it; 409 when that changed meanwhile. */
+  move: (b: { ids: string[]; move_to: string; seen: string; restore?: string[] }) => call<Moved>("/bulk", { method: "POST", body: { ...b, confirm: true } }),
   bulk: (b: { ids: string[]; move_to?: string; add_about?: string[]; remove_about?: string[] }) => call<BulkResult>("/bulk", { method: "POST", body: b }),
   context: (p: { q?: string; kind?: string; space?: string; about?: string } = {}) =>
     call<{ memories: MemoryItem[]; entities: EntityItem[] }>(`/context?${new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][])}`),

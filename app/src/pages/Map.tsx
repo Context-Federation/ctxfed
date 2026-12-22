@@ -3,7 +3,7 @@ import { Maximize2, Minus, Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, kindName, type GraphData } from "../api";
-import { IconTip, KindMark, Notice, spaceName } from "../components/ui";
+import { IconTip, KindMark, LoadError, spaceName } from "../components/ui";
 
 const TYPES: Record<string, [string, string]> = { you: ["You", "--color-iris"], person: ["People", "--color-k-rule"], organization: ["Organisations", "--color-k-fact"],
   project: ["Projects", "--color-k-status"], repo: ["Repositories", "--color-k-status"], system: ["Tools and systems", "--color-graphite"],
@@ -98,7 +98,8 @@ export function MapPage() {
   const [view, setView] = useState<View>(() => stored("cf.map.view", window.innerWidth < 640 ? "list" : "groups") as View);
   const [groupBy, setGroupBy] = useState<GroupBy>(() => stored("cf.map.group", "type") as GroupBy);
   useEffect(() => { store("cf.map.view", view); store("cf.map.group", groupBy); }, [view, groupBy]);
-  useEffect(() => { setData(null); setSel(null); api.graph(only || undefined).then(setData, (e: Error) => setError(e.message)); }, [only]);
+  const load = () => { setData(null); setSel(null); setError(""); api.graph(only || undefined).then(setData, (e: Error) => setError(e.message)); };
+  useEffect(load, [only]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = data ? groupNodes(data, groupBy) : [];
 
   useEffect(() => {
@@ -245,7 +246,7 @@ export function MapPage() {
           })}</div>
         </div>) : null}
 
-      {error ? <div className="absolute inset-x-5 top-20"><Notice tone="error">{error}</Notice></div> : null}
+      {error ? <div className="absolute inset-x-5 top-32 z-10"><LoadError message={error} retry={load} /></div> : null}
       {data && data.nodes.length <= 1 ? (
         <div className="absolute inset-0 flex items-center justify-center p-6"><div className="max-w-sm rounded-md border border-rule bg-sheet p-6 text-center">
           <p className="font-medium">Nothing to map yet.</p>

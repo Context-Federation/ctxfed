@@ -2,9 +2,17 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Me } from "../api";
 import { Markdown } from "../components/Markdown";
-import { Notice, spaceName } from "../components/ui";
+import { list, LoadError, Notice, plural, spaceName } from "../components/ui";
 import { Assistant } from "../components/Assistant";
 import { FirstRun } from "../components/FirstRun";
+
+/** "1 rule and 4 moves are". */
+function waitingFor(me: Me): string {
+  const w = me.counts.waiting ?? { rules: 0, memories: me.counts.review, moves: 0, skills: 0, sources: 0 };
+  const parts = ([[w.rules, "rule"], [w.memories, "suggestion"], [w.moves, "move"], [w.skills, "skill"], [w.sources, "memory to check", "memories to check"]] as [number, string, string?][])
+    .filter(([n]) => n).map(([n, one, many]) => plural(n, one, many));
+  return `${list(parts)} ${me.counts.review === 1 ? "is" : "are"}`;
+}
 
 // Home leads with the one thing that matters: the brief your AI tools actually read.
 export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
@@ -33,8 +41,8 @@ export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
 
       {me.counts.review > 0 ? (
         <div className="mt-6"><Notice>
-          <strong className="font-semibold">{me.counts.review === 1 ? "One rule is" : `${me.counts.review} rules are`} waiting for you.</strong>{" "}
-          Your AI tools won't follow {me.counts.review === 1 ? "it" : "them"} until you confirm. <Link to="/review" className="text-iris underline">Review now</Link>
+          <strong className="font-semibold">{waitingFor(me)} waiting for you.</strong>{" "}
+          {me.counts.waiting?.rules ? `Your AI tools won't follow ${me.counts.waiting.rules === 1 ? "the rule" : "the rules"} until you confirm.` : "Nothing changes until you decide."} <Link to="/review" className="text-iris underline">Review now</Link>
         </Notice></div>
       ) : null}
 
@@ -68,7 +76,7 @@ export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
             {focusSpace ? <Link to={`/spaces/${focusSpace}`} className="text-sm text-iris underline">Open the overview of {spaceName(focusSpace)}</Link> : null}</div>) : null}
         <article className="mt-3 rounded-sm border border-rule bg-sheet px-6 py-7 font-serif text-[18px] leading-[1.6] sm:px-10 sm:py-9
                             shadow-[0_1px_0_var(--color-rule),0_6px_0_-3px_var(--color-sheet),0_7px_0_-3px_var(--color-rule)]">
-          {error ? <p className="font-sans text-sm text-danger">{error}</p>
+          {error ? <div className="font-sans"><LoadError message={error} retry={() => { setError(""); void loadBrief(); }} /></div>
             : brief === null ? <div aria-busy className="space-y-3">{[80, 95, 60, 88].map((w) => <div key={w} className="h-4 rounded bg-paper" style={{ width: `${w}%` }} />)}</div>
             : <Markdown text={brief} />}
         </article>

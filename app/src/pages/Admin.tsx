@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import { api, type AdminData, type HealthData } from "../api";
-import { Button, inputCls, Notice, Section } from "../components/ui";
+import { Button, inputCls, LoadError, Section } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
 
 export function Admin() {
   const [data, setData] = useState<AdminData | null>(null);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const { setNotice, setError } = useMessages();
+  const [failed, setFailed] = useState("");
   const [noData, setNoData] = useState(false);
   // Self-hosted servers have no product admin data (people, plans): the page then shows only Health.
-  const load = () => api.get<AdminData>("/admin").then(setData, (e: Error & { status?: number }) => (e.status === 404 ? setNoData(true) : setError(e.message)));
+  const load = () => api.get<AdminData>("/admin").then((d) => { setData(d); setFailed(""); }, (e: Error & { status?: number }) => (e.status === 404 ? setNoData(true) : setFailed(e.message)));
   useEffect(() => { void load(); }, []);
   const setPlan = async (id: string, plan: string) => {
     setError(""); setNotice("");
@@ -31,7 +32,7 @@ export function Admin() {
     <div>
       <h1 className="text-[28px] font-semibold tracking-tight">Admin</h1>
       {s ? <p className="mt-1 text-graphite">{s.users} {s.users === 1 ? "person" : "people"}, {s.newThisWeek} new this week; {s.items.toLocaleString()} items; {s.tools} connected tools.</p> : null}
-      <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
+      {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
 
       <Health />
 

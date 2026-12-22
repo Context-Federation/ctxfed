@@ -2,18 +2,19 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Building2 } from "lucide-react";
 import { api, type SpaceHealth, type SpaceInfo } from "../api";
-import { Button, Confirm, inputCls, Notice, Section, spaceName, TypedConfirm } from "../components/ui";
+import { Button, Confirm, inputCls, LoadError, Section, spaceName, TypedConfirm } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 const ROLE_HINT: Record<string, string> = { reader: "can read", editor: "can read and save", owner: "can also confirm rules and manage members" };
 
 export function Spaces({ onChange }: { onChange: () => void }) {
   const [data, setData] = useState<{ spaces: SpaceInfo[]; invitations: { space: string; role: string; invited_by: string }[] } | null>(null);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const { setNotice, setError } = useMessages();
+  const [failed, setFailed] = useState("");
   // Health lines load beside the list: the list never waits for them, and without them it still works.
   const [health, setHealth] = useState<Map<string, SpaceHealth> | "error" | null>(null);
   const load = () => Promise.all([
-    api.get<typeof data>("/spaces").then(setData, (e: Error) => setError(e.message)),
+    api.get<typeof data>("/spaces").then((d) => { setData(d); setFailed(""); }, (e: Error) => setFailed(e.message)),
     api.get<{ spaces: SpaceHealth[]; stale_days: number }>("/spaces/health").then((h) => setHealth(new Map(h.spaces.map((x) => [x.path, x]))), () => setHealth("error")),
   ]);
   useEffect(() => { void load(); }, []);
@@ -32,7 +33,7 @@ export function Spaces({ onChange }: { onChange: () => void }) {
           <Building2 size={16} aria-hidden />Set up your company</Link> : null}
       </div>
       <p className="mt-1 max-w-[65ch] text-graphite">Your personal space is only yours. Shared spaces, like a family or a team, have members: readers see, editors also save, owners also confirm rules and manage members.</p>
-      <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
+      {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
 
       {data?.invitations.length ? (
         <Section id="invitations" title="Invitations" description="Joining lets that space's context, and its rules, reach the AI tools you grant it to. Only join spaces from people you know.">

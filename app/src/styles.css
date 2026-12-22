@@ -43,6 +43,7 @@
   select { appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235c6378' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat;
            background-position: right 12px center; background-size: 16px; padding-right: 40px !important; }
   @media (prefers-color-scheme: dark) { select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239aa1b4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); } }
+  h1:focus { outline: none; }
   :focus-visible { outline: 2px solid var(--color-iris); outline-offset: 2px; border-radius: 4px; }
   /* iOS zooms into any field under 16px; on phones every field is 16px. */
   @media (max-width: 1023.98px) { input, select, textarea { font-size: 16px !important; } }

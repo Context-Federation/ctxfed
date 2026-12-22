@@ -2,6 +2,7 @@ import { Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type Me } from "../api";
 import { Button, Notice } from "./ui";
+import { useMessages } from "./Messages";
 
 interface Draft { id: string; summary: string; labels: { index: number; label: string; why: string }[] }
 
@@ -16,7 +17,7 @@ export function Assistant({ me, onChange }: { me: Me; onChange: () => void }) {
   const [keep, setKeep] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState<"" | "drafting" | "saving">("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const { setNotice } = useMessages();
   useEffect(() => { if (me.features.includes("assistant")) api.get<{ enabled: boolean; remaining_usd?: number }>("/assistant/status").then(setStatus, () => setStatus(null)); }, [me]);
   if (!status?.enabled) return null;
 
@@ -42,7 +43,7 @@ export function Assistant({ me, onChange }: { me: Me; onChange: () => void }) {
         {status.remaining_usd !== undefined ? <span className="text-[12px] text-graphite">${status.remaining_usd.toFixed(2)} left this month</span> : null}
       </div>
       <p className="mt-1 text-sm text-graphite">Write it in your own words. An AI drafts the updates; you choose what to save.</p>
-      <div aria-live="polite" className="mt-3 space-y-2">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
+      <div aria-live="polite" className="mt-3 space-y-2">{error ? <Notice tone="error">{error}</Notice> : null}</div>
       {!draft ? (
         <form noValidate onSubmit={(e) => { e.preventDefault(); void ask(); }} className="mt-3">
           <label htmlFor="assistant-text" className="sr-only">What changed</label>

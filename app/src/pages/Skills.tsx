@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type SkillDetail, type SkillListItem, type SkillReview } from "../api";
-import { Button, Confirm, Notice, spaceName } from "../components/ui";
+import { Button, Confirm, LoadError, Notice, spaceName } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -19,13 +20,14 @@ const warningName = (c: string) => WARNING_TEXT[c] ?? c;
 
 export function Skills() {
   const [skills, setSkills] = useState<SkillListItem[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => { api.skills().then((r) => setSkills(r.skills), (e: Error) => setError(e.message)); }, []);
+  const [failed, setFailed] = useState("");
+  const load = () => { setFailed(""); api.skills().then((r) => setSkills(r.skills), (e: Error) => setFailed(e.message)); };
+  useEffect(load, []);
   return (
     <div>
       <h1 className="text-[28px] font-semibold tracking-tight">Skills</h1>
       <p className="mt-1 max-w-[60ch] text-graphite">Instructions your AI tools load when a task calls for them (SKILL.md folders). Only a version an owner of the space has confirmed is shared.</p>
-      {error ? <div className="mt-4"><Notice tone="error">{error}</Notice></div> : null}
+      {failed ? <div className="mt-4"><LoadError message={failed} retry={load} /></div> : null}
       {skills && !skills.length ? <div className="mt-8 border-y border-rule py-10 text-center">
         <p className="font-medium">No skills yet.</p>
         <p className="mx-auto mt-1 max-w-[52ch] text-sm text-graphite">Ask an AI tool to share a skill with save_skill, or run <code className="font-mono text-[13px]">ctxfed skills push &lt;folder&gt; --space &lt;space&gt;</code>. Then <code className="font-mono text-[13px]">ctxfed skills sync</code> puts confirmed skills in every tool's skills folder.</p>
@@ -48,10 +50,12 @@ export function SkillPage() {
   const nav = useNavigate();
   const [d, setD] = useState<SkillDetail | null>(null);
   const [open, setOpen] = useState("SKILL.md");
-  const [error, setError] = useState("");
-  useEffect(() => { api.skill(id).then(setD, (e: Error) => setError(e.message)); }, [id]);
-  const act = async (f: () => Promise<unknown>) => { setError(""); try { await f(); nav("/skills"); } catch (e) { setError((e as Error).message); } };
-  if (error && !d) return <Notice tone="error">{error}</Notice>;
+  const { setNotice, setError } = useMessages();
+  const [failed, setFailed] = useState("");
+  const load = () => { setFailed(""); api.skill(id).then(setD, (e: Error) => setFailed(e.message)); };
+  useEffect(load, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const act = async (f: () => Promise<unknown>, done: string) => { setError(""); try { await f(); setNotice(done); nav("/skills"); } catch (e) { setError((e as Error).message); } };
+  if (failed && !d) return <LoadError message={failed} retry={load} />;
   if (!d) return <p aria-busy className="text-graphite">Loading…</p>;
   const file = d.files.find((f) => f.path === open) ?? d.files[0];
   const pending = d.versions.filter((v) => v.state === "proposed");
@@ -60,7 +64,6 @@ export function SkillPage() {
       <p className="text-[13px] text-graphite"><Link to="/skills" className="hover:underline">Skills</Link> · {spaceName(d.skill.space)}</p>
       <h1 className="mt-1 font-mono text-[26px] font-semibold tracking-tight">{d.skill.name}</h1>
       <p className="mt-1 max-w-[65ch] text-graphite">{d.skill.description}</p>
-      {error ? <div className="mt-4"><Notice tone="error">{error}</Notice></div> : null}
       {pending.length ? <div className="mt-5 rounded-md border border-rule bg-sheet px-5 py-4">
         <p className="font-medium">{pending.length === 1 ? "A new version is waiting for review" : `${pending.length} versions are waiting for review`}</p>
         <ul className="mt-2 flex flex-col gap-2">{pending.map((v) => (
@@ -86,9 +89,9 @@ export function SkillPage() {
           {v.state === "proposed" ? <Link to={`/skills/${d.skill.id}/versions/${v.version}`} className="inline-flex min-h-11 items-center text-iris hover:underline sm:min-h-0">Review</Link> : null}
         </li>))}</ul>
       {d.skill.writable ? <div className="mt-8 flex flex-wrap gap-2">
-        <Confirm title={`Stop sharing ${d.skill.name}?`} action="Stop sharing" onConfirm={() => act(() => api.post(`/skills/${encodeURIComponent(d.skill.id)}/end`))}
+        <Confirm title={`Stop sharing ${d.skill.name}?`} action="Stop sharing" onConfirm={() => act(() => api.post(`/skills/${encodeURIComponent(d.skill.id)}/end`), `Stopped sharing ${d.skill.name}.`)}
           body={<p>AI tools stop getting it, and the next sync removes untouched copies from everyone's skill folders. Its history is kept.</p>} trigger={<Button>Stop sharing…</Button>} />
-        <Confirm title={`Delete ${d.skill.name}?`} action="Delete skill" onConfirm={() => act(() => api.del(`/skills/${encodeURIComponent(d.skill.id)}`))}
+        <Confirm title={`Delete ${d.skill.name}?`} action="Delete skill" onConfirm={() => act(() => api.del(`/skills/${encodeURIComponent(d.skill.id)}`), `Deleted ${d.skill.name}.`)}
           body={<p>The skill and every version of it are deleted. This can't be undone.</p>} trigger={<Button variant="plain" className="text-danger">Delete…</Button>} />
       </div> : null}
     </div>
@@ -99,14 +102,16 @@ export function SkillReviewPage({ onChange }: { onChange: () => void }) {
   const { id = "", version = "" } = useParams();
   const nav = useNavigate();
   const [r, setR] = useState<SkillReview | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => { api.skillVersion(id, Number(version)).then(setR, (e: Error) => setError(e.message)); }, [id, version]);
+  const { setNotice, setError } = useMessages();
+  const [failed, setFailed] = useState("");
+  const load = () => { setFailed(""); api.skillVersion(id, Number(version)).then(setR, (e: Error) => setFailed(e.message)); };
+  useEffect(load, [id, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = async (action: "confirm" | "reject") => {
     setError("");
-    try { await api.post(`/skills/${encodeURIComponent(id)}/versions/${Number(version)}`, { action }); onChange(); nav(action === "confirm" ? `/skills/${id}` : "/review"); }
+    try { await api.post(`/skills/${encodeURIComponent(id)}/versions/${Number(version)}`, { action }); setNotice(action === "confirm" ? `Confirmed. Everyone in ${spaceName(r!.skill.space)} can use this version.` : "Rejected."); onChange(); nav(action === "confirm" ? `/skills/${id}` : "/review"); }
     catch (e) { setError((e as Error).message); }
   };
-  if (error && !r) return <Notice tone="error">{error}</Notice>;
+  if (failed && !r) return <LoadError message={failed} retry={load} />;
   if (!r) return <p aria-busy className="text-graphite">Loading…</p>;
   const perms = r.frontmatter.filter((f) => f.permission), other = r.frontmatter.filter((f) => !f.permission);
   const changed = r.files.filter((f) => f.status !== "unchanged"), same = r.files.filter((f) => f.status === "unchanged");
@@ -118,7 +123,6 @@ export function SkillReviewPage({ onChange }: { onChange: () => void }) {
       <p className="mt-1 text-graphite">From {r.version.by}, {day(r.version.created_at)}, in {spaceName(r.skill.space)}. {r.against ? `Compared with v${r.against.version}, the version shared now.` : "A new skill: everything is new."}</p>
       {r.version.note ? <p className="mt-2 max-w-[65ch] font-serif text-[17px]">"{r.version.note}"</p> : null}
       <div className="mt-4 flex flex-col gap-2" aria-live="polite">
-        {error ? <Notice tone="error">{error}</Notice> : null}
         {r.stale_base ? <Notice>This was written against v{r.version.base_version}, but v{r.against!.version} was confirmed since. The diff is against v{r.against!.version}, so check nothing from it is lost.</Notice> : null}
         {!waiting ? <Notice>This version isn't waiting for review: it is {r.version.state}.</Notice> : null}
       </div>

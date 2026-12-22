@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { Button, Confirm, inputCls, Notice, Section } from "../components/ui";
+import { Button, Confirm, inputCls, LoadError, Section } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 // Team (shown when the server sells a plan for several people): whoever pays adds people by email, up to the seats
 // they pay for. People who join are covered for as long as they have a seat. The server serves /api/v1/team.
@@ -14,10 +15,10 @@ export function Team() {
   const [t, setT] = useState<TeamInfo | null>(null);
   const [email, setEmail] = useState("");
   const [seats, setSeats] = useState(0);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const { setNotice, setError } = useMessages();
+  const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = () => api.get<TeamInfo>("/team").then((x) => { setT(x); if (x.role === "owner") setSeats(x.seats); }, (e: Error) => setError(e.message));
+  const load = () => api.get<TeamInfo>("/team").then((x) => { setT(x); setFailed(""); if (x.role === "owner") setSeats(x.seats); }, (e: Error) => setFailed(e.message));
   useEffect(() => { void load(); }, []);
   const act = async (f: () => Promise<{ message: string }>) => {
     setError(""); setNotice(""); setBusy(true);
@@ -27,10 +28,10 @@ export function Team() {
   const head = (
     <>
       <h1 className="text-[28px] font-semibold tracking-tight">Team</h1>
-      <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
+      {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
     </>
   );
-  if (!t) return <div>{head}{error ? null : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" />}</div>;
+  if (!t) return <div>{head}{failed ? null : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" />}</div>;
 
   if (t.role === "member") return (
     <div>{head}

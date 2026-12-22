@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type Me } from "../api";
 import { Button, inputCls, Notice } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 // "Set up your company" (Company brain design §2.2, step 1): a company space with suggested sub-spaces, then invites,
 // then the company space's overview with its getting-started checklist. Uses the same calls as the Spaces page:
@@ -27,6 +28,7 @@ const suggested = (company: string): Row[] => [
 
 export function CompanySetup({ me, onChange }: { me: Me; onChange: () => void }) {
   const navigate = useNavigate();
+  const { setNotice } = useMessages();
   const [step, setStep] = useState(1);
   const [company, setCompany] = useState("");
   const [slug, setSlug] = useState("");
@@ -101,7 +103,8 @@ export function CompanySetup({ me, onChange }: { me: Me; onChange: () => void })
     }
     setRunning(false);
     onChange();
-    navigate(`/spaces/${slug}`, { state: { notice: `${slug} is ready${chosen.length ? ` with ${chosen.length} space${chosen.length === 1 ? "" : "s"} inside it` : ""}. Next: bring in your documents.` } });
+    setNotice(`${slug} is ready${chosen.length ? ` with ${chosen.length} space${chosen.length === 1 ? "" : "s"} inside it` : ""}. Next: bring in your documents.`);
+    navigate(`/spaces/${slug}`);
   };
 
   const stepTitle = ["Name your company", "Choose its spaces", "Invite your team"][step - 1];

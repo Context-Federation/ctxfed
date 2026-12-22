@@ -2,15 +2,16 @@ import { useEffect, useState } from "react";
 import { api, kindName, type Duplicate, type MemoryDuplicate, type MoveItem, type ReviewItem, type SkillWaiting, type SourceChangedItem } from "../api";
 import { WARNING_TEXT } from "./Skills";
 import { Link } from "react-router-dom";
-import { Button, Confirm, inputCls, KindMark, Notice, spaceName } from "../components/ui";
+import { Button, Confirm, inputCls, KindMark, LoadError, plural, spaceName } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 export function Review({ onChange }: { onChange: () => void }) {
   const [items, setItems] = useState<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] } | null>(null);
   const [dups, setDups] = useState<Duplicate[] | null>(null);
   const [memDups, setMemDups] = useState<MemoryDuplicate[]>([]);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-  const load = () => Promise.all([api.review().then(setItems), api.duplicates().then((d) => { setDups(d.suggestions); setMemDups(d.memories ?? []); })]).catch((e: Error) => setError(e.message));
+  const { setNotice, setError } = useMessages();
+  const [failed, setFailed] = useState("");
+  const load = () => Promise.all([api.review().then(setItems), api.duplicates().then((d) => { setDups(d.suggestions); setMemDups(d.memories ?? []); })]).then(() => setFailed(""), (e: Error) => setFailed(e.message));
   useEffect(() => { void load(); }, []);
   const decide = async (id: string, action: "confirm" | "reject" | "as_preference", msg: string, except?: string[]) => {
     setError("");
@@ -35,7 +36,7 @@ export function Review({ onChange }: { onChange: () => void }) {
     <div>
       <h1 className="text-[28px] font-semibold tracking-tight">Review</h1>
       <p className="mt-1 max-w-[60ch] text-graphite">Things that need your decision: rules your AI tools want to follow, and entries that look like duplicates.</p>
-      <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
+      {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
       {empty ? <div className="mt-8 border-y border-rule py-10 text-center"><p className="font-medium">Nothing waiting.</p><p className="mt-1 text-sm text-graphite">New rules from your AI tools, and likely duplicates, will show up here. You can also write rules yourself.</p>
         <Link to="/context?add=1" className="mt-4 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Write a rule</Link></div> : null}
       {docGroups.length ? <section className="mt-8" aria-labelledby="docs-h">
@@ -146,7 +147,7 @@ function MoveGroup({ id, moves, decide }: { id: string; moves: MoveItem[];
   const froms = [...new Set(moves.map((m) => m.from))];
   return (
     <div className="mt-3 rounded-md border border-rule bg-sheet px-5 py-5">
-      <p className="font-medium">Move {moves.length} items from {froms.map(place).join(", ")} to {place(moves[0].to)}</p>
+      <p className="font-medium">Move {plural(moves.length, "item")} from {froms.map(place).join(", ")} to {place(moves[0].to)}</p>
       <p className="mt-1 text-[13px] text-graphite">Asked for together. {effect} Untick any that should stay where they are.</p>
       <ul className="mt-3 space-y-1">{moves.map((m) => (
         <li key={m.id}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-1 sm:min-h-0">
@@ -155,7 +156,7 @@ function MoveGroup({ id, moves, decide }: { id: string; moves: MoveItem[];
           <span className="font-serif text-[16px] leading-snug">{m.label}</span></label></li>))}</ul>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="primary" disabled={!keep.size} onClick={() => decide(id, "confirm", `Moved ${keep.size}.${left.length ? ` Kept ${left.length} where ${left.length === 1 ? "it was" : "they were"}.` : ""}`, left)}>
-          Move {keep.size === moves.length ? `all ${moves.length}` : keep.size}</Button>
+          Move {keep.size === moves.length ? (moves.length === 1 ? "it" : `all ${moves.length}`) : keep.size}</Button>
         <Button onClick={() => decide(id, "reject", "Kept them where they were.")}>Keep them where they are</Button>
       </div>
     </div>
@@ -172,19 +173,19 @@ const STATUS_NOTE: Record<string, string> = {
 function DocumentGroup({ doc, items, act }: { doc: string; items: ReviewItem[]; act: (f: () => Promise<unknown>, msg: string) => Promise<void> }) {
   const d = items[0].citation!.document;
   const confirmable = items.filter((p) => p.kind !== "rule");
-  const plural = (n: number) => `${n} ${n === 1 ? "memory" : "memories"}`;
+  const memories = (n: number) => plural(n, "memory", "memories");
   return (
     <article className="mt-4 rounded-md border border-rule bg-sheet" aria-label={d ? `From ${d.title}` : "From a deleted document"}>
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-rule px-5 py-4">
         <div className="min-w-0">
           <p className="font-medium">{d ? (d.url ? <a href={d.url} target="_blank" rel="noreferrer noopener" className="underline decoration-rule underline-offset-4 hover:decoration-ink">{d.title}</a> : d.title) : "A deleted document"}</p>
-          <p className="text-[13px] text-graphite">{d ? `${d.source_kind === "upload" ? "Uploaded" : d.source_kind === "github" ? "GitHub" : d.source_kind === "linear" ? "Linear" : d.source_kind}, in ${spaceName(d.space)} · ` : ""}{plural(items.length)} drafted by {items[0].by}</p>
+          <p className="text-[13px] text-graphite">{d ? `${d.source_kind === "upload" ? "Uploaded" : d.source_kind === "github" ? "GitHub" : d.source_kind === "linear" ? "Linear" : d.source_kind}, in ${spaceName(d.space)} · ` : ""}{memories(items.length)} drafted by {items[0].by}</p>
         </div>
         {d ? <div className="flex flex-wrap gap-2">
-          {confirmable.length > 1 ? <Button variant="primary" onClick={() => act(() => api.decideDocument(doc, "confirm"), `Confirmed ${plural(confirmable.length)} from ${d.title}.`)}>Confirm all {confirmable.length}</Button> : null}
+          {confirmable.length > 1 ? <Button variant="primary" onClick={() => act(() => api.decideDocument(doc, "confirm"), `Confirmed ${memories(confirmable.length)} from ${d.title}.`)}>Confirm all {confirmable.length}</Button> : null}
           {items.length > 1 ? <Confirm title={`Reject all ${items.length} from this document?`} action="Reject all"
             body={<p>They're deleted, and the same drafts from this document won't be offered again.</p>}
-            onConfirm={() => act(() => api.decideDocument(doc, "reject"), `Rejected ${plural(items.length)}.`)} trigger={<Button>Reject all…</Button>} /> : null}
+            onConfirm={() => act(() => api.decideDocument(doc, "reject"), `Rejected ${memories(items.length)}.`)} trigger={<Button>Reject all…</Button>} /> : null}
         </div> : null}
       </header>
       <ul className="divide-y divide-rule">{items.map((p) => <ProposalRow key={p.id} p={p} act={act} />)}</ul>

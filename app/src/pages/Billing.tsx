@@ -2,7 +2,8 @@ import { Check, Minus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type PlanInfo } from "../api";
 import { Link } from "react-router-dom";
-import { Button, Confirm, Notice, Section } from "../components/ui";
+import { Button, Confirm, LoadError, Notice, Section } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 const n = (x: number) => x.toLocaleString();
 const bytes = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(b % 1024 ** 3 ? 1 : 0)} GB` : b >= 1024 ** 2 ? `${Math.round(b / 1024 ** 2)} MB` : b ? `${Math.max(1, Math.round(b / 1024))} KB` : "0 MB");
@@ -14,14 +15,14 @@ const money = (cents: number, cur: string) => new Intl.NumberFormat(undefined, {
 type Invoice = { id: string; number: string | null; date: string; total: number; currency: string; status: string; url: string | null; pdf: string | null };
 export function Billing() {
   const [p, setP] = useState<PlanInfo | null>(null);
-  const [error, setError] = useState("");
+  const [failed, setFailed] = useState("");
+  const { setNotice, setError } = useMessages();
   const [busy, setBusy] = useState("");
-  const [notice, setNotice] = useState("");
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const upgraded = new URLSearchParams(location.search).has("upgraded");
   const load = () => {
     api.get<{ invoices: Invoice[] }>("/plan/invoices").then((r) => setInvoices(r.invoices), () => setInvoices([]));
-    return api.get<PlanInfo>("/plan").then(setP, (e: Error) => setError(e.message));
+    return api.get<PlanInfo>("/plan").then((x) => { setP(x); setFailed(""); }, (e: Error) => setFailed(e.message));
   };
   useEffect(() => {
     void load();
@@ -35,7 +36,7 @@ export function Billing() {
   };
   const go = (path: string, body?: unknown) => { setBusy(path); api.post<{ url: string }>(path, body).then((r) => { location.href = r.url; }, (e: Error) => { setError(e.message); setBusy(""); }); };
 
-  if (!p) return <div><h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>{error ? <div className="mt-4"><Notice tone="error">{error}</Notice></div> : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" />}</div>;
+  if (!p) return <div><h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>{failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" />}</div>;
   const sub = p.subscription, paid = p.plan.id !== "free";
   const lapsed = p.status !== "active";
   return (
@@ -43,10 +44,8 @@ export function Billing() {
       <h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>
       <p className="mt-1 text-graphite">Your plan, what you use, and how you pay.</p>
       <div className="mt-4" aria-live="polite">
-        {notice ? <Notice>{notice}</Notice> : null}
         {p.covered_by ? <Notice>{p.covered_by}'s Team plan covers you. <Link className="underline" to="/team">Team</Link></Notice> : null}
         {upgraded && paid ? <Notice>Thanks! You're on {p.plan.label} now.</Notice> : upgraded ? <Notice>Payment received. Your new plan shows here in a few seconds.</Notice> : null}
-        {error ? <Notice tone="error">{error}</Notice> : null}
       </div>
 
       <section aria-labelledby="current-h" className="mt-6 rounded-lg border border-rule bg-sheet p-5">

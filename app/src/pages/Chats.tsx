@@ -1,7 +1,8 @@
 import { ChevronRight, Download, Laptop, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type LibDevice, type Me, type SessionEntry, type SessionInfo } from "../api";
-import { Button, Confirm, CopyField, inputCls, Notice, Section, Sheet, spaceName } from "../components/ui";
+import { Button, Confirm, CopyField, inputCls, LoadError, Notice, Section, Sheet, spaceName } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 const TOOL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", cursor: "Cursor", "copilot-cli": "Copilot CLI", opencode: "OpenCode" };
 const toolName = (t: string) => TOOL[t] ?? t;
@@ -15,10 +16,10 @@ export function Chats({ me }: { me: Me }) {
   const [devices, setDevices] = useState<LibDevice[] | null>(null);
   const [q, setQ] = useState(""); const [tool, setTool] = useState("");
   const [open, setOpen] = useState<string | null>(() => location.pathname.match(/\/sessions\/(ses_[A-Za-z0-9]+)/)?.[1] ?? null);
-  const [notice, setNotice] = useState(""); const [error, setError] = useState("");
+  const { setNotice, setError } = useMessages(); const [failed, setFailed] = useState("");
   const load = () => {
     const p = new URLSearchParams({ ...(q ? { q } : {}), ...(tool ? { tool } : {}) });
-    api.get<NonNullable<typeof data>>(`/sessions?${p}`).then(setData, (e: Error) => setError(e.message));
+    api.get<NonNullable<typeof data>>(`/sessions?${p}`).then((d) => { setData(d); setFailed(""); }, (e: Error) => setFailed(e.message));
     api.get<{ devices: LibDevice[] }>("/devices").then((d) => setDevices(d.devices), () => setDevices([]));
   };
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q, tool]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -31,7 +32,7 @@ export function Chats({ me }: { me: Me }) {
     <div>
       <h1 className="text-[28px] font-semibold tracking-tight">Chats</h1>
       <p className="mt-1 max-w-[65ch] text-graphite">Your sessions with AI tools, from every computer, in one place: read them, resume them in the same tool, or hand them over to another one. They're kept apart from your context; AI tools only read them when you ask.</p>
-      <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
+      {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
 
       {empty ? <AddComputer me={me} onDone={load} first /> : null}
 

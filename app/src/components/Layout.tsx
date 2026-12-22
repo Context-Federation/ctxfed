@@ -2,6 +2,7 @@ import { BookOpen, CheckCheck, CreditCard, FileText, History, House, MessagesSqu
 import type { ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import type { Me } from "../api";
+import { Dock, PageStart } from "./Messages";
 
 const MAIN = [
   { to: "/", label: "Home", icon: House, end: true },
@@ -71,7 +72,9 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
         </details>
       </header>
 
-      <main className={full ? "w-full" : "mx-auto w-full max-w-[880px] px-4 pb-28 pt-6 sm:px-10 sm:pt-10 lg:pb-10"}>{children}</main>
+      <main className={full ? "w-full" : "mx-auto w-full max-w-[880px] px-4 pb-[calc(7rem+var(--dock,0px))] pt-6 sm:px-10 sm:pt-10 lg:pb-[calc(2.5rem+var(--dock,0px))]"}>{children}</main>
+      <Dock />
+      <PageStart />
 
       <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid h-[calc(4rem+env(safe-area-inset-bottom))] grid-cols-5 border-t border-rule bg-sheet pb-[env(safe-area-inset-bottom)] lg:hidden">
         {MAIN.map(({ to, label, icon: Icon, end }) => (

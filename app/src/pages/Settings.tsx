@@ -2,19 +2,18 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, kindName, type Me } from "../api";
 import { Button, CopyField, inputCls, KindMark, Notice, Section } from "../components/ui";
+import { useMessages } from "../components/Messages";
 
 const n = (x: number) => x.toLocaleString();
 
 export function Settings({ me, onChange }: { me: Me; onChange: () => void }) {
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-  const say = (m: string, isError = false) => { setNotice(isError ? "" : m); setError(isError ? m : ""); window.scrollTo({ top: 0 }); };
+  const { setNotice, setError } = useMessages();
+  const say = (m: string, isError = false) => (isError ? setError(m) : setNotice(m));
   useEffect(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, []);
   return (
     <div>
       <h1 className="text-[28px] font-semibold tracking-tight">Settings</h1>
       <p className="mt-1 text-graphite">Signed in as {me.email ?? me.user}.</p>
-      <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
       {me.features.includes("plan") ? <Plan /> : null}
       <BringIn say={say} onChange={onChange} />
       <Files say={say} onChange={onChange} />

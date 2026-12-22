@@ -16,8 +16,8 @@ export function Button({ variant = "quiet", className = "", ...p }: ButtonHTMLAt
   return <button {...p} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium sm:min-h-9 disabled:opacity-50 ${variants[variant]} ${className}`} />;
 }
 
-/** A panel from the right (bottom on phones) for editing one thing without leaving the list. */
-export function Sheet({ open, onOpenChange, title, description, children }: { open: boolean; onOpenChange: (v: boolean) => void; title: string; description?: string; children: ReactNode }) {
+/** A panel from the right (bottom on phones) for editing one thing without leaving the list. `footer` stays in view. */
+export function Sheet({ open, onOpenChange, title, description, footer, children }: { open: boolean; onOpenChange: (v: boolean) => void; title: string; description?: string; footer?: ReactNode; children: ReactNode }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -34,6 +34,7 @@ export function Sheet({ open, onOpenChange, title, description, children }: { op
             <Dialog.Close title="Close (Esc)" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-graphite hover:text-ink" aria-label="Close"><X size={18} /></Dialog.Close>
           </div>
           <div className="overflow-y-auto px-6 pb-6">{children}</div>
+          {footer ? <div className="border-t border-rule px-6 py-4 sm:mt-auto">{footer}</div> : null}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -68,6 +69,21 @@ export function KindMark({ kind, label }: { kind: string; label: string }) {
 export function Notice({ children, tone = "info" }: { children: ReactNode; tone?: "info" | "error" }) {
   return <div role={tone === "error" ? "alert" : "status"} className={`rounded-md px-4 py-3 text-sm ${tone === "error" ? "bg-danger/10 text-danger" : "bg-iris-soft text-ink"}`}>{children}</div>;
 }
+
+/** Something couldn't be loaded: what happened, and Try again where the content would have been. */
+export function LoadError({ message, retry, children }: { message: string; retry: () => void; children?: ReactNode }) {
+  return (
+    <div role="alert" className="rounded-md border border-rule bg-sheet px-4 py-4 text-sm">
+      <p>{message}{children}</p>
+      <Button className="mt-3" onClick={retry}>Try again</Button>
+    </div>
+  );
+}
+
+/** "1 memory", "3 memories". */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+/** "a", "a and b", "a, b and c". */
+export const list = (xs: string[], and = "and") => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${and} ${xs.at(-1)}`);
 
 /** Space paths in plain words: "~" is yours alone. */
 export const spaceName = (p: string) => (p === "~" ? "Only you" : p.startsWith("~/") ? `Only you, ${p.slice(2)}` : p);

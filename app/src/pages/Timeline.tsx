@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, kindName, type Me } from "../api";
-import { Button, inputCls, KindMark, Notice, spaceName } from "../components/ui";
+import { Button, inputCls, KindMark, LoadError, spaceName } from "../components/ui";
 
 interface Event {
   at: string; type: "added" | "changed" | "ended";
@@ -50,7 +50,7 @@ export function Timeline({ me }: { me: Me }) {
           </select>
         </label>
       </div>
-      <div className="mt-4" aria-live="polite">{error ? <Notice tone="error">{error}</Notice> : null}</div>
+      <div className="mt-4" aria-live="polite">{error ? <LoadError message={error} retry={() => void load(events ? next ?? undefined : undefined)} /> : null}</div>
 
       {events === null ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : events.length === 0
         ? <div className="mt-8 border-y border-rule py-10 text-center"><p className="font-medium">Nothing has happened here yet.</p>

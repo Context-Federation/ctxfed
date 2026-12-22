@@ -1,7 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
-import { api, type Me } from "./api";
+import { api, type ApiError, type Me } from "./api";
 import { Layout } from "./components/Layout";
+import { MessagesProvider } from "./components/Messages";
+import { Button, LoadError } from "./components/ui";
 import { Context } from "./pages/Context";
 import { Home } from "./pages/Home";
 import { Review } from "./pages/Review";
@@ -19,23 +21,26 @@ import { SkillPage, SkillReviewPage, Skills } from "./pages/Skills";
 import { Knowledge } from "./pages/Knowledge";
 
 // The map pulls in the graph library: load it only when opened.
-const MapPage = lazy(() => import("./pages/Map").then((m) => ({ default: m.MapPage })));
+const MapPage = lazy(() => import("./pages/Map").then((m) => ({ default: m.MapPage }), () => ({ default: MapMissing })));
+const MapMissing = () => <div className="mx-auto max-w-[880px] px-4 py-10"><h1 className="mb-4 text-[28px] font-semibold tracking-tight">Map</h1>
+  <LoadError message="We couldn't load the map. Check your connection and try again." retry={() => location.reload()} /></div>;
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
-  const [error, setError] = useState("");
-  const refresh = useCallback(() => { api.me().then(setMe, (e: Error) => setError(e.message)); }, []);
+  const [error, setError] = useState<ApiError | null>(null);
+  const refresh = useCallback(() => { api.me().then((m) => { setMe(m); setError(null); }, (e: ApiError) => setError(e)); }, []);
   useEffect(refresh, [refresh]);
-  if (error) return (
-    <div className="mx-auto max-w-[60ch] px-4 pt-[12vh]">
-      <h1 className="text-[28px] font-semibold tracking-tight">Something went wrong</h1>
-      <p className="mt-2 text-graphite">{error} It's on our side, not yours.</p>
-      <a href="/app/" className="mt-6 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Reload</a>
-    </div>);
+  // Only when there is nothing to show yet: losing the connection later never takes the page away.
+  if (error && !me) return (
+    <main role="alert" className="mx-auto max-w-[60ch] px-4 pt-[12vh]">
+      <h1 className="text-[28px] font-semibold tracking-tight">{error.status ? "Something went wrong" : "No connection"}</h1>
+      <p className="mt-2 text-graphite">{error.message}</p>
+      <Button variant="primary" className="mt-6" onClick={refresh}>Try again</Button>
+    </main>);
   if (!me) return <div aria-busy className="p-8 text-graphite">Loading…</div>;
   return (
     <BrowserRouter basename="/app">
-      <Layout me={me}>
+      <MessagesProvider><Layout me={me}>
         <Routes>
           <Route path="/" element={<Home me={me} onChange={refresh} />} />
           <Route path="/context" element={<Context me={me} onChange={refresh} />} />
@@ -59,7 +64,7 @@ export function App() {
           {me.admin ? <Route path="/admin" element={<Admin />} /> : null}
           <Route path="*" element={<NotFound />} />
         </Routes>
-      </Layout>
+      </Layout></MessagesProvider>
     </BrowserRouter>
   );
 }

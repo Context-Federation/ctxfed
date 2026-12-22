@@ -1,8 +1,9 @@
 import { ChevronRight, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type KnowledgeChunk, type KnowledgeDoc, type KnowledgeHit, type Me } from "../api";
-import { Button, Confirm, inputCls, Notice, Sheet, spaceName } from "../components/ui";
+import { Button, Confirm, inputCls, LoadError, Notice, Sheet, spaceName } from "../components/ui";
+import { useMessages } from "../components/Messages";
 import { Sources } from "./KnowledgeSources";
 
 const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -21,14 +22,15 @@ export function Knowledge({ me }: { me: Me }) {
   const space = params.get("space") ?? me.spaces[0]?.path ?? "~";
   const [q, setQ] = useState("");
   const [data, setData] = useState<ListData | null>(null);
-  const [notice, setNotice] = useState(""); const [error, setError] = useState<{ message: string; status?: number } | null>(null);
+  const [failed, setFailed] = useState<ApiError | null>(null);
+  const { setNotice, setError } = useMessages();
   // Only the latest request's answer is shown: a slower, older one (the list after an upload) never replaces it.
   const latest = useRef(0);
   const load = () => {
     const p = new URLSearchParams({ space, ...(q.trim() ? { q: q.trim() } : {}) });
     const n = ++latest.current;
-    api.get<ListData>(`/knowledge?${p}`).then((d) => { if (n === latest.current) { setData(d); setError(null); } },
-      (e: ApiError) => { if (n === latest.current) { setData(null); setError({ message: e.message, status: e.status }); } });
+    api.get<ListData>(`/knowledge?${p}`).then((d) => { if (n === latest.current) { setData(d); setFailed(null); } },
+      (e: ApiError) => { if (n === latest.current) { setData(null); setFailed(e); } });
   };
   useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [space, q]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = (id: string) => navigate(`/knowledge/${id}?space=${encodeURIComponent(space)}`);
@@ -45,14 +47,13 @@ export function Knowledge({ me }: { me: Me }) {
         <label className="flex-1 text-sm font-medium">Search<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Words from a passage" className={`${inputCls} mt-1`} /></label>
       </div>
 
-      <div className="mt-4" aria-live="polite">
-        {notice ? <Notice>{notice}</Notice> : null}
-        {error ? <Notice tone="error">{error.message}{error.status === 403 && me.features.includes("plan") ? <> <a href="/app/billing" className="font-medium underline">See plans</a></> : null}</Notice> : null}
-      </div>
+      {failed ? <div className="mt-4">{failed.status === 403
+        ? <Notice tone="error">{failed.message}{me.features.includes("plan") ? <> <Link to="/billing" className="font-medium underline">See plans</Link></> : null}</Notice>
+        : <LoadError message={failed.message} retry={load} />}</div> : null}
 
-      <Sources space={space} onNotice={(m) => { setNotice(m); setError(null); }} onError={(m) => setError({ message: m })} onSynced={load} />
+      <Sources space={space} onNotice={setNotice} onError={setError} onSynced={load} />
 
-      {data?.writable ? <AddFiles space={space} maxBytes={data.limits.max_original_bytes} onDone={(m) => { setNotice(m); setError(null); load(); }} onError={(m) => setError({ message: m })} /> : null}
+      {data?.writable ? <AddFiles space={space} maxBytes={data.limits.max_original_bytes} onDone={(m) => { setNotice(m); load(); }} onError={setError} /> : null}
 
       {data ? <>
         <p className="mt-6 text-[13px] text-graphite" data-dynamic>{data.usage.documents} document{data.usage.documents === 1 ? "" : "s"} · {mb(data.usage.bytes)}{data.writable ? "" : " · you can read this space but not add to it"}</p>
@@ -81,7 +82,7 @@ export function Knowledge({ me }: { me: Me }) {
             <p className="mt-1">{data.writable ? "Add Markdown, text, HTML or PDF files above, or a whole folder from a terminal:" : "Editors and owners of this space can add them."}</p>
             {data.writable ? <code className="mt-2 block break-all rounded bg-paper px-3 py-2 font-mono text-[13px] text-ink">npx -y ctxfed knowledge import ./docs --space {space}</code> : null}
           </div>}
-      </> : !error ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : null}
+      </> : !failed ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : null}
 
       {openId ? <DocumentSheet id={openId} onClose={close} onDeleted={(m) => { close(); setNotice(m); load(); }} /> : null}
     </div>

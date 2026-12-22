@@ -90,6 +90,12 @@ export class Access {
   }
 
   /** Space path as this connection's user sees it: "~/travel", "novapay/engineering". */
+  /** A space in words for a person: "Apollo Labs", or "Apollo Labs/Engineering" for one inside it. A space around it they can't see goes by its short name. */
+  called(spaceId: string): string {
+    const s = this.byId.get(spaceId)!;
+    if (s.kind !== "shared") return this.path(spaceId);
+    return [...this.chain(spaceId)].reverse().map((id) => { const x = this.byId.get(id)!; return id === spaceId || this.readable.has(id) ? x.name : x.slug; }).join("/");
+  }
   path(spaceId: string): string {
     const parts: string[] = [];
     let s = this.byId.get(spaceId);

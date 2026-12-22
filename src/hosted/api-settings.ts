@@ -134,8 +134,8 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const path = String(req.params.path);
     if (String(req.query.confirm ?? "") !== path) return fail(res, 400, `Type ${path} to confirm.`);
     try {
-      const r = deleteSharedSpace(cf, me(res), path);
-      ok(res, `Deleted ${path}${r.spaces.length > 1 ? ` and ${r.spaces.length - 1} sub-space${r.spaces.length === 2 ? "" : "s"}` : ""}, with ${r.records} item${r.records === 1 ? "" : "s"}.`);
+      const name = sharedSpaceByPath(cf, path)?.name ?? path, r = deleteSharedSpace(cf, me(res), path);
+      ok(res, `Deleted ${name}${r.spaces.length > 1 ? ` and ${r.spaces.length - 1} sub-space${r.spaces.length === 2 ? "" : "s"}` : ""}, with ${r.records} item${r.records === 1 ? "" : "s"}.`);
     } catch (e) { fail(res, 403, (e as Error).message); }
   });
   router.post("/spaces/:path/invites", json, (req, res) => {
@@ -171,16 +171,16 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     // ?inside=1: from the spaces inside it too, where they have a membership of their own.
     try {
       const r = removeFromSpace(cf, me(res), path, target, req.query.inside === "1");
-      const you = target === me(res), who = cf.store.user(target)?.label ?? target;
-      const left = r.still_in.length ? ` ${you ? "You" : who} still ${you ? "see" : "sees"} ${r.still_in.slice(0, 5).join(", ")}${r.still_in.length > 5 ? ` and ${r.still_in.length - 5} more` : ""}.` : "";
-      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.join(", ")}.${left}`, { still_in: r.still_in });
+      const called = (p: string) => (p.includes("/") ? p : sharedSpaceByPath(cf, p)?.name ?? p), you = target === me(res), who = cf.store.user(target)?.label ?? target;
+      const left = r.still_in.length ? ` ${you ? "You" : who} still ${you ? "see" : "sees"} ${r.still_in.slice(0, 5).map(called).join(", ")}${r.still_in.length > 5 ? ` and ${r.still_in.length - 5} more` : ""}.` : "";
+      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.map(called).join(", ")}.${left}`, { still_in: r.still_in });
     } catch (e) { fail(res, 400, (e as Error).message); }
   });
   router.post("/invitations/:path", json, (req, res) => {
     const path = String(req.params.path);
     const accept = req.body?.answer === "accept";
     if (!answerSpaceInvite(cf, me(res), path, accept)) return fail(res, 404, "That invitation is no longer there.");
-    ok(res, accept ? `You joined ${path}.` : "Invitation declined.");
+    ok(res, accept ? `You joined ${sharedSpaceByPath(cf, path)?.name ?? path}.` : "Invitation declined.");
   });
 
   // ---- Claude Code keys ------------------------------------------------------------------------

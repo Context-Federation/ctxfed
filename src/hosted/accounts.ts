@@ -72,7 +72,7 @@ export function checkPassword(cf: CF, user: string, password: string): boolean {
 /** A space's short name, as paths use it. */
 export const SHORT_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** The short name made from the one a person typed: "Apollo Labs" → "apollo-labs"; "" when nothing in it can be used. The
- *  web app shows the same while they type (app/src/components/SpaceName.tsx). */
+ *  web app shows the same while they type (app/src/components/slug.ts). */
 export const shortName = (name: string) => name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
 /** A name as typed, on one line and without characters that could hide what follows. */
 const typedName = (name: string) => [...name.replace(/[\p{C}\p{Z}]+/gu, " ").trim()].slice(0, 60).join("").trim();

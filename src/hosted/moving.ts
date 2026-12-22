@@ -21,6 +21,8 @@ interface Stay { id: string; text: string; why: string }
 
 export interface Destination {
   path: string;
+  /** Its name as people typed it. */
+  name: string;
   /** How many would move there, and how many are there already; `memories` and `memories_here` are the memories among them. */
   moves: number; here: number; memories: number; memories_here: number;
   /** The people and projects that would move there. */
@@ -163,7 +165,7 @@ class View {
       for (const t of this.tools) if (t.sees.has(s) && !t.sees.has(to.id)) lose.add(t.name);
     }
     const owners = wait ? [...after].filter((u) => access.role(u, to.id) === "owner") : [];
-    return { stuck, dest: { path: access.path(to.id), moves, here, memories, memories_here, subjects, sees: this.people(after), more: this.people(more), fewer: this.people(fewer), writers: this.people(writers),
+    return { stuck, dest: { path: access.path(to.id), name: access.called(to.id), moves, here, memories, memories_here, subjects, sees: this.people(after), more: this.people(more), fewer: this.people(fewer), writers: this.people(writers),
       invited: newlyInvited.size, rules: { in_force, wait, owners: this.people(owners).names, yours: owners.includes(this.user) }, tools_lose: [...lose].sort(), one_way, stay: stuck.size, stays,
       seen: sha([this.user, to.id, [...after].sort(), invited, facts]) } };
   }

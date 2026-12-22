@@ -74,7 +74,7 @@ function familyOf(meId: string, links: Link[]): Set<string> {
 /**
  * Personal items that look as if they belong in a shared space (Company brain design §2.2, step 2), for its owners:
  * things in their personal space whose name matches the space's name (or its parents'), what is saved about them or
- * linked to them, and what a search on the space's name finds there. Only a suggestion: nothing moves until the
+ * linked to them, and what a search on the space's name finds there (`weak`: it only mentions the name). Only a suggestion: nothing moves until the
  * owner picks items and moves them. Left out: items with a move already waiting, the person themselves and memories
  * mainly about them, and their family with everything about them.
  */
@@ -99,7 +99,7 @@ export function moveSuggestions(cf: CF, user: string, path: string) {
   const norm = (t: string) => fold(t).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const matches = (e: Entity) => [e.label, ...(e.aliases ?? [])].some((l) => { const w = ` ${norm(l)} `; return [...names].some((n) => n && w.includes(` ${norm(n)} `)); });
 
-  const reasons = new Map<string, string>();
+  const reasons = new Map<string, string>(), weak = new Set<string>();
   const add = (id: string, why: string) => { if (!reasons.has(id)) reasons.set(id, why); };
   const named = entities.filter(matches);
   for (const e of named) add(e.id, `Named like ${space.name}`);
@@ -116,15 +116,15 @@ export function moveSuggestions(cf: CF, user: string, path: string) {
   const ctx = cf.ctx({ user, granted: ["~"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
   const ok = new Set([...entities.map((e) => e.id), ...memories.map((m) => m.id)]);
   try {
-    for (const h of searchHits(ctx, { query: space.name, spaces: ["~"] }).filter((x) => x.lex > 0).slice(0, 20)) if (ok.has(h.id)) add(h.id, `Mentions ${space.name}`);
+    for (const h of searchHits(ctx, { query: space.name, spaces: ["~"] }).filter((x) => x.lex > 0).slice(0, 20)) if (ok.has(h.id) && !reasons.has(h.id)) { add(h.id, `Mentions ${space.name}`); weak.add(h.id); }
   } catch { /* a name with no words */ }
 
   const items = [...reasons.entries()].map(([id, reason]) => {
     const e = byId.get(id);
-    if (e) return { id, record: "entity" as const, type: e.type, text: e.label, space: access.path(e.space), reason, updated_at: e.updated_at };
+    if (e) return { id, record: "entity" as const, type: e.type, text: e.label, space: access.path(e.space), reason, weak: weak.has(id), updated_at: e.updated_at };
     const m = memories.find((x) => x.id === id)!;
-    return { id, record: "memory" as const, type: m.kind, text: m.text, space: access.path(m.space), reason, updated_at: m.updated_at };
-  }).sort((a, b) => Number(b.record === "entity") - Number(a.record === "entity") || b.updated_at.localeCompare(a.updated_at));
+    return { id, record: "memory" as const, type: m.kind, text: m.text, space: access.path(m.space), reason, weak: weak.has(id), updated_at: m.updated_at };
+  }).sort((a, b) => Number(a.weak) - Number(b.weak) || Number(b.record === "entity") - Number(a.record === "entity") || b.updated_at.localeCompare(a.updated_at));
   return { space: access.path(space.id), total: items.length, items: items.slice(0, SUGGEST_MAX) };
 }
 

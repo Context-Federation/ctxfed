@@ -7,11 +7,13 @@
 //   - an entity matching exactly one existing entity (same type, same label or alias) maps to it;
 //   - a memory duplicating a current one (normalised text, space, kind, about, scope) is merged;
 //   - personal sub-spaces are created as needed; shared spaces import only where the user is editor or owner.
+// A record is written field by field, never as it stands in the file: what every page reads is there and of the right type.
 // Imported rules always arrive as proposed: a file must not be able to give agents rules nobody confirmed (§8.1).
 import { Access } from "./access.js";
 import type { CF } from "./cf.js";
 import { findSecret } from "./secrets.js";
-import type { Connection, Entity, Link, Memory, Role, Space } from "./types.js";
+import { optStr, plain, roomForSources, sourceProblem, str, when } from "./shape.js";
+import type { AnyRecord, Connection, Entity, Link, Memory, Provenance, Role, Source, Space } from "./types.js";
 import { LIMITS, MEMORY_KINDS, SPEC_VERSION } from "./types.js";
 import { isCurrent, newId, normText, nowIso } from "./util.js";
 
@@ -22,10 +24,32 @@ export const MAX_RECORDS = 50_000;
 const SPACE_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const ENTITY_SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 const TYPE = /^[a-z0-9][a-z0-9_]{0,59}$/;
-const str = (v: unknown, max: number) => typeof v === "string" && v.length <= max;
-const optStr = (v: unknown, max: number) => v === undefined || v === null || str(v, max);
-const ids = (v: unknown) => v === undefined || (Array.isArray(v) && v.length <= 100 && v.every((x) => typeof x === "string"));
-const when = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.length <= 40);
+const ids = (v: unknown) => v === undefined || v === null || (Array.isArray(v) && v.length <= 100 && v.every((x) => typeof x === "string"));
+
+/** What is ours in `extensions` and says nothing about who did what: a file can't put words in somebody's mouth here. */
+const OURS = "dev.contextfederation/", KEPT = new Set(["was_until", "was_updated", "ended_reason", "replaced_by", "merged_into"].map((k) => OURS + k));
+const KNOWN = new Set(["id", "type", "label", "slug", "aliases", "description", "attributes", "scope", "space", "provenance", "created_at", "updated_at", "valid_from", "valid_to", "extensions",
+  "kind", "text", "detail", "key", "about", "state", "supersedes", "usage", "from", "to"]);
+/** Fields this server doesn't know: kept as they are (§3), as long as they are few. */
+const others = (r: object) => Object.fromEntries(Object.entries(r).filter(([k]) => !KNOWN.has(k)));
+const extensionsOf = (x: unknown) => Object.fromEntries(Object.entries(plain(x) ? x : {}).filter(([k, v]) => !k.startsWith(OURS) || (KEPT.has(k) && str(v, 100))));
+
+/** What is wrong with the parts every record has. */
+function recordProblem(r: AnyRecord): string | undefined {
+  const p = r.provenance as unknown, sources = plain(p) ? p.sources : undefined;
+  if ((p !== undefined && p !== null && !plain(p)) || (sources !== undefined && sources !== null && !Array.isArray(sources))) return "provenance is malformed";
+  for (const s of (sources ?? []) as unknown[]) { const no = sourceProblem(s); if (no) return no; }
+  if (!roomForSources((sources ?? []) as Source[])) return "it has too many sources";
+  if (!when(r.valid_to) || !when((r as Memory).valid_from)) return "valid_from or valid_to is malformed";
+  if (r.extensions !== undefined && r.extensions !== null && !plain(r.extensions)) return "extensions must be an object";
+  if (JSON.stringify([others(r), extensionsOf(r.extensions)]).length > 4000) return "extensions and unknown fields are larger than 4000 characters";
+  return undefined;
+}
+/** The same parts, as they are written here: nothing missing, and no date later than now. */
+const common = (r: AnyRecord, now: string, provenance: Provenance) => {
+  const past = (v: unknown) => { const t = typeof v === "string" && v.length <= 40 ? Date.parse(v) : NaN; return Number.isNaN(t) || t > Date.parse(now) ? now : new Date(t).toISOString(); };
+  return { ...others(r), provenance, created_at: past(r.created_at), updated_at: past(r.updated_at), valid_to: r.valid_to ?? null, extensions: extensionsOf(r.extensions) };
+};
 
 function spaceProblem(s: Bundle["spaces"][number], path: string): string | undefined {
   const segs = path.split("/");
@@ -40,11 +64,11 @@ function entityProblem(e: Entity): string | undefined {
   if (typeof e.type !== "string" || !TYPE.test(e.type)) return "type must be lowercase letters, digits and _";
   if (typeof e.label !== "string" || !e.label.trim() || e.label.length > 300) return "label is missing or longer than 300 characters";
   if (e.slug !== undefined && e.slug !== null && (typeof e.slug !== "string" || !ENTITY_SLUG.test(e.slug))) return "slug must be lowercase letters, digits, dots, dashes or _";
-  if (e.aliases !== undefined && (!Array.isArray(e.aliases) || e.aliases.length > 50 || !e.aliases.every((a) => str(a, 300)))) return "at most 50 aliases of 300 characters";
+  if (e.aliases !== undefined && e.aliases !== null && (!Array.isArray(e.aliases) || e.aliases.length > 50 || !e.aliases.every((a) => str(a, 300)))) return "at most 50 aliases of 300 characters";
   if (!optStr(e.description, LIMITS.max_text_chars)) return `description is longer than ${LIMITS.max_text_chars} characters`;
-  if (e.attributes !== undefined && (typeof e.attributes !== "object" || e.attributes === null || Array.isArray(e.attributes) || JSON.stringify(e.attributes).length > 4000)) return "attributes must be an object under 4000 characters";
-  if (!ids(e.scope) || !when(e.valid_to)) return "scope or valid_to is malformed";
-  return undefined;
+  if (e.attributes !== undefined && e.attributes !== null && (!plain(e.attributes) || !Object.values(e.attributes).every((v) => v === null || ["string", "number", "boolean"].includes(typeof v)) || JSON.stringify(e.attributes).length > 4000)) return "attributes must be an object of texts, numbers and true or false, under 4000 characters";
+  if (!ids(e.scope)) return "scope is malformed";
+  return recordProblem(e);
 }
 
 function memoryProblem(m: Memory): string | undefined {
@@ -55,16 +79,14 @@ function memoryProblem(m: Memory): string | undefined {
   if (!optStr(m.key, 200)) return "key is longer than 200 characters";
   if (m.state !== "proposed" && m.state !== "confirmed") return "state must be proposed or confirmed";
   if (!ids(m.about) || !ids(m.scope) || !optStr(m.supersedes, 100)) return "about, scope or supersedes is malformed";
-  if (!when(m.valid_from) || !when(m.valid_to)) return "valid_from or valid_to is malformed";
-  return undefined;
+  return recordProblem(m);
 }
 
 function linkProblem(l: Link): string | undefined {
   if (typeof l.type !== "string" || !TYPE.test(l.type)) return "type must be lowercase letters, digits and _";
   if (typeof l.from !== "string" || typeof l.to !== "string") return "from and to are required";
   if (!optStr(l.label, 300)) return "label is longer than 300 characters";
-  if (!when(l.valid_from) || !when(l.valid_to)) return "valid_from or valid_to is malformed";
-  return undefined;
+  return recordProblem(l);
 }
 
 /** All text a record carries (nested values included), for the secrets guard. */
@@ -142,7 +164,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
   if (!u) throw new Error(`No user "${user}"`);
   const report: ImportReport = { dry_run: !!opts.dryRun, spaces_created: [], created: { entities: 0, memories: 0, links: 0 },
                                  merged: { entities: 0, memories: 0, links: 0 }, into: {}, made: [], proposed_rules: 0, skipped: [] };
-  const client = opts.client ?? "import";
+  const now = nowIso(), actor = { kind: "import" as const, client: opts.client ?? "import", user };
   if (!opts.dryRun) cf.beforeStore({ kind: "import", user, bytes: JSON.stringify(bundle).length });
 
   return cf.store.tx(() => {
@@ -162,10 +184,9 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       if (!local && path.startsWith("~/")) {
         const parentPath = path.slice(0, path.lastIndexOf("/"));
         const parent = localByPath().get(parentPath);
-        if (parent && parent.kind === "personal") {
-          const now = nowIso();
+        if (parent && parent.kind === "personal" && !access.full(parent.id)) {
           local = { id: newId("spc"), name: s.name ?? s.slug, slug: s.slug, parent: parent.id, kind: "personal", inherit_members: true,
-                    description: s.description ?? "", created_at: now, updated_at: now, extensions: s.extensions ?? {} };
+                    description: s.description ?? "", created_at: now, updated_at: now, extensions: {} };
           cf.store.putSpace(local);
           report.spaces_created.push(path);
           access = probe(cf, user);
@@ -200,7 +221,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       if (e.id === bundle.user) continue;
       const state = idState(e.id);
       if (state === "here") { entityMap.set(e.id, e.id); report.merged.entities++; continue; }
-      const matches = [...new Map([String(e.label ?? ""), ...(e.aliases ?? [])].map(normText)
+      const matches = [...new Map([e.label, ...(Array.isArray(e.aliases) ? e.aliases : [])].filter((n) => typeof n === "string").map(normText)
         .flatMap((n) => byName.get(`${e.type}\u0000${n}`) ?? []).map((x) => [x.id, x] as const)).values()];
       if (matches.length === 1) { entityMap.set(e.id, matches[0].id); report.merged.entities++; continue; }
       const space = target(e.space);
@@ -210,12 +231,13 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       const secret = findSecret(textOf(e));
       if (secret) { report.skipped.push({ id: e.id, reason: `looks like a secret (${secret})` }); continue; }
       const id = state === "taken" ? newId("ent") : e.id;
-      cf.store.put("entity", { ...e, id, space, scope: [], provenance: imported(e.provenance, client) });
+      cf.store.put("entity", { ...common(e, now, imported(e.provenance, actor, now)), id, type: e.type, label: e.label, ...(e.slug ? { slug: e.slug } : {}), aliases: e.aliases ?? [], ...(e.description ? { description: e.description } : {}),
+        attributes: Object.fromEntries(Object.entries(e.attributes ?? {}).filter(([, v]) => v !== null)), scope: [], space });
       entityMap.set(e.id, id);
       created.add(id);
       report.created.entities++; made(id, space);
     }
-    const mapRefs = (ids: string[] | undefined) => (ids ?? []).map((id) => entityMap.get(id) ?? (idState(id) === "here" ? id : undefined));
+    const mapRefs = (ids: string[] | null | undefined) => (ids ?? []).map((id) => entityMap.get(id) ?? (idState(id) === "here" ? id : undefined));
 
     // Entity scopes are written once every entity is known.
     for (const e of bundle.entities) {
@@ -228,7 +250,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
     // 3. Memories.
     const dupKey = (m: Pick<Memory, "space" | "kind" | "text" | "about" | "scope">) =>
       [m.space, m.kind, normText(m.text), [...m.about].sort().join(","), [...m.scope].sort().join(",")].join("\u0000");
-    const current = new Set(cf.store.memories(readable).filter((r) => isCurrent(r)).map(dupKey));
+    const current = new Set(cf.store.current(readable).map(dupKey));
     const memoryMap = new Map<string, string>();
     for (const m of bundle.memories) {
       const state = idState(m.id);
@@ -241,8 +263,11 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       if (about.includes(undefined) || scope.includes(undefined)) { report.skipped.push({ id: m.id, reason: "refers to an entity that wasn't imported" }); continue; }
       const secret = findSecret(textOf(m));
       if (secret) { report.skipped.push({ id: m.id, reason: `looks like a secret (${secret})` }); continue; }
-      const rec: Memory = { ...m, id: state === "taken" ? newId("mem") : m.id, space, about: about as string[], scope: scope as string[],
-                            supersedes: m.supersedes ? memoryMap.get(m.supersedes) ?? null : null, provenance: imported(m.provenance, client) };
+      // How often it helped counts for the person's own: a file can't put itself first for everyone in a shared space.
+      const u = m.usage as Partial<Memory["usage"]> | null | undefined, helped = access.byId.get(space)?.kind === "personal" && Number.isSafeInteger(u?.helpful_count) && u!.helpful_count! > 0 ? u!.helpful_count! : 0;
+      const rec: Memory = { ...common(m, now, imported(m.provenance, actor, now)), id: state === "taken" ? newId("mem") : m.id, kind: m.kind, text: m.text, detail: m.detail ?? null, key: m.key ?? null,
+                            about: about as string[], scope: scope as string[], space, state: m.state, valid_from: m.valid_from ?? null,
+                            supersedes: m.supersedes ? memoryMap.get(m.supersedes) ?? null : null, usage: { helpful_count: helped, last_helpful_at: helped && u!.last_helpful_at && when(u!.last_helpful_at) ? u!.last_helpful_at : null } };
       const dup = isCurrent(rec) && current.has(dupKey(rec));
       if (dup) { report.merged.memories++; continue; }
       if (rec.kind === "rule" && rec.state === "confirmed") { rec.state = "proposed"; report.proposed_rules++; }
@@ -268,7 +293,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
       const secret = findSecret(textOf(l));
       if (secret) { report.skipped.push({ id: l.id, reason: `looks like a secret (${secret})` }); continue; }
       const id = state === "taken" ? newId("lnk") : l.id;
-      cf.store.put("link", { ...l, id, from, to, space, provenance: imported(l.provenance, client) });
+      cf.store.put("link", { ...common(l, now, imported(l.provenance, actor, now)), id, type: l.type, from, to, label: l.label ?? null, valid_from: l.valid_from ?? null, space });
       if (isCurrent(l)) currentLinks.add(linkKey({ from, to, type: l.type }));
       report.created.links++; made(id, space);
     }
@@ -276,9 +301,10 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
   }, !!opts.dryRun);
 }
 
-function imported(p: Memory["provenance"] | undefined, client: string): Memory["provenance"] {
-  return { actor: { kind: "import", client }, sources: [...(p?.sources ?? []), { kind: "bundle", note: `originally by ${p?.actor?.kind ?? "unknown"} via ${p?.actor?.client ?? "unknown"}` }],
-           confirmed_by: null };
+/** Whoever brings a file in is the author here (§4.5); what the file says about where it came from is kept as a note, with the day. */
+function imported(p: Provenance | null | undefined, actor: Provenance["actor"], at: string): Provenance {
+  const say = (v: unknown) => (typeof v === "string" && v ? v.slice(0, 200) : "unknown");
+  return { actor, sources: [...(p?.sources ?? []), { kind: "bundle", note: `originally by ${say(p?.actor?.kind)} via ${say(p?.actor?.client)}`, at } as Source], confirmed_by: null };
 }
 
 function validate(input: unknown): Bundle {

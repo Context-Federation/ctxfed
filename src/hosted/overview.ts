@@ -91,7 +91,7 @@ export function moveSuggestions(cf: CF, user: string, path: string) {
   const links = (cf.store.links(personal) as Link[]).filter((l) => isCurrent(l));
   const family = familyOf(meId, links);
   const entities = (cf.store.entities(personal) as Entity[]).filter((e) => isCurrent(e) && !family.has(e.id) && !waiting.has(e.id));
-  const memories = (cf.store.memories(personal) as Memory[]).filter((m) => isCurrent(m) && !m.about.some((a, i) => family.has(a) && (i === 0 || a !== meId)) && !waiting.has(m.id));
+  const memories = cf.store.current(personal).filter((m) => !m.about.some((a, i) => family.has(a) && (i === 0 || a !== meId)) && !waiting.has(m.id));
   const byId = new Map<string, Entity>([...entities].map((e) => [e.id, e]));
 
   // Names to look for: this space's own. What looks like the space around it is offered there: an inner space is often for
@@ -151,12 +151,12 @@ export function spaceOverview(cf: CF, user: string, path: string) {
       ...(own ? { email: primaryEmail(cf, u.id) ?? null, also_in: membershipsInside(access, space.id, u.id, all) } : {}) }))
     // By name, so that nobody changes places when what they can do changes.
     .sort((a, b) => Number(b.you) - Number(a.you) || a.label.localeCompare(b.label) || a.user.localeCompare(b.user));
-  const invites = shared && own ? pendingSpaceInvites(cf, p).map((i) => ({ email: i.email, role: i.role })) : [];
+  const invites = shared && own ? pendingSpaceInvites(cf, p).map((i) => ({ email: i.email, role: i.role, ...(i.invited_by === user ? {} : { invited_by: cf.store.user(i.invited_by)?.label ?? i.invited_by }) })) : [];
 
   // What it knows: people, projects and things with what is saved about each, the fullest first.
   const meId = cf.store.user(user)!.me;
   const entities = (cf.store.entities(tree) as Entity[]).filter((e) => isCurrent(e) && e.id !== meId);
-  const confirmed = (cf.store.memories(tree) as Memory[]).filter((m) => isCurrent(m) && m.state === "confirmed");
+  const confirmed = cf.store.current(tree).filter((m) => m.state === "confirmed");
   const aboutIt = new Map<string, Memory[]>();
   for (const m of confirmed) for (const a of m.about) aboutIt.set(a, [...(aboutIt.get(a) ?? []), m]);
   const stale = (id: string) => {

@@ -1,0 +1,105 @@
+{
+  "id": "F36",
+  "title": "You stay in Personal",
+  "required": true,
+  "spec": [
+    "4.7.4",
+    "5.4.5"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "moves": [
+          {
+            "ref": "me",
+            "space": "novapay"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "conflict"
+        },
+        {
+          "path": "structuredContent.moved",
+          "length": 0
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "bulk": [
+          {
+            "select": {
+              "ids": [
+                "$me_sarah"
+              ]
+            },
+            "move_to": "novapay"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.bulk[0].moved.done",
+          "equals": 0
+        },
+        {
+          "path": "structuredContent.bulk[0].moved.proposed",
+          "equals": 0
+        }
+      ]
+    },
+    {
+      "tool": "forget",
+      "as": "sarah",
+      "args": {
+        "ref": "me",
+        "mode": "delete",
+        "cascade": true
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "conflict"
+        }
+      ]
+    },
+    {
+      "tool": "get_entity",
+      "as": "sarah",
+      "args": {
+        "ref": "me"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.entity.space",
+          "equals": "~"
+        }
+      ]
+    }
+  ],
+  "notes": "In a shared space, others could rename or delete who the person is to their own tools."
+}

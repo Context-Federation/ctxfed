@@ -10,6 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Store } from "./store.js";
 import { count } from "./metrics.js";
 import { searchHits } from "./search.js";
+import { roomForSources, sourceProblem, str, when } from "./shape.js";
 import { similarity } from "./text.js";
 import { clock, isCurrent, newId, normText, nowIso, oneLine, stripUnseen } from "./util.js";
 
@@ -199,6 +200,9 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     confirmed_by: null,
   });
 
+  /** Refused before anything is saved: what a page would have to carry around, or couldn't read (shape.ts). */
+  const checkSource = (s: Source | undefined) => { const no = s === undefined || s === null ? undefined : sourceProblem(s); if (no) throw new Skip("invalid_input", no); };
+  const checkDates = (it: { valid_from?: unknown; valid_to?: unknown }) => { if (!when(it.valid_from) || !when(it.valid_to)) throw new Skip("invalid_input", 'valid_from and valid_to are dates, such as "2026-12-31"'); };
   const run = (path: string, handle: string | undefined, fn: () => void) => {
     try { fn(); }
     catch (e) {
@@ -278,7 +282,9 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     if (!parent || !access.readable.has(parent.id)) throw new Skip("forbidden_space", `Parent space "${it.parent}" is not readable`);
     const role = access.role(ctx.conn.user, parent.id);
     if (parent.kind === "shared" && role !== "owner") throw new Skip("forbidden_space", "Only owners can create sub-spaces in a shared space");
+    if (!str(it.name, 300) || (it.description !== undefined && !str(it.description, LIMITS.max_text_chars))) throw new Skip("invalid_input", "name (300) or description (2000 characters) is too long");
     if (access.chain(parent.id).length >= LIMITS.max_space_depth) throw new Skip("limit_exceeded", "Space too deep");
+    if (access.full(parent.id)) throw new Skip("limit_exceeded", "There are too many spaces here already. Put it in one of them.");
     const slug = (it.slug ?? it.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     if ([...access.byId.values()].some((s) => s.parent === parent.id && s.slug === slug)) throw new Skip("conflict", `A sub-space "${slug}" already exists`);
     const s: Space = { id: newId("spc"), name: it.name, slug, parent: parent.id, kind: parent.kind, inherit_members: it.inherit_members ?? true,
@@ -299,6 +305,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const tooLong = (v: unknown, n: number) => typeof v === "string" && v.length > n;
     if (tooLong(it.label, 300) || tooLong(it.description, LIMITS.max_text_chars)) throw new Skip("invalid_input", "label (300) or description (2000 characters) is too long");
     if (Array.isArray(it.aliases) && (it.aliases.length > 50 || it.aliases.some((a: unknown) => tooLong(a, 300)))) throw new Skip("invalid_input", "At most 50 aliases of 300 characters");
+    if (tooLong(it.type, 100) || tooLong(it.slug, 100)) throw new Skip("invalid_input", "type or slug is longer than 100 characters");
+    checkSource(it.source ?? input.source);
     if (it.attributes && JSON.stringify(it.attributes).length > 4000) throw new Skip("invalid_input", "attributes are larger than 4000 characters");
     checkSecret("label", it.label);
     for (const a of (Array.isArray(it.aliases) ? it.aliases : [])) checkSecret("aliases", a);
@@ -371,6 +379,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     if (it.text.length > LIMITS.max_text_chars) throw new Skip("invalid_input", `text is longer than ${LIMITS.max_text_chars} characters`);
     if ((it.detail ?? "").length > LIMITS.max_detail_chars) throw new Skip("invalid_input", `detail is longer than ${LIMITS.max_detail_chars} characters`);
     if (typeof it.key === "string" && it.key.length > 200) throw new Skip("invalid_input", "key is longer than 200 characters");
+    if ((it.about?.length ?? 0) > 100 || (it.scope?.length ?? 0) > 100) throw new Skip("invalid_input", "about and scope take at most 100 each");
+    checkDates(it); checkSource(it.source ?? input.source);
     checkSecret("key", it.key);
     checkSecret("text", it.text);
     checkSecret("detail", it.detail);
@@ -386,7 +396,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const about = (it.about?.length ? it.about : ["me"]).map((r) => refId(r, "about"));
     const scope = (it.scope ?? []).map((r) => refId(r, "scope"));
     const key = it.key ?? null;
-    const current = store.memories([space.id]).filter((m) => isCurrent(m));
+    const current = store.current([space.id]);
     // A document citation (Knowledge Library §9.2): it must be readable here; it gets the chunk's hash and version when
     // they're missing; and a memory an AI tool drafts from a document always waits for a person.
     let src = it.source ?? input.source;
@@ -418,7 +428,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       return;
     }
     if (dup) {
-      if (src && !dup.provenance.sources.some((s) => JSON.stringify(s) === JSON.stringify(src)))
+      if (src && !dup.provenance.sources.some((s) => JSON.stringify(s) === JSON.stringify(src)) && roomForSources([...dup.provenance.sources, src]))
         store.put("memory", { ...dup, provenance: { ...dup.provenance, sources: [...dup.provenance.sources, src] }, updated_at: now });
       if (it.handle) handles.set(it.handle, dup.id);
       report.merged.push({ path, id: dup.id, reason: "duplicate_memory" });
@@ -472,6 +482,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const path = `/links/${i}`;
     const warn = (message: string) => report.warnings.push({ path, message });
     if (!it.type || !it.from || !it.to) throw new Skip("invalid_input", "Links need type, from and to");
+    if (!str(it.type, 100) || (it.label !== undefined && it.label !== null && !str(it.label, 300))) throw new Skip("invalid_input", "type (100) or label (300 characters) is too long");
+    checkSecret("label", it.label); checkDates(it); checkSource(it.source ?? input.source);
     const space = targetSpace(path, it.space);
     const from = ref(it.from, space.id, "from"), to = ref(it.to, space.id, "to");
     const type = normType(it.type, warn);
@@ -641,7 +653,7 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
   // are never ended or deleted: on delete, they only lose the reference, so nothing dangles.
   const foreign: { mems: Memory[]; links: Link[] } = { mems: [], links: [] };
   if (rec.id.startsWith("ent_")) {
-    const refMems = store.memories(access.byId.keys()).filter((m) => isCurrent(m) && m.scope.includes(rec.id));
+    const refMems = store.current(access.byId.keys()).filter((m) => m.scope.includes(rec.id));
     const refLinks = store.links(access.byId.keys()).filter((l) => isCurrent(l) && (l.from === rec.id || l.to === rec.id));
     // The owner of the space it is in may always let go of it. Rules of others that apply to it then aren't theirs to end:
     // they are treated like records in spaces this caller can't write.

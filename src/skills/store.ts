@@ -6,6 +6,7 @@ import { Access } from "../access.js";
 import type { Ctx } from "../cf.js";
 import { repoKey } from "../resolve.js";
 import { findSecret } from "../secrets.js";
+import { MAX_QUERY } from "../search.js";
 import type { Store } from "../store.js";
 import type { Connection, Entity, Provenance, Source } from "../types.js";
 import { CFError, PERSON_CLIENTS } from "../types.js";
@@ -345,7 +346,7 @@ export function listSkills(ctx: Ctx, args: { query?: string; spaces?: string[]; 
     const roots = args.spaces.map((p) => access.byPath(String(p))?.id).filter((id): id is string => !!id && access.readable.has(id));
     spaces = spaces.filter((id) => roots.some((r) => access.isDescendantOrSelf(id, r)));
   }
-  const words = (args.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const words = [...new Set((args.query ?? "").slice(0, MAX_QUERY).toLowerCase().split(/\s+/).filter(Boolean))];
   const all = confirmedSkills(store, spaces).filter((x) => words.every((w) => `${x.rec.name} ${x.rec.description}`.toLowerCase().includes(w)));
   const labels = new Map(ctx.resolver.visibleEntities().map((e) => [e.id, e.label]));
   const skills = ranked(ctx, all, focusOf(ctx, args.focus)).slice(0, limit).map(({ rec, v }) => ({

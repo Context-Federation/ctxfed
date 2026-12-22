@@ -3,6 +3,7 @@
 // same rules apply (spaces, secrets guard, review). Writes from here are the person's own: a rule they write in a
 // personal space is confirmed, like a rule from a trusted connection.
 import express, { type Express, type Request, type Response, type Router } from "express";
+import { rateLimit } from "express-rate-limit";
 import { timingSafeEqual } from "node:crypto";
 import { Access } from "../access.js";
 import { CF } from "../cf.js";
@@ -28,12 +29,15 @@ import { fold, oneEdit, tokens } from "../text.js";
 /**
  * The web app's filter box: every word of the query must appear, ignoring accents, case and word endings; words of
  * five letters or more also match with one letter wrong. A plain substring still matches (e.g. part of a word).
+ * Only the first 200 characters count: each word is looked up in everything the person can read.
  */
-function matchesQuery(q: string, text: string): boolean {
-  if (fold(text).includes(fold(q))) return true;
-  const words = new Set(tokens(text));
-  const want = tokens(q);
-  return want.length > 0 && want.every((w) => words.has(w) || (w.length >= 5 && [...words].some((x) => x.length >= 5 && oneEdit(w, x))));
+function matcher(query: string): (text: string) => boolean {
+  const q = fold(query.length > 200 ? query.slice(0, 200).replace(/\s+\S*$/, "") : query), want = [...new Set(tokens(q))];
+  return (text) => {
+    if (fold(text).includes(q)) return true;
+    const words = new Set(tokens(text));
+    return want.length > 0 && want.every((w) => words.has(w) || (w.length >= 5 && [...words].some((x) => x.length >= 5 && oneEdit(w, x))));
+  };
 }
 import { askAgain, dismissDuplicate, duplicates, keepMemory, mergeEntities } from "./merge.js";
 import { answersFor, clientLabel, pendingFor, reviewer, suggestedBy, waitingMemories, waitingMoves, writerLabel } from "./review.js";
@@ -61,6 +65,8 @@ export interface ApiOptions extends Partial<SettingsApiOptions> {
   documentsNote?: string;
   /** Features the app shows when the product provides them, e.g. "plan" for a product that serves /api/v1/plan. */
   features?: string[];
+  /** Requests a minute from one person (default 300: a page asks for a handful). */
+  apiRateLimit?: number;
   /** A product's own JSON endpoints, mounted under /api/v1 with the same session and CSRF checks. */
   extend?: (router: Router, user: (res: Response) => string) => void;
 }
@@ -96,6 +102,9 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     active(cf.store.db, s.user, "web");
     next();
   });
+  // Many of these pages read everything a person has, on the one thread that serves everybody.
+  router.use(rateLimit({ windowMs: 60_000, limit: opts.apiRateLimit ?? 300, standardHeaders: "draft-7", legacyHeaders: false, keyGenerator: (_req, res) => me(res), validate: { keyGeneratorIpFallback: false },
+    handler: (_req, res) => { res.status(429).json({ error: "rate_limited", message: "That was a lot at once. Wait a minute and try again." }); } }));
   const me = (res: Response) => (res.locals.session as WebSession).user;
   const fail = (res: Response, status: number, message: string, error = "invalid_input") => res.status(status).json({ error, message });
   const tool = async (res: Response, name: string, args: Record<string, unknown>, as: Partial<Connection> = {}) => {
@@ -128,7 +137,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const user = me(res);
     const u = cf.store.user(user)!;
     const access = new Access(cf.store, conn(cf, user));
-    const items = cf.store.memories(access.readable).filter((m) => isCurrent(m)).length;
+    const items = cf.store.current(access.readable).length;
     const v = reviewer(cf, user), waiting = waitingMemories(cf, v), moves = waitingMoves(cf, v), rules = waiting.filter((m) => m.kind === "rule").length;
     const skillsWaiting = skillsForReview(cf, user).length;
     const changedSources = sourceChanged(cf, access).filter((x) => x.writable).length;
@@ -178,7 +187,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const add = (to: keyof typeof groups, m: Memory | undefined, text?: string) => {
       if (m && !Object.values(groups).some((g) => g.some((x) => x.id === m.id))) groups[to].push({ id: m.id, kind: m.kind, text: text ?? m.text, space: access.path(m.space), about: text ? null : label(m.about[0]) });
     };
-    const role = b?.sections?.some((s) => s.name === "owner") ? cf.store.memories(access.readable).find((m) => m.kind === "fact" && m.key === "role" && m.about[0] === meId && m.state === "confirmed" && isCurrent(m)) : undefined;
+    const role = b?.sections?.some((s) => s.name === "owner") ? cf.store.current(access.readable).find((m) => m.kind === "fact" && m.key === "role" && m.about[0] === meId && m.state === "confirmed") : undefined;
     add("you", role);
     for (const s of b?.sections ?? []) if (["rules", "focus", "preferences", "active"].includes(s.name)) for (const i of s.items) {
       const m = i.id.startsWith("mem_") ? cf.store.get(i.id) as Memory | undefined : undefined, now = m?.kind === "status" || m?.kind === "handoff";
@@ -192,7 +201,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   router.get("/context", (req, res) => {
     const user = me(res);
     const access = new Access(cf.store, conn(cf, user));
-    const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+    const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "", matches = matcher(q);
     const kind = typeof req.query.kind === "string" ? req.query.kind : "";
     const space = typeof req.query.space === "string" ? req.query.space : "";
     const about = typeof req.query.about === "string" ? req.query.about : "";
@@ -207,11 +216,11 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const inSpace = (id: string) => !space || access.path(id) === space || access.path(id).startsWith(`${space}/`);
     const label = (id: string) => (id === meId ? "You" : byId.get(id)?.label ?? "");
     const asked = new Map(waitingMoves(cf, reviewer(cf, user)).map((m) => [m.record, { move_to: m.to, move_ask: m.group ?? m.id, move_by: m.tool }]));
-    const memories = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m))
+    const memories = cf.store.current(access.readable)
       .filter((m) => (!kind || m.kind === kind) && inSpace(m.space) && (!about || m.about.includes(about) || m.scope.includes(about)))
       .filter((m) => (!id || m.id === id) && (!old || (m.kind === "status" && m.state === "confirmed" && m.updated_at < old)))
       .filter((m) => !brought || (m.created_at >= brought && m.provenance.sources.some((s) => s.kind === "import")))
-      .filter((m) => !q || matchesQuery(q, `${m.text} ${m.about.map(label).join(" ")}`))
+      .filter((m) => !q || matches(`${m.text} ${m.about.map(label).join(" ")}`))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .slice(0, 500)
       .map((m) => ({
@@ -220,7 +229,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
         from: writerLabel(cf, access, m), created_at: m.created_at, updated_at: m.updated_at, ...(m.state === "proposed" ? { yours_to_accept: cf.mayDecide(user, m, access) } : {}), ...asked.get(m.id),
       }));
     const counts = new Map<string, number>();
-    for (const m of cf.store.memories(access.readable).filter((x: Memory) => isCurrent(x))) for (const a of m.about) counts.set(a, (counts.get(a) ?? 0) + 1);
+    for (const m of cf.store.current(access.readable)) for (const a of m.about) counts.set(a, (counts.get(a) ?? 0) + 1);
     res.json({
       memories,
       entities: entities.filter((e) => inSpace(e.space) && (!q || e.label.toLowerCase().includes(q) || e.aliases.some((a) => a.toLowerCase().includes(q))))

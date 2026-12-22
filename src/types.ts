@@ -134,6 +134,7 @@ export const LIMITS = {
   max_batch_items: 100,
   max_text_chars: 2000,
   max_detail_chars: 8000,
+  max_source_chars: 2000,
   max_tokens_ceiling: 4000,
   max_space_depth: 8,
   max_bulk_records: 500,

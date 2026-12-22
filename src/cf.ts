@@ -21,6 +21,7 @@ import { Knowledge, type KnowledgeWrite } from "./knowledge/store.js";
 import { getDocument, searchKnowledge } from "./knowledge/tools.js";
 import { type DraftingAnswer, KNOWLEDGE_LIMITS, type KnowledgeChange } from "./knowledge/types.js";
 import { SemanticIndex, type SemanticIndexOptions } from "./embeddings/index.js";
+import { roomForSources } from "./shape.js";
 import type { Embedder } from "./embeddings/types.js";
 import { type SourceOp, Sources, type SourcesOptions } from "./knowledge/sources.js";
 
@@ -40,6 +41,10 @@ export interface Ctx {
   /** Where a human confirms proposed items (hosted mode), if there is such a page. */
   reviewUrl?: string;
 }
+
+/** The same call with the space each item was given. */
+const withSpaces = (args: RememberIn, pre: Awaited<ReturnType<typeof preResolveSpaces>>): Record<string, unknown> => ({ ...args, ...Object.fromEntries((["entities", "memories", "links"] as const)
+  .flatMap((k) => (args[k] ? [[k, args[k]!.map((x, i) => { const space = pre.get(`/${k}/${i}`); return typeof space === "string" ? { ...x, space } : x; })]] : []))) });
 
 const ALLOWED_ARGS: Record<string, string[]> = {
   get_context_brief: ["focus", "max_tokens", "include_past_status"],
@@ -214,7 +219,7 @@ export class CF {
       resolver: new Resolver(store, access, user.me),
       allUsers: () => store.userIds(),
       pendingReviewCount: () => {
-        const proposed = store.memories(access.readable).filter((m) => m.state === "proposed" && isCurrent(m)).length;
+        const proposed = store.current(access.readable).filter((m) => m.state === "proposed").length;
         // The same moves the person finds in Review: one they may no longer confirm would never leave the count.
         const mine = store.pendingMoves().filter((m) => m.by_user === conn.user);
         const policy = mine.length ? new Policy(store, access, { user: conn.user, person: true }) : undefined;
@@ -245,7 +250,9 @@ export class CF {
       const unknown = Object.keys(args).filter((k) => !allowed.includes(k));
       if (unknown.length) throw new CFError("invalid_input", `Unknown parameters: ${unknown.join(", ")}. ${name} takes ${allowed.join(", ")}.${EXAMPLES[name] ? ` For example ${EXAMPLES[name]}` : ""}`, { unknown_parameters: unknown });
       const ctx = this.ctx(conn, elicit);
-      await this.hooks.beforeTool?.(ctx, name, args);
+      // Where each thing goes is settled first, so that the product's own rules see it (a plan of the space's owner).
+      const pre = name === "remember" ? await preResolveSpaces(ctx, args as RememberIn) : new Map<string, never>();
+      await this.hooks.beforeTool?.(ctx, name, pre.size ? withSpaces(args as RememberIn, pre) : args);
       try { this.store.logUsage(`tool:${name}`, conn.client); } catch { /* usage logging must never break a call */ }
       let out: Record<string, unknown>;
       let text: string;
@@ -272,7 +279,6 @@ export class CF {
         case "remember": {
           const input = args as RememberIn;
           if (!input.dry_run) this.beforeStore({ kind: "context", user: conn.user, bytes: JSON.stringify(args).length });
-          const pre = await preResolveSpaces(ctx, input);
           const r = this.store.tx(() => remember(ctx, input, pre), !!input.dry_run);
           if (!input.dry_run) this.semantic?.kick();
           out = r;
@@ -338,8 +344,8 @@ export class CF {
     if (typeof args.ref !== "string") throw new CFError("invalid_input", `ref is required: an id or a name, for example ${EXAMPLES.get_entity}`);
     const { access, store, resolver } = ctx;
     const e = resolver.entityOrThrow(args.ref);
-    const memories = store.memories(access.readable)
-      .filter((m) => (args.include_past || isCurrent(m)) && (m.about.includes(e.id) || m.scope.includes(e.id)))
+    const memories = (args.include_past ? store.memories(access.readable) : store.current(access.readable))
+      .filter((m) => (m.about.includes(e.id) || m.scope.includes(e.id)))
       .filter((m) => m.kind !== "rule" || m.state === "confirmed" || args.include_past)
       .sort((a, b) => b.usage.helpful_count - a.usage.helpful_count || b.updated_at.localeCompare(a.updated_at));
     const visible = new Map(resolver.visibleEntities(true).map((x) => [x.id, x]));
@@ -347,7 +353,7 @@ export class CF {
     const sk = (x: Entity) => resolver.skeleton(x);
     const outgoing = links.filter((l) => l.from === e.id && visible.has(l.to)).map((l) => ({ link: l, to: sk(visible.get(l.to)!) }));
     const incoming = links.filter((l) => l.to === e.id && visible.has(l.from)).map((l) => ({ link: l, from: sk(visible.get(l.from)!) }));
-    const hidden = store.memories(access.ungranted).filter((m) => isCurrent(m) && m.about.includes(e.id)).length;
+    const hidden = store.current(access.ungranted).filter((m) => m.about.includes(e.id)).length;
     const out = { entity: { ...e, space: access.path(e.space) }, memories: memories.map((m) => ({ ...m, space: access.path(m.space) })),
                   links: { outgoing, incoming }, truncated: false, hidden: { count: hidden } };
     const text = [
@@ -549,7 +555,7 @@ export class CF {
     if (old.space !== m.space || !this.mayDecide(byUser, m)) return false;
     const add = m.provenance.sources.filter((x) => x.kind === "document" && !old.provenance.sources.some((y) => JSON.stringify(y) === JSON.stringify(x)));
     this.store.tx(() => {
-      if (add.length) this.store.put("memory", { ...old, provenance: { ...old.provenance, sources: [...old.provenance.sources, ...add] }, updated_at: nowIso() });
+      if (add.length && roomForSources([...old.provenance.sources, ...add])) this.store.put("memory", { ...old, provenance: { ...old.provenance, sources: [...old.provenance.sources, ...add] }, updated_at: nowIso() });
       for (const doc of CF.citedDocuments(m)) this.knowledge.rejectProposal(m.space, doc, m.text);
       this.store.delete(m.id);
     });

@@ -76,11 +76,11 @@ export const MOST_SHOWN = 50;
 /** Pairs of current entities of the same type that look like the same thing, both writable by this person. */
 export function duplicateSuggestions(cf: CF, user: string): DuplicateSuggestion[] {
   const access = new Access(cf.store, conn(cf, user));
-  const me = cf.store.user(user)?.me;
-  const ents = cf.store.entities(access.writable).filter((e: Entity) => isCurrent(e) && e.id !== me);
+  const selves = cf.store.selves();
+  const ents = cf.store.entities(access.writable).filter((e: Entity) => isCurrent(e) && !selves.has(e.id));
   const dismissed = new Set((cf.store.db.prepare("SELECT a, b FROM merge_dismissed WHERE user = ?").all(user) as { a: string; b: string }[]).map((r) => `${r.a}|${r.b}`));
   const users = cf.store.userIds();
-  const mems = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m));
+  const mems = cf.store.current(access.readable);
   const links = cf.store.links(access.readable).filter((l: Link) => isCurrent(l));
   const describe = (e: Entity) => ({ id: e.id, label: e.label, type: e.type, space: access.path(e.space), aliases: e.aliases,
     memories: mems.filter((m) => m.about.includes(e.id) || m.scope.includes(e.id)).length, links: links.filter((l) => l.from === e.id || l.to === e.id).length });
@@ -132,7 +132,8 @@ export function mergeEntities(cf: CF, user: string, keepId: string, dropId: stri
   const keep = cf.store.get(keepId) as Entity | undefined, drop = cf.store.get(dropId) as Entity | undefined;
   const ok = (e: Entity | undefined): e is Entity => !!e && e.id.startsWith("ent_") && isCurrent(e) && access.writable.has(e.space);
   if (!ok(keep) || !ok(drop) || keep.id === drop.id) throw new Error("Both must be current things you can edit.");
-  if (keep.id === cf.store.user(user)?.me || drop.id === cf.store.user(user)?.me) throw new Error("You can't merge yourself.");
+  const selves = cf.store.selves();
+  if (selves.has(keep.id) || selves.has(drop.id)) throw new Error("One of these stands for a person themself, so they can't be merged.");
   const users = cf.store.userIds();
   const seeKeep = access.audience(keep.space, users), seeDrop = access.audience(drop.space, users);
   if ([...seeDrop].some((u) => !seeKeep.has(u)))
@@ -148,7 +149,7 @@ export function mergeEntities(cf: CF, user: string, keepId: string, dropId: stri
     const aliases = [...new Set([...keep.aliases, drop.label, ...drop.aliases].filter((x) => norm(x) !== norm(keep.label)))].slice(0, 50);
     if (copy) cf.store.put("entity", { ...keep, aliases, description: keep.description || drop.description, updated_at: now });
     const swap = (ids: string[]) => [...new Set(ids.map((x) => (x === drop.id ? keep.id : x)))];
-    for (const m of cf.store.memories(access.writable).filter((x: Memory) => isCurrent(x) && (x.about.includes(drop.id) || x.scope.includes(drop.id)) && !policy.retireRecordRefusal(x))) {
+    for (const m of cf.store.current(access.writable).filter((x: Memory) => (x.about.includes(drop.id) || x.scope.includes(drop.id)) && !policy.retireRecordRefusal(x))) {
       cf.store.put("memory", { ...m, about: swap(m.about), scope: swap(m.scope), updated_at: now }); moved++;
     }
     for (const l of cf.store.links(access.writable).filter((x: Link) => isCurrent(x) && (x.from === drop.id || x.to === drop.id))) {
@@ -177,8 +178,7 @@ export function memoryDuplicates(cf: CF, user: string): MemoryDuplicate[] {
   const access = new Access(cf.store, conn(cf, user));
   const dismissed = new Set((cf.store.db.prepare("SELECT a, b FROM merge_dismissed WHERE user = ?").all(user) as { a: string; b: string }[]).map((r) => `${r.a}|${r.b}`));
   const groups = new Map<string, Memory[]>();
-  for (const m of cf.store.memories(access.writable)) {
-    if (!isCurrent(m)) continue;
+  for (const m of cf.store.current(access.writable)) {
     const k = `${m.space}|${m.kind}|${m.about[0] ?? ""}`, g = groups.get(k);
     if (g) g.push(m); else groups.set(k, [m]);
   }

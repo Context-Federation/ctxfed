@@ -3,10 +3,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, type Me, type OwnTeam, type PlanInfo, type Quote, type TeamInfo, type TeamPerson } from "../api";
 import { ActionMenu } from "../components/ActionMenu";
+import { OpenLink } from "../components/AddTool";
 import { checkEmails, readEmails } from "../components/emails";
 import { CopyInvitation } from "../components/Invitation";
 import { useMessages } from "../components/Messages";
 import { Back } from "../components/Nav";
+import { CAN } from "../components/PeopleSheet";
 import { More } from "../components/SpacePicker";
 import { Button, Confirm, inputCls, list, LoadError, Notice, plural, Section, Sheet, TextButton } from "../components/ui";
 
@@ -18,15 +20,27 @@ const enc = encodeURIComponent;
 type Invoice = { id: string; number: string | null; date: string; total: number; currency: string; status: string; url: string | null; pdf: string | null };
 
 const code = (e: unknown) => (e instanceof ApiError ? (e.data as { error?: string } | undefined)?.error : undefined);
-type Failed = { text: string; card: boolean };
-const failure = (e: unknown): Failed => ({ text: (e as Error).message, card: code(e) === "card" });
-/** Why it didn't go through, with the way to another card where that is what helps. `keep`: what to hold on to while they are on Stripe's page. */
+type Failed = { text: string; card: boolean; /** Where the payment waits for their approval. */ url?: string };
+const failure = (e: unknown): Failed => ({ text: (e as Error).message, card: code(e) === "card", ...(code(e) === "approve" ? { url: ((e as ApiError).data as { url: string }).url } : {}) });
+/** Why it didn't go through, with the way on: another card, or approving it. `keep`: what to hold on to while they are on Stripe's page. */
 function NotPaid({ error, keep }: { error: Failed; keep?: () => void }) {
   const [busy, setBusy] = useState(false), [no, setNo] = useState("");
   const parts = error.text.split(/([\w.]+@[\w-]+(?:\.[\w-]+)+)/);
   const go = () => { if (busy) return; setBusy(true); keep?.(); api.post<{ url: string }>("/plan/portal").then((r) => { location.href = r.url; }, (e: Error) => { setNo(e.message); setBusy(false); }); };
   return <Notice tone="error"><p>{parts.map((x, i) => (i % 2 ? <a key={i} href={`mailto:${x}`} className="font-medium underline [overflow-wrap:anywhere]">{x}</a> : x))}{no ? ` ${no}` : ""}</p>
-    {error.card ? <Button type="button" className="mt-2" aria-busy={busy} onClick={go}>{busy ? "Opening Stripe…" : "Change card"}</Button> : null}</Notice>;
+    {error.card ? <Button type="button" className="mt-2" aria-busy={busy} onClick={go}>{busy ? "Opening Stripe…" : "Change card"}</Button> : null}
+    {error.url ? <div className="mt-2 text-ink" onClick={keep}><OpenLink href={error.url}>Approve the payment</OpenLink></div> : null}</Notice>;
+}
+/** Back from approving a payment in the other tab: asks again what it costs. Once that is nothing it is paid, and there is no error left. */
+function useApproved(error: Failed | null, asked: Asked) {
+  const waits = !!error?.url;
+  useEffect(() => {
+    if (!waits) return;
+    const look = () => { if (!document.hidden) asked.again(); };
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [waits]); // eslint-disable-line react-hooks/exhaustive-deps
+  return waits && asked.q?.now === 0 ? null : error;
 }
 
 /** One page: the plan and what it costs, what is used of it, and with seats the people. Everything that changes what is paid says the
@@ -175,14 +189,14 @@ function Cost({ asked: { q, error, retry, again } }: { asked: Asked }) {
   const m = (c: number) => money(c, q.currency), then = <>{m(q.monthly)} a month{q.seats && q.seats > 1 ? ` for ${q.seats} seats` : ""}{vat(q.tax_included, q.discount)}</>;
   return (
     <div role="status" className="text-sm"><p className="text-[15px] font-medium">{q.now > 0 ? `You pay ${m(q.now)} now.` : "You pay nothing now."}</p>
-      <p className="mt-0.5 text-graphite">{q.now < 0 ? `${m(-q.now)} goes towards your next payments. ` : ""}{q.ends ? <>Your plan still ends on {date(q.ends)}.</> : q.next ? <>From {date(q.next)} it is {then}.</> : <>Then it is {then}.</>}</p></div>);
+      <p className="mt-0.5 text-graphite">{q.earlier ? `${m(q.earlier)} of it is for changes made earlier that weren't charged yet. ` : ""}{q.now < 0 ? `${m(-q.now)} goes towards your next payments. ` : ""}{q.ends ? <>Your plan still ends on {date(q.ends)}.</> : q.next ? <>From {date(q.next)} it is {then}.</> : <>Then it is {then}.</>}</p></div>);
 }
 const payWord = (q: Quote | undefined, rest: string) => (q && q.now > 0 ? `Pay ${money(q.now, q.currency)} and ${rest[0].toLowerCase()}${rest.slice(1)}` : rest);
 
 /** A change of what is paid: what it is, the amount, and one button that says the amount too. */
 function PaySheet({ open, onClose, title, query, button, pay, no, children }: { open: boolean; onClose: () => void; title: string; query: string | null; button: string; pay: (seen: Quote) => Promise<void>; /** Nothing to change yet. */ no?: string; children: ReactNode }) {
   const asked = useQuote(open ? query : null);
-  const [busy, setBusy] = useState(false), [error, setError] = useState<Failed | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState<Failed | null>(null), wrong = useApproved(error, asked);
   useEffect(() => { setError(null); }, [open, query]);
   const go = async () => {
     if (busy || !asked.q) return;
@@ -191,7 +205,7 @@ function PaySheet({ open, onClose, title, query, button, pay, no, children }: { 
   };
   return (
     <Sheet open={open} onOpenChange={(v) => { if (!v && !busy) onClose(); }} title={title} footer={<div className="space-y-3">
-      {error ? <NotPaid error={error} /> : null}{query === null ? no ? <p className="text-sm text-graphite">{no}</p> : null : <Cost asked={asked} />}
+      {wrong ? <NotPaid error={wrong} /> : null}{query === null ? no ? <p className="text-sm text-graphite">{no}</p> : null : <Cost asked={asked} />}
       <Button variant="primary" className="w-full" aria-busy={busy} disabled={!asked.q} onClick={() => void go()}>{busy ? "Changing…" : payWord(asked.q, button)}</Button></div>}>
       <div className="space-y-3 text-[15px]">{children}</div>
     </Sheet>);
@@ -203,6 +217,8 @@ const stale = (e: unknown) => code(e) === "price_changed", askAgain = (e: unknow
 
 const who = (p: TeamPerson) => p.label ?? p.email ?? "";
 const inside = (p: TeamPerson, waiting: boolean) => p.spaces.filter((s) => s.waiting === waiting).map((s) => s.name);
+/** "NovaPay (owner, invited by Rob)": what an invitation that waits gives, so that nobody else's goes unseen. */
+const invitedTo = (p: TeamPerson) => p.spaces.filter((s) => s.waiting).map((s) => { const what = [s.role ? CAN[s.role].toLowerCase() : "", s.invited_by ? `invited by ${s.invited_by}` : ""].filter(Boolean).join(", "); return what ? `${s.name} (${what})` : s.name; });
 const box = "mt-0.5 h-5 w-5 shrink-0 accent-[var(--color-iris)]";
 /** There is a space of theirs this person isn't in or invited to. */
 const more = (t: OwnTeam, p: TeamPerson) => t.spaces.some((s) => !p.spaces.some((x) => x.path === s.path));
@@ -223,6 +239,7 @@ function People({ t, mail, money: pays, changed }: { t: OwnTeam; mail?: string |
   const [also, setAlso] = useState(false), [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => { const d = takeDraft(mail ?? ""), person = d?.person ? t.people.find((x) => x.email === d.person) : undefined;
     if (d && (person || !d.person)) { setDraft(d); setOpen({ what: "add", person }); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const drop = () => { setDraft(null); takeDraft(""); };
   const takeAway = (p: TeamPerson, what: "seat" | "spaces" | "both") => api.del<{ message: string }>(`/team/people/${enc(p.email!)}?what=${what}`).then(async (r) => {
     say({ text: r.message, focus: true, ...(what !== "spaces" && pays && t.seats > t.least ? { action: { label: "Pay for fewer seats", run: () => setOpen({ what: "seats" }) } } : {}) }); await changed(); }, (e: Error) => setError(e.message));
   const p = open && "person" in open ? open.person : undefined, names = p ? p.spaces.map((s) => s.name) : [];
@@ -240,7 +257,7 @@ function People({ t, mail, money: pays, changed }: { t: OwnTeam; mail?: string |
         <li className="px-4 py-3"><p className="text-[15px] font-medium">You</p><p className="text-[13px] text-graphite">{t.paused ? "Seats work again once your payment goes through" : "Has a seat, and pays for everyone's"}</p></li>
         {t.people.map((x) => <li key={x.email ?? x.label} data-person={x.email ?? undefined} className="relative flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 py-3">
           <div className="min-w-0 flex-1 basis-52 [overflow-wrap:anywhere]"><p className="text-[15px] font-medium">{who(x)}</p>{x.label && x.email ? <p className="text-[13px] text-graphite">{x.email}</p> : null}
-            <p className="mt-0.5 text-[13px] text-graphite">{[x.seat && x.label && !x.spaces.length ? "Has a seat, but is in none of your spaces." : x.seat === "yes" ? "Has a seat." : x.seat ? "" : "No seat.", inside(x, false).length ? `In ${list(inside(x, false))}.` : "", inside(x, true).length ? `Invited to ${list(inside(x, true))}.` : ""].filter(Boolean).join(" ")}
+            <p className="mt-0.5 text-[13px] text-graphite">{[x.seat && x.label && !x.spaces.length ? "Has a seat, but is in none of your spaces." : x.seat === "yes" ? "Has a seat." : x.seat ? "" : "No seat.", inside(x, false).length ? `In ${list(inside(x, false))}.` : "", inside(x, true).length ? `Invited to ${list(invitedTo(x))}.` : ""].filter(Boolean).join(" ")}
               {x.seat === "unpaid" ? <span className="text-danger"> No paid seat left for them.</span> : null}</p></div>
           <div className="flex items-start gap-2">{x.email && !t.paused && (inside(x, true).length || (x.seat && !x.label)) ? <CopyInvitation names={inside(x, true)} to={x.email} seat={!!x.seat} /> : null}
             {x.email ? <ActionMenu label={<>Change<span className="sr-only"> {who(x)}</span></>} items={[
@@ -251,7 +268,7 @@ function People({ t, mail, money: pays, changed }: { t: OwnTeam; mail?: string |
       </ul>
       {t.people.length ? null : <p className="mt-2 text-sm text-graphite">Nobody else yet. You can give someone a seat, add them to a space you own, or both.</p>}
 
-      <Add t={t} mail={mail} open={open?.what === "add"} person={p} draft={draft} onClose={() => { setDraft(null); setOpen(null); }} onDone={(m, e) => { setDraft(null); return done(m, e); }} reread={changed} />
+      <Add t={t} mail={mail} open={open?.what === "add"} person={p} draft={draft} onClose={() => { drop(); setOpen(null); }} onDone={(m, e) => { drop(); return done(m, e); }} reread={changed} />
       <Seats t={t} open={open?.what === "seats"} onClose={() => setOpen(null)} onDone={async (m) => { setOpen(null); say({ text: m, focus: true }); await changed(); }} />
       {p ? <Confirm open={open?.what === "seat"} onOpenChange={(v) => { if (!v) setOpen(null); }} from={open && "from" in open ? open.from : null} title={`Take away ${who(p)}'s seat?`} action="Take the seat away" onConfirm={() => void takeAway(p, also ? "both" : "seat")}
         body={<div className="space-y-2"><p>They keep everything they saved, on the Free plan.{pays ? ` You keep paying for ${plural(t.seats, "seat")} until you choose fewer.` : ""}</p>
@@ -268,7 +285,7 @@ function Add({ t, mail, open, person, draft, onClose, onDone, reread }: { t: Own
   const [bad, setBad] = useState(""), [error, setError] = useState<Failed | null>(null), [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const free = t.used < t.seats, seated = !!person?.seat, needs = seat && !seated && !free;
-  const asked = useQuote(open && needs ? `seats=${t.used + 1}` : null);
+  const asked = useQuote(open && needs ? `seats=${t.used + 1}` : null), wrong = useApproved(error, asked);
   // A seat that is paid for already is given unless they say no, also when it is all there is left to give; one that costs more is only ever chosen.
   useEffect(() => { if (open) { setEmail(draft?.email ?? ""); setSeat(draft?.seat ?? (free && (!person || (!person.seat && !more(t, person))))); setTo(draft?.to.filter((x) => t.spaces.some((s) => s.path === x)) ?? []); setBad(""); setError(null); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const there = (path: string) => person?.spaces.some((s) => s.path === path) ?? false;
@@ -290,7 +307,7 @@ function Add({ t, mail, open, person, draft, onClose, onDone, reread }: { t: Own
   };
   return (
     <Sheet open={open} onOpenChange={(v) => { if (!v && !busy) onClose(); }} title={person ? who(person) : "Add someone"} footer={<div className="space-y-3">
-      {error ? <NotPaid error={error} keep={() => keepDraft({ who: mail ?? "", person: person?.email ?? null, email, seat, to })} /> : null}{needs ? <Cost asked={asked} /> : <p role="status" className="text-sm text-graphite">You pay nothing more.</p>}
+      {wrong ? <NotPaid error={wrong} keep={() => keepDraft({ who: mail ?? "", person: person?.email ?? null, email, seat, to })} /> : null}{needs ? <Cost asked={asked} /> : <p role="status" className="text-sm text-graphite">You pay nothing more.</p>}
       <Button variant="primary" type="submit" form="add-person" className="w-full" aria-busy={busy} disabled={needs && !asked.q}>{busy ? "Adding…" : needs ? payWord(asked.q, person ? "Give the seat" : "Add them") : "Add"}</Button></div>}>
       <form id="add-person" noValidate onSubmit={(e) => { e.preventDefault(); void add(); }} className="space-y-5">
         {person ? null : <div><label htmlFor="add-email" className="text-sm font-medium">Their email address</label>

@@ -4,21 +4,21 @@ import type { Router } from "express";
 import type { Page } from "@playwright/test";
 import { expect, expectUsable, signIn, startWorld, test } from "./fixtures";
 
-type Person = { label: string | null; email: string; seat: "yes" | "unpaid" | null; spaces: { path: string; name: string; waiting: boolean }[] };
+type Person = { label: string | null; email: string; seat: "yes" | "unpaid" | null; spaces: { path: string; name: string; waiting: boolean; role?: string; invited_by?: string }[] };
 const AT = "2027-01-05T00:00:00.000Z";
 const sub = (seats: number, amount: number, label: string) => ({ label, renews_at: AT, ends_at: null, seats, amount, currency: "usd", tax_included: false });
 const plans = (buy: boolean, now = "free") => [["free", "Free"], ["personal", "Personal"], ["team", "Team"]].map(([id, label]) => ({ id, label, price: "$1", features: ["More room", "No documents"], current: id === now, purchasable: buy && id !== "free" }));
 
 /** kind: whose page. `free`: seats nobody has. */
 async function shop(kind: "team" | "free" | "free-nothing-sold" | "member" | "failed", seats = 3) {
-  const state = { seats, charged: 0, fail: "" as "" | "card" | "price", wait: 0, spaces: true, ends: null as string | null, calls: [] as { what: string; body: any }[],
+  const state = { seats, charged: 0, fail: "" as "" | "card" | "price" | "bank", approved: false, wait: 0, spaces: true, ends: null as string | null, calls: [] as { what: string; body: any }[],
     people: [{ label: "Rob Diaz", email: "rob@example.com", seat: null, spaces: [{ path: "novapay", name: "NovaPay", waiting: false }] }, { label: null, email: "ana@example.com", seat: "yes", spaces: [] }] as Person[] };
   const used = () => 1 + state.people.filter((p) => p.seat).length;
   const quote = (n: number) => ({ at: 1, now: (n - state.seats) * 467, monthly: n * 1000, currency: "usd", tax_included: false, next: AT, seats: n, plan: "team" });
   const w = await startWorld({ appFeatures: ["plan", "team"], appPlanFor: () => `Team, ${used()} of ${state.seats} seats used`, appApi: (r: Router) => {
     const body = async (q: any) => { let s = ""; for await (const c of q) s += c; return s ? JSON.parse(s) : {}; };
     r.get("/plan/invoices", (_q, s) => { s.json({ invoices: [] }); });
-    r.get("/plan/quote", (q, s) => { s.json(quote(Number(q.query.seats))); });
+    r.get("/plan/quote", (q, s) => { s.json({ ...quote(Number(q.query.seats)), ...(state.approved ? { now: 0 } : {}) }); });
     r.get("/plan", (_q, s) => { if (kind === "failed") { s.json({ plan: { id: "free", label: "Free", commercialUse: false }, status: "past_due", usage: [], plans: plans(true), subscription: sub(3, 1000, "Team"), billing: { upgrades: [], canManage: true }, admin: null, covered_by: null }); return; }
       s.json({ plan: { id: kind === "team" ? "team" : "free", label: kind === "team" ? "Team" : "Free", commercialUse: true }, status: "active",
       usage: kind === "member" ? [] : [{ label: "Memories, people and projects", used: 950, max: 1000 }, { label: "Shared spaces you own", used: 0, max: 5 }, { label: "AI tools", used: 2, max: null }],
@@ -27,8 +27,9 @@ async function shop(kind: "team" | "free" | "free-nothing-sold" | "member" | "fa
       spaces: !state.spaces ? [] : [{ path: "novapay", name: "NovaPay", comes_with: null }, { path: "novapay/payments", name: "Payments", comes_with: "novapay" }, { path: "apollo", name: "Apollo", comes_with: null }] } : kind === "member" ? { role: "member", owner: "Pat Lee" } : { role: null }); });
     r.post("/team/people", async (q, s) => { const b = await body(q); state.calls.push({ what: "add", body: b }); if (state.wait) await new Promise((x) => setTimeout(x, state.wait));
       if (state.fail === "card") { s.status(402).json({ error: "card", message: "The payment didn't go through. Nothing was charged and nothing changed." }); return; }
+      if (state.fail === "bank" && !state.approved) { s.status(402).json({ error: "approve", message: "Your bank wants you to approve this payment. Do that on Stripe's page, then come back here.", url: "https://invoice.stripe.com/i/1" }); return; }
       if (state.fail === "price") { state.fail = ""; s.status(409).json({ error: "price_changed", message: "The amount has changed since you opened this. Nothing was charged." }); return; }
-      if (b.seat && used() >= state.seats) { state.charged += quote(state.seats + 1).now; state.seats++; }
+      if (b.seat && used() >= state.seats) { if (!state.approved) state.charged += quote(state.seats + 1).now; state.seats++; }
       const p = state.people.find((x) => x.email === b.email) ?? (state.people.push({ label: null, email: b.email, seat: null, spaces: [] }), state.people.at(-1)!);
       if (b.seat) p.seat = "yes"; for (const path of b.spaces) p.spaces.push({ path, name: path === "apollo" ? "Apollo" : "NovaPay", waiting: true });
       s.json({ message: `Added ${b.email}.` }); });
@@ -55,6 +56,10 @@ test("add someone: a paid seat costs nothing, one more says its price first and 
     await expect(page.getByText("AI tools", { exact: true }).and(page.locator("#usage *"))).toHaveCount(0);         // no limit, nothing to say
     await expect(row(page, "rob@example.com")).toContainText("No seat. In NovaPay.");
     await usable();
+    // An invitation that waits says what it gives and who sent it, so nobody else's goes unseen.
+    state.people.push({ label: null, email: "lee@example.com", seat: null, spaces: [{ path: "novapay", name: "NovaPay", waiting: true, role: "owner", invited_by: "Rob Diaz" }] });
+    await page.reload(); await expect(row(page, "lee@example.com")).toContainText("Invited to NovaPay (owner, invited by Rob Diaz)."); state.people.pop();
+    await page.reload(); await expect(row(page, "ana@example.com")).toBeVisible();
     // One seat is free: ticked, and nothing to pay. No space is ticked for them.
     await page.getByRole("button", { name: "Add someone" }).click();
     await expect(sheet(page).getByRole("checkbox", { name: /^Uses a seat \(\$10 a month\)/ })).toBeChecked();
@@ -117,6 +122,31 @@ test("a payment that fails says nothing was charged and keeps what was typed; a 
     await expect(bar(page)).toContainText("Added kim@example.com."); expect(state.charged).toBe(467);
     // Once only.
     await page.goto(`${w.base}/app/billing`); await expect(row(page, "kim@example.com")).toBeVisible(); await expect(sheet(page)).toHaveCount(0);
+  } finally { w.server.close(); }
+});
+
+test("a payment the bank wants approved: the way to Stripe's page, and back here it costs nothing more", async ({ page, context, errors }, info) => {
+  void errors;
+  await context.route("https://invoice.stripe.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<h1>Pay this invoice</h1>" }));
+  const { w, state } = await open(page, "team", 2);
+  try {
+    const back = () => page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    state.fail = "bank";
+    await page.getByRole("button", { name: "Add someone" }).click();
+    await sheet(page).getByLabel("Their email address").fill("kim@example.com"); await sheet(page).getByRole("checkbox", { name: /^Uses a seat/ }).check();
+    await sheet(page).getByRole("button", { name: /^Pay / }).click();
+    const alert = sheet(page).getByRole("alert"), link = alert.getByRole("link", { name: /^Approve the payment/ });
+    await expect(alert).toContainText("Your bank wants you to approve this payment."); await expect(alert.getByRole("button", { name: "Change card" })).toHaveCount(0);
+    await expectUsable(page, info.project.name === "phone");
+    const [stripe] = await Promise.all([context.waitForEvent("page"), link.click()]);
+    await expect(stripe.getByRole("heading", { name: "Pay this invoice" })).toBeVisible(); await stripe.close();
+    // Back without having approved it: still the same. Approved: nothing more to pay, and they are added.
+    await back(); await expect(link).toBeVisible(); await expect(sheet(page).getByRole("button", { name: /^Pay / })).toBeEnabled();
+    state.approved = true; await back();
+    await expect(sheet(page)).toContainText("You pay nothing now."); await expect(alert).toHaveCount(0);
+    await sheet(page).getByRole("button", { name: "Add them", exact: true }).click();
+    await expect(bar(page)).toContainText("Added kim@example.com."); expect(state.charged).toBe(0);
+    await page.reload(); await expect(row(page, "kim@example.com")).toBeVisible(); await expect(sheet(page)).toHaveCount(0);       // what was filled in is done with
   } finally { w.server.close(); }
 });
 

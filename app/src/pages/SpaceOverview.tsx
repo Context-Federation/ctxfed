@@ -190,6 +190,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
           <li>Deletes {name}{" "}with everything in it, and every space inside it, also one you can't see.</li>
           {lost ? <li>{lost}</li> : null}
           {others.length ? <li>{who(others.map((m) => m.label))} {others.length === 1 ? "loses" : "lose"} it right away.</li> : null}
+          <li>Chats kept there move to the Personal space of the person who saved them.</li>
           <li>This can't be undone. To keep the memories, use Download your memories in Settings first.</li></ul>} />
     </div>
   );

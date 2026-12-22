@@ -97,7 +97,8 @@ class View {
   }
 
   read(ids: string[]): AnyRecord[] {
-    return [...new Set(ids)].filter((id) => /^(ent|mem|lnk)_/.test(id)).map((id) => this.cf.store.get(id))
+    // Yourself stays where you are: nothing to ask about.
+    return [...new Set(ids)].filter((id) => /^(ent|mem|lnk)_/.test(id) && !this.policy.isSelf(id)).map((id) => this.cf.store.get(id))
       .filter((r): r is AnyRecord => !!r && this.access.readable.has(r.space) && isCurrent(r as Memory));
   }
 

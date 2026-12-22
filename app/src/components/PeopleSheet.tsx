@@ -55,7 +55,7 @@ export function PeopleSheet({ d, open, onClose, onChange }: { d: SpaceOverview; 
 
       {d.invites.length ? <section aria-labelledby="invited-h" className="mt-6"><h3 id="invited-h" className="text-sm font-semibold">Invited, not joined yet</h3>
         <ul className="mt-1 divide-y divide-rule">{d.invites.map((i) => (
-          <li key={i.email} data-invited={i.email} className="py-3"><p className="break-words text-[15px]">{i.email}</p><p className="text-[13px] text-graphite">{CAN[i.role]}</p>
+          <li key={i.email} data-invited={i.email} className="py-3"><p className="break-words text-[15px]">{i.email}</p><p className="break-words text-[13px] text-graphite">{CAN[i.role]}{i.invited_by ? `, invited by ${i.invited_by}` : ""}</p>
             <Answer id={`said-${i.email}`} said={answer(i.email)} />
             <div className="mt-2 flex flex-wrap gap-2"><CopyInvitation names={[d.space.name]} to={i.email} about={answer(i.email) ? `said-${i.email}` : undefined} />
               <Button type="button" aria-label={`Cancel the invitation for ${i.email}`} onClick={() => void act(i.email, () => api.del(`/spaces/${enc(path)}/invites/${enc(i.email)}`), "").then((ok) => { if (ok) toTop(); })}>Cancel</Button></div></li>))}</ul></section> : null}

@@ -100,6 +100,8 @@ export interface HostedOptions {
   sourcesScheduler?: boolean;
   /** MCP requests per connection per minute (default 300). */
   mcpRateLimit?: number;
+  /** Requests per minute from one signed-in person to the web app's own API (default 300). */
+  apiRateLimit?: number;
   /** Dev and tests only: allow http:// identity provider issuers. */
   allowInsecureIssuer?: boolean;
 }
@@ -440,7 +442,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   mountClaudeCodeHooks(app, cf);
   const library = opts.library === false ? undefined : new Library(cf, opts.library || {});
   if (library) { mountLibraryDeviceApi(app, cf, library, opts.baseUrl); mountSkillsDeviceApi(app, cf, library, opts.baseUrl); }
-  mountApi(app, cf, sessions, { library, provider, baseUrl: opts.baseUrl, beforeConnect: opts.beforeConnect, beforeCreateSpace: opts.beforeCreateSpace, beforeImport: opts.beforeImport,
+  mountApi(app, cf, sessions, { library, provider, apiRateLimit: opts.apiRateLimit, baseUrl: opts.baseUrl, beforeConnect: opts.beforeConnect, beforeCreateSpace: opts.beforeCreateSpace, beforeImport: opts.beforeImport,
     beforeDeleteUser: opts.beforeDeleteUser, onDeleteUser: opts.onDeleteUser, features: opts.appFeatures, extend: opts.appApi, linksFor: opts.appLinksFor, planFor: opts.appPlanFor, noticesFor: opts.appNoticesFor, onMemberGone: opts.onMemberGone, documentsNote: opts.appDocumentsNote, isAdmin: opts.appIsAdmin, coreAdmin: opts.coreAdmin });
   // The web app: a built single-page app in assets/app (from app/ in the source). Hashed files cache for a year.
   const appDir = fileURLToPath(new URL("../../assets/app/", import.meta.url));

@@ -36,6 +36,8 @@ export interface LibraryLimits { maxBytes?: (user: string) => number | undefined
   /** Refuse new data of every kind when the disk is fuller than this (0–1): sets CF.storage. Off when unset. */
   maxDiskUse?: number }
 
+const LOST_SPACE = "This chat is in a space it can't be saved to any more, so nothing new was added to it.";
+
 const conn = (user: string, granted: string[]): Connection => ({ user, granted, default_write_space: granted[0] ?? "~", elicitation: false, trusted_for_rules: false, client: "library" });
 
 export class Library {
@@ -89,7 +91,7 @@ export class Library {
       if (!tool || !native || !s.index.created_at || !s.index.updated_at) { out.push({ tool, native_id: native, accepted: 0, skipped_reason: "index.source.tool, source.native_id, created_at and updated_at are required" }); continue; }
       // These end up in resume commands other people may run: plain identifiers only.
       if (!SAFE_TOOL.test(tool) || !SAFE_NATIVE_ID.test(native)) { out.push({ tool: tool.slice(0, 40), native_id: native.slice(0, 200), accepted: 0, skipped_reason: "tool and native_id may only contain letters, digits, '.', '_', ':' and '-'" }); continue; }
-      try { out.push(this.cf.store.tx(() => this.upsert(device.user, s, { id: device.id, label: device.label }, writable, access))); }
+      try { out.push(this.cf.store.tx(() => this.upsert(device.user, s, { id: device.id, label: device.label }, writable, access, access.writable))); }
       catch (e) { out.push({ tool, native_id: native, accepted: 0, skipped_reason: (e as Error).message }); }
     }
     return out;
@@ -100,8 +102,9 @@ export class Library {
     const access = new Access(this.cf.store, conn(user, [spacePath]));
     const sp = access.byPath(spacePath);
     if (!sp || !access.writable.has(sp.id)) throw new LibraryError(`You can't save to ${spacePath}.`, 403);
+    const may = this.readable(user).writable;                                   // one that is here already stays where it is
     return sessions.map((s) => {
-      try { return this.cf.store.tx(() => this.upsert(user, { index: s.index, entries: s.entries, head: s.head }, { id: "upload", label: "Uploaded export" }, [sp.id], access)); }
+      try { return this.cf.store.tx(() => this.upsert(user, { index: s.index, entries: s.entries, head: s.head }, { id: "upload", label: "Uploaded export" }, [sp.id], access, may)); }
       catch (e) { return { tool: s.index.source.tool, native_id: s.index.source.native_id, accepted: 0, skipped_reason: (e as Error).message }; }
     });
   }
@@ -118,10 +121,13 @@ export class Library {
     return writable[0];
   }
 
-  private upsert(user: string, s: SyncSession, device: { id: string; label: string }, writable: string[], access: Access): SyncResult {
+  private upsert(user: string, s: SyncSession, device: { id: string; label: string }, writable: string[], access: Access, may: ReadonlySet<string>): SyncResult {
     const tool = s.index.source.tool, native = s.index.source.native_id;
     const row = this.db.prepare("SELECT id, space, json, bytes FROM lib_sessions WHERE user = ? AND tool = ? AND native_id = ?").get(user, tool, native) as
       { id: string; space: string; json: string; bytes: number } | undefined;
+    // A chat stays in its space only while they can save there: after leaving it, or with a key that lost it, what they
+    // say next is not for the people in it.
+    if (row && !may.has(row.space)) throw new LibraryError(LOST_SPACE);
     const now = nowIso();
     const { value: index, count: idxRedactions } = redactValue({ ...s.index });
     const { entries, count } = redactEntries(Array.isArray(s.entries) ? s.entries : []);
@@ -300,8 +306,10 @@ export class Library {
   private archiveTarget(device: Device, id: string): { file: string; room: number } {
     const file = this.archivePath(id);
     if (!file) throw new LibraryError("This server doesn't keep original session files.", 404);
-    const row = this.db.prepare("SELECT user FROM lib_sessions WHERE id = ?").get(id) as { user: string } | undefined;
+    const row = this.db.prepare("SELECT user, space FROM lib_sessions WHERE id = ?").get(id) as { user: string; space: string } | undefined;
     if (!row || row.user !== device.user) throw new LibraryError("No such session.", 404);
+    const access = new Access(this.cf.store, conn(device.user, device.spaces));
+    if (!access.writable.has(row.space)) throw new LibraryError(LOST_SPACE, 403);
     const cap = this.opts.limits?.maxArchiveBytes?.(device.user);
     const prev = this.archiveInfo(id)?.bytes ?? 0;
     const room = cap === undefined ? Infinity : cap - (this.usage(device.user).archive_bytes - prev);

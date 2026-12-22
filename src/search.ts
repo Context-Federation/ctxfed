@@ -18,6 +18,9 @@ const KIND_LABEL: Record<MemoryKind, string> = {
   rule: "Rule", preference: "Preference", fact: "Fact", decision: "Decision", status: "Status", handoff: "Next",
 };
 
+/** The part of a query that is read, everywhere: more words find nothing better, and each is looked up in every text. */
+export const MAX_QUERY = 1000;
+
 export interface SearchArgs {
   query: string; focus?: string; spaces?: string[]; kinds?: MemoryKind[]; entity_types?: string[];
   include_past?: boolean; limit?: number; max_tokens?: number;
@@ -60,7 +63,7 @@ function page(ctx: Ctx, args: SearchArgs, hits: SearchHit[]) {
   // The hidden count must not depend on the query (§4.7.3): a per-query count would let a connection limited to some
   // spaces learn, keyword by keyword, what the user's other spaces contain. It is the brief's figure: current memories
   // in spaces the user can read but this connection isn't granted.
-  const hidden = ctx.store.memories(ctx.access.ungranted).filter((m) => isCurrent(m)).length;
+  const hidden = ctx.store.current(ctx.access.ungranted).length;
   return { results, truncated, hidden: { count: hidden } };
 }
 
@@ -79,7 +82,7 @@ export async function hybridSearch(ctx: Ctx, args: SearchArgs, ranker: RecordRan
   const all = searchHits(ctx, args, { all: true });
   const lexical = all.filter((h) => h.lex > 0);
   const candidates = new Map(all.filter((h) => (h.result.record as { kind: string }).kind !== "link").map((h) => [h.id, h.updated]));
-  const sem = candidates.size ? await ranker.rankRecords(args.query, candidates, 50) : { ok: true as const, hits: [] };
+  const sem = candidates.size ? await ranker.rankRecords(args.query.slice(0, MAX_QUERY), candidates, 50) : { ok: true as const, hits: [] };
   if (!sem.ok) {
     return { ...page(ctx, args, lexical), warnings: [{ code: "semantic_unavailable", message: `Answered by words only: semantic search is unavailable (${sem.reason}).` }] };
   }
@@ -110,7 +113,7 @@ export function searchHits(ctx: Ctx, args: SearchArgs, opts: { all?: boolean } =
   const focusSpace = focus?.ok ? focus.space : undefined;
   const focusChain = focusEnt ? access.chain(focusEnt.space) : focusSpace ? access.chain(focusSpace.id) : [];
 
-  const raw = fold(args.query);
+  const raw = fold(args.query.slice(0, MAX_QUERY));
   const qTokens = [...new Set(tokens(raw))];
   const decisionIntent = raw.split(/[^a-z]+/).some((w) => DECISION_WORDS.has(w));
   const content = qTokens.filter((t) => !DECISION_WORDS.has(t));
@@ -159,8 +162,7 @@ export function searchHits(ctx: Ctx, args: SearchArgs, opts: { all?: boolean } =
 
   // Memories
   if (!args.entity_types?.length) {
-    for (const m of store.memories([...spaces])) {
-      if (!includePast && !isCurrent(m)) continue;
+    for (const m of includePast ? store.memories(spaces) : store.current(spaces)) {
       if (args.kinds?.length && !args.kinds.includes(m.kind)) continue;
       // Records scoped to other projects are excluded unless the query names them (§6.2).
       if (focusEnt && m.scope.length && !m.scope.includes(focusEnt.id) && !m.scope.some((id) => overlap(labelOf.get(id)?.label ?? ""))) continue;

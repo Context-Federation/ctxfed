@@ -4,6 +4,11 @@ import type { DatabaseSync } from "node:sqlite";
 import { log } from "../log.js";
 
 const DAY_S = 86_400;
+/** Chats in a space that is gone go to the Personal space of whoever saved them: they are that person's own, and a chat
+ *  nobody can see would still take up room. Also run when a space is deleted. */
+export const CHATS_HOME = `UPDATE lib_sessions SET json = json_set(json, '$.space', '~'),
+    space = (SELECT json_extract(u.json, '$.root_space') FROM users u WHERE u.id = lib_sessions.user)
+  WHERE space NOT IN (SELECT id FROM spaces) AND user IN (SELECT id FROM users)`;
 
 export interface PurgeOptions {
   /** Usage events (counts by client, no content). Default 365 days, as the privacy policy says. */
@@ -35,6 +40,7 @@ export function purge(db: DatabaseSync, opts: PurgeOptions = {}, now = Date.now(
     // Accounts deleted before their source credentials went with them (Knowledge Library §3.4).
     run("source_credentials", "DELETE FROM kn_credentials WHERE owner_user NOT IN (SELECT id FROM users)");
     run("answers", "DELETE FROM answers WHERE at < ?", iso(30));
+    run("chats_home", CHATS_HOME);
     run("usage", "DELETE FROM usage WHERE at < ?", iso(opts.usageDays ?? 365));
     // A connection with no live tokens and no pending code is dead: consent given but never exchanged, or the client
     // stopped refreshing. Mark it revoked so it leaves the AI tools page; delete long-revoked ones.

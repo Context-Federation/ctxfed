@@ -27,7 +27,7 @@ export function Settings({ me }: { me: Me }) {
           {(me.invitations ?? []).map((i) => <Row key={i.space} to="/spaces" title={`Invitation to ${i.space}`}>From {i.invited_by}</Row>)}
           {sharing(me) ? null : <Row to="/spaces" title="Share with other people">Create a space for a family, a team or a company</Row>}
           {me.features.includes("plan") ? <Row to="/billing" title="Billing">Your plan, what you use, and payment</Row> : null}
-          {me.features.includes("team") ? <Row to="/team" title="Team">A seat does not add someone to a space</Row> : null}
+          {me.features.includes("team") ? <Row to="/team" title="Team">Who has a seat. A seat does not add someone to a space.</Row> : null}
           <Row to="/settings/import" title="Bring things in">From ChatGPT, Claude, Gemini or a file</Row>
           <Row href="/api/v1/data/export" download title="Download everything">One file that any Context Federation server can read</Row>
           {me.admin ? <Row to="/admin" title="Admin">The people on this server, and how it is doing</Row> : null}
@@ -146,7 +146,7 @@ function Files({ say, onChange }: { say: (m: string) => void; onChange: () => vo
 }
 
 /** Its own page: what goes, what stays, and the word to type. */
-export function DeleteAccount() {
+export function DeleteAccount({ me }: { me: Me }) {
   const [info, setInfo] = useState<{ confirmWord: string; blockers: string[] } | null>(null);
   const [word, setWord] = useState("");
   const [error, setError] = useState("");
@@ -163,7 +163,7 @@ export function DeleteAccount() {
       <Back to="/settings">Settings</Back>
       <h1 className={h1}>Delete account</h1>
       <div className="mt-4 max-w-[60ch] space-y-4 text-[15px]">
-        <p>This deletes Personal and everything in it, and every space where you are the only person. It disconnects your AI tools. What you saved in a space with other people stays there.</p>
+        <p>{sharing(me) ? "This deletes Personal and everything in it, and every space where you are the only person. It disconnects your AI tools. What you saved in a space with other people stays there." : "This deletes everything you saved here and disconnects your AI tools."}</p>
         <p>It can't be undone. <a href="/api/v1/data/export" className="text-iris underline" download>Download everything</a> first.</p>
         {info?.blockers.map((b) => <Notice key={b} tone="error">You are the only owner of {b}, and others use it. <Link to={`/spaces/${b}`} className="font-medium underline">Make someone else an owner</Link> first.</Notice>)}
         {info ? <form noValidate onSubmit={(e) => { e.preventDefault(); void del(); }} className="space-y-3 pt-2">

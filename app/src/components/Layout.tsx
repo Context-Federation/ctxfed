@@ -25,7 +25,8 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const entries = ENTRIES.filter((e) => e.to !== "/spaces" || sharing(me));
   const waiting = (me.counts.decisions ?? 0) + (me.invitations ?? []).filter((i) => !later(`invite:${i.space}`)).length;
   const here = (e: (typeof ENTRIES)[number]) => (page ? e.pages.includes(page) : e.to === "/");
-  const badge = (cls: string) => <span className={`rounded-full bg-k-rule font-semibold text-white dark:text-paper ${cls}`}><span aria-hidden>{waiting > 99 ? "99+" : waiting}</span><span className="sr-only">, {waiting} waiting for you</span></span>;
+  const badge = (e: (typeof ENTRIES)[number], cls: string) => e.to === "/" && waiting ? <span aria-hidden className={`rounded-full bg-k-rule font-semibold text-white dark:text-paper ${cls}`}>{waiting > 99 ? "99+" : waiting}</span> : null;
+  const name = (e: (typeof ENTRIES)[number]) => <span>{e.label}{e.to === "/" && waiting ? <span className="sr-only"> {waiting} waiting for you</span> : null}</span>;
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[220px_1fr]">
@@ -38,7 +39,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
             {entries.map((e) => { const Icon = e.icon, on = here(e); return (
               <Link key={e.to} to={e.to} aria-current={on ? "page" : undefined}
                 className={`flex min-h-9 items-center gap-3 rounded-md px-3 py-2 text-[14px] ${on ? "bg-sheet font-semibold text-ink shadow-[0_0_0_1px_var(--color-rule)]" : "text-graphite hover:text-ink"}`}>
-                <Icon size={17} aria-hidden />{e.label}{e.to === "/" && waiting ? badge("ml-auto px-2 text-[12px] leading-[18px]") : null}</Link>); })}
+                <Icon size={17} aria-hidden />{name(e)}{badge(e, "ml-auto px-2 text-[12px] leading-[18px]")}</Link>); })}
           </nav>
         </aside>
       </div>
@@ -50,7 +51,7 @@ export function Layout({ me, children }: { me: Me; children: ReactNode }) {
       <nav aria-label="Main" className={`fixed inset-x-0 bottom-0 z-30 grid h-[calc(4rem+env(safe-area-inset-bottom))] border-t border-rule bg-sheet pb-[env(safe-area-inset-bottom)] lg:hidden ${entries.length === 5 ? "grid-cols-5" : "grid-cols-4"}`}>
         {entries.map((e) => { const Icon = e.icon, on = here(e); return (
           <Link key={e.to} to={e.to} aria-current={on ? "page" : undefined} className={`flex flex-col items-center justify-center gap-1 text-[12px] ${on ? "font-semibold text-iris" : "text-graphite"}`}>
-            <span className="relative"><Icon size={20} aria-hidden />{e.to === "/" && waiting ? badge("absolute -right-3.5 -top-1.5 min-w-4 px-1 text-center text-[11px] leading-4") : null}</span>{e.label}</Link>); })}
+            <span className="relative"><Icon size={20} aria-hidden />{badge(e, "absolute -right-3.5 -top-1.5 min-w-4 px-1 text-center text-[11px] leading-4")}</span>{name(e)}</Link>); })}
       </nav>
     </div>
   );

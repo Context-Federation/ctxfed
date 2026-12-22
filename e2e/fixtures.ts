@@ -143,7 +143,7 @@ export const PAGES = [
   { name: "company-setup", path: "/app/setup/company", ready: "Name your company" },
   { name: "settings", path: "/app/settings", ready: "Settings" },
   { name: "settings-import", path: "/app/settings/import", ready: "Bring things in" },
-  { name: "settings-delete", path: "/app/settings/delete", ready: "Delete account" },
+  { name: "settings-delete", path: "/app/settings/delete", ready: "Type" },
   { name: "chats", path: "/app/chats", ready: "Fix the login bug in auth.ts" },
   { name: "knowledge", path: "/app/knowledge?space=novapay", ready: "Deployment runbook" },
   { name: "admin", path: "/app/admin", ready: "Admin" },

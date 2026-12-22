@@ -37,8 +37,8 @@ export function Tell({ me, onAdd, onSaved }: { me: Me; onAdd: (text: string) => 
   };
 
   return (
-    <section aria-labelledby="tell-h" className="mt-8">
-      <h2 id="tell-h" className="text-[17px] font-semibold"><label htmlFor="tell">Tell your AI tools something new</label></h2>
+    <div className="mt-8">
+      <h2 className="text-[17px] font-semibold"><label htmlFor="tell">Tell your AI tools something new</label></h2>
       <form noValidate onSubmit={(e) => { e.preventDefault(); void go(); }} className={`mt-3 flex gap-2 sm:flex-row sm:items-start ${drafts ? "flex-col" : ""}`}>
         <textarea id="tell" value={text} onChange={(e) => setText(e.target.value)} rows={drafts ? 2 : 1} maxLength={drafts ? 4000 : 2000} aria-invalid={!!error} aria-describedby="tell-help"
           placeholder={drafts ? "e.g. I left the choir. Vlad is my brother; he likes tennis." : "e.g. Prefers aisle seats on short flights"} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && (!drafts || e.metaKey || e.ctrlKey)) { e.preventDefault(); void go(); } }}
@@ -59,6 +59,6 @@ export function Tell({ me, onAdd, onSaved }: { me: Me; onAdd: (text: string) => 
             {draft.labels.length ? <Button variant="primary" onClick={save} disabled={busy || !keep.size}>{busy ? "Saving…" : `Save ${plural(keep.size, "change")}`}</Button> : null}
             <Button onClick={() => setDraft(null)}>{draft.labels.length ? "Discard" : "Close"}</Button></div>
         </div>) : null}
-    </section>
+    </div>
   );
 }

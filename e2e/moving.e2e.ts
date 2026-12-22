@@ -25,7 +25,7 @@ test("from the edit panel: see who will read it, move it, see it there, take it 
   inviteToSpace(world.cf, "novapay", "kim@example.com", "reader", "sarah");
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Prefers Go for backend services.").click();
-  await app.getByRole("dialog", { name: "Edit" }).getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("dialog", { name: "Preference" }).getByRole("button", { name: "Move", exact: true }).click();
   const sheet = app.getByRole("dialog", { name: "Move this memory" });
   await expect(sheet.getByText("Only you can see it now.")).toBeVisible();
   // The one shared space is chosen already, and it says who is in it, invited people too.
@@ -55,22 +55,23 @@ test("from the edit panel: see who will read it, move it, see it there, take it 
 test("closing the Move sheet goes back to the edit panel, and unsaved words are never lost to a move", async ({ app, world }) => {
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Prefers Go for backend services.").click();
-  const edit = app.getByRole("dialog", { name: "Edit" });
-  await edit.getByRole("button", { name: "Move…" }).click();
+  const edit = app.getByRole("dialog", { name: "Preference" });
+  await edit.getByRole("button", { name: "Move", exact: true }).click();
   await expect(app.getByRole("dialog", { name: "Move this memory" })).toBeVisible();
   await app.keyboard.press("Escape");
   await expect(edit).toBeVisible();
-  await edit.getByLabel("What should your AI tools know?").fill("Prefers Rust.");
-  await edit.getByRole("button", { name: "Move…" }).click();
+  await edit.getByLabel("What your AI tools should know").fill("Prefers Rust.");
+  await edit.getByRole("button", { name: "Move", exact: true }).click();
   await expect(edit.getByText("Save your changes first, then move it.")).toBeVisible();
-  await expect(edit.getByLabel("What should your AI tools know?")).toHaveValue("Prefers Rust.");
+  await expect(edit.getByLabel("What your AI tools should know")).toHaveValue("Prefers Rust.");
 });
 
 test("tick a project, move everything about it in one go, with the project itself", async ({ app, world }, info) => {
   const { ids } = world;
   createSharedSpace(world.cf, { path: "climbing", owner: "sarah" });
   await app.goto(`${world.base}/app/context`);
-  await app.getByRole("button", { name: "Select" }).click();
+  await app.getByRole("button", { name: "More" }).click();
+  await app.getByRole("button", { name: "Select several" }).click();
   await app.getByRole("checkbox", { name: "Select all about Apollo" }).check();
   const bar = app.getByRole("region", { name: "Selected memories" });
   await expect(bar.getByText("3 selected")).toBeVisible();
@@ -103,7 +104,7 @@ test("leaving the project behind is one untick, and says what that means", async
   const { ids } = world;
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Apollo launches in March.").click();
-  await app.getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("button", { name: "Move", exact: true }).click();
   await app.getByRole("checkbox", { name: /Move Apollo too/ }).uncheck();
   await expect(app.getByText("Without it, others don't see who or what is meant.")).toBeVisible();
   await app.getByRole("button", { name: "Move this memory to novapay" }).click();
@@ -117,7 +118,7 @@ test("what no list shows is said before it moves: other names and longer notes",
     memories: [{ kind: "status", text: "The harbour deal closes in May.", detail: "Our ceiling is 4 million.", about: ["k"] }] });
   await app.goto(`${world.base}/app/context`);
   await app.getByText("The harbour deal closes in May.").click();
-  await app.getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("button", { name: "Move", exact: true }).click();
   const sheet = app.getByRole("dialog", { name: "Move this memory" });
   await expect(sheet.getByText("Buying the harbour office. Also called Project Kite.").first()).toBeVisible();
   await sheet.getByText("Read everything that moves").click();
@@ -132,7 +133,7 @@ test("a rule moved in by someone who isn't an owner waits for the owner, and the
   await signIn(page, world.base, "rob");
   await page.goto(`${world.base}/app/context`);
   await page.getByText("Run the linter before pushing.").click();
-  await page.getByRole("button", { name: "Move…" }).click();
+  await page.getByRole("button", { name: "Move", exact: true }).click();
   await expect(facts(page)).toContainText("This is a rule. It goes to Sarah Chen to accept first. After that, only an owner of novapay can take it back. If they say no, it is deleted, for you too.");
   await readable(page);
   await page.getByRole("button", { name: "Move this memory to novapay" }).click();
@@ -150,7 +151,7 @@ test("everyone who will see it can be looked up by name, and the button stays be
   for (const [id, name] of [["ana", "Ana-Maria Constantinescu"], ["lee", "Lee Wu"], ["max", "Maximilian von Hohenzollern"], ["mia", "Mia Park"]]) { addUser(world.cf, id, name); addMember(world.cf, "novapay", id, "reader"); }
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Prefers Go for backend services.").click();
-  await app.getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("button", { name: "Move", exact: true }).click();
   await expect(facts(app)).toContainText("Ana-Maria Constantinescu, Lee Wu and 3 others will see it.");
   await readable(app);
   await facts(app).getByRole("button", { name: "3 others: show their names" }).click();
@@ -164,8 +165,14 @@ test("no shared space yet: name one in the sheet, and the memory goes there", as
   const id = (r.structuredContent as { created: { id: string }[] }).created[0].id;
   await signIn(page, world.base, "nina");
   await page.goto(`${world.base}/app/context`);
+  // On the memory itself nothing speaks of spaces: there is only one. Selecting is the way to share what is there.
   await page.getByText("The spare key is with the neighbour.").click();
-  await page.getByRole("button", { name: "Move…" }).click();
+  await expect(page.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("button", { name: "Select several" }).click();
+  await page.getByLabel("Select: The spare key is with the neighbour.").check();
+  await page.getByRole("region", { name: "Selected memories" }).getByRole("button", { name: "Move" }).click();
   await expect(page.getByRole("radio", { name: "New shared space" })).toBeChecked();
   await page.getByRole("dialog").getByLabel("Name").fill("Our Family");
   await page.getByRole("button", { name: "Create our-family" }).click();
@@ -180,7 +187,8 @@ test("no shared space yet: name one in the sheet, and the memory goes there", as
 
 test("what a search hides stays ticked, and the bar and the sheet say so", async ({ app, world }) => {
   await app.goto(`${world.base}/app/context`);
-  await app.getByRole("button", { name: "Select" }).click();
+  await app.getByRole("button", { name: "More" }).click();
+  await app.getByRole("button", { name: "Select several" }).click();
   await app.getByLabel("Select: Vegetarian; doesn't eat fish either.").check();
   await app.getByRole("searchbox").or(app.getByLabel("Search")).first().fill("Go for backend");
   const bar = app.getByRole("region", { name: "Selected memories" });
@@ -197,7 +205,7 @@ test("Undo without a connection keeps the way back: Try again finishes it", asyn
   const { ids } = world;
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Prefers Go for backend services.").click();
-  await app.getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("button", { name: "Move", exact: true }).click();
   await app.getByRole("button", { name: "Move this memory to novapay" }).click();
   await expect(message(app)).toContainText("1 memory is now in novapay.");
   await context.setOffline(true);
@@ -218,7 +226,7 @@ test("while it moves, the sheet can't be closed as if that cancelled it", async 
   await app.route("**/api/v1/bulk", async (r) => { await wait; await r.continue(); });
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Prefers Go for backend services.").click();
-  await app.getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("button", { name: "Move", exact: true }).click();
   await app.getByRole("button", { name: "Move this memory to novapay" }).click();
   await expect(app.getByRole("button", { name: "Moving…" })).toBeVisible();
   await app.keyboard.press("Escape");
@@ -232,7 +240,7 @@ test("someone joins while the sheet is open: it says so and asks again", async (
   const { ids } = world;
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Prefers Go for backend services.").click();
-  await app.getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("button", { name: "Move", exact: true }).click();
   await expect(app.getByText("Rob Diaz will see it.")).toBeVisible();
   addUser(world.cf, "mia", "Mia Park"); addMember(world.cf, "novapay", "mia", "reader");
   await app.getByRole("button", { name: "Move this memory to novapay" }).click();
@@ -248,11 +256,11 @@ test("taking a colleague's memory for yourself says whose it is and who loses it
   const r = await world.cf.callTool({ ...agent("rob", ["~", "novapay"]), client: "web" }, "remember", { memories: [{ kind: "fact", text: "The invoice tool logs out after ten minutes.", space: "novapay" }] });
   const id = (r.structuredContent as { created: { id: string }[] }).created[0].id;
   await app.goto(`${world.base}/app/context`);
-  await expect(app.getByRole("button", { name: /The invoice tool logs out/ })).toContainText("from Rob Diaz");
+  await expect(app.getByRole("button", { name: /The invoice tool logs out/ })).toContainText("Rob Diaz");
   await app.getByText("The invoice tool logs out after ten minutes.").click();
-  await app.getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("button", { name: "Move", exact: true }).click();
   await expect(app.getByText("Now in novapay, where 1 other sees it.")).toBeVisible();
-  await app.getByRole("radio", { name: "Only you" }).check();
+  await app.getByRole("radio", { name: "Personal" }).check();
   await expect(facts(app)).toContainText("Only you will see it.");
   await expect(facts(app)).toContainText("Rob Diaz, who wrote it, will stop seeing it.");
   await app.getByRole("button", { name: "Move this memory to your own space" }).click();
@@ -264,7 +272,7 @@ test("an AI tool rewrites it while the sheet is open: the sheet shows the new wo
   const { ids } = world;
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Prefers Go for backend services.").click();
-  await app.getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("button", { name: "Move", exact: true }).click();
   await expect(facts(app)).toBeVisible();
   world.cf.store.put("memory", { ...world.cf.store.get(ids.go) as never as object, detail: "Because the last team hated Java." } as never);
   await app.getByRole("button", { name: "Move this memory to novapay" }).click();
@@ -278,7 +286,7 @@ test("saving something far down the page: the message is in view, above the bott
   const item = app.getByText("Kitchen: cabinets ordered, installation planned for February.");
   await item.scrollIntoViewIfNeeded();
   await item.click();
-  await app.getByLabel("What should your AI tools know?").fill("Kitchen: done.");
+  await app.getByLabel("What your AI tools should know").fill("Kitchen: done.");
   await app.getByRole("button", { name: "Save changes" }).click();
   await expect(message(app)).toHaveText(/^Saved\./);
   await expect(message(app)).toBeInViewport({ ratio: 1 });
@@ -288,7 +296,7 @@ test("saving something far down the page: the message is in view, above the bott
   // The keyboard is still where the person was, and the message doesn't follow them to another page.
   await expect(app.getByRole("button", { name: /Kitchen: done/ })).toBeFocused();
   await app.waitForTimeout(2100);
-  await app.getByRole("link", { name: /^Timeline/ }).filter({ visible: true }).first().click();
+  await app.getByRole("link", { name: /^AI tools/ }).filter({ visible: true }).first().click();
   await expect(message(app)).toHaveText("");
 });
 
@@ -296,20 +304,20 @@ test("a new page starts at its top with its heading focused", async ({ app, worl
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Lives in Grünerløkka, Oslo.").scrollIntoViewIfNeeded();
   await app.evaluate(() => window.scrollTo(0, 600));
-  await app.getByRole("link", { name: /^Timeline/ }).filter({ visible: true }).first().click();
-  await expect(app.getByRole("heading", { level: 1, name: "Timeline" })).toBeFocused();
+  await app.getByRole("link", { name: /^AI tools/ }).filter({ visible: true }).first().click();
+  await expect(app.getByRole("heading", { level: 1, name: "AI tools" })).toBeFocused();
   expect(await app.evaluate(() => window.scrollY)).toBe(0);
 });
 
 test("no connection: plain words, and Try again brings the page back", async ({ app, context, errors }) => {
   await context.setOffline(true);
-  await app.getByRole("link", { name: /^Timeline/ }).filter({ visible: true }).first().click();
+  await app.getByRole("link", { name: /^Context/ }).filter({ visible: true }).first().click();
   await expect(app.getByText("We couldn't reach Context Federation. Check your connection and try again.")).toBeVisible();
   await context.setOffline(false);
   await app.getByRole("button", { name: "Try again" }).first().click();
   await expect(app.getByText("We couldn't reach Context Federation. Check your connection and try again.")).toHaveCount(0);
   await expect(app.getByText("Lives in Grünerløkka, Oslo.").first()).toBeVisible();
-  await expect(app.getByRole("heading", { level: 1, name: "Timeline" })).toBeFocused();      // the button is gone
+  await expect(app.getByRole("heading", { level: 1, name: "Context" })).toBeFocused();      // the button is gone
   // The browser notes the lost connection itself; nothing else may have gone wrong.
   expect(errors.filter((e) => !/ERR_INTERNET_DISCONNECTED/.test(e))).toEqual([]);
   errors.length = 0;

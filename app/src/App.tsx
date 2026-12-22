@@ -58,7 +58,7 @@ export function App() {
           <Route path="/spaces/*" element={<Space me={me} onChange={refresh} />} />
           <Route path="/settings" element={<Settings me={me} />} />
           <Route path="/settings/import" element={<BringIn onChange={refresh} />} />
-          <Route path="/settings/delete" element={<DeleteAccount />} />
+          <Route path="/settings/delete" element={<DeleteAccount me={me} />} />
           {me.admin ? <Route path="/admin" element={<Admin />} /> : null}
           <Route path="*" element={<NotFound />} />
         </Routes>

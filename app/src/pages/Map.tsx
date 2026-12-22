@@ -215,7 +215,7 @@ export function MapPage() {
             <button key={v} onClick={() => setView(v)} aria-pressed={view === v}
               className={`min-h-11 min-w-11 px-2.5 sm:px-3 lg:min-h-9 ${view === v ? "bg-ink text-paper" : "text-graphite hover:text-ink"}`}>{v === "groups" ? "Groups" : v === "connections" ? "Links" : "List"}</button>))}
         </div>
-        {view !== "connections" ? <label className="flex items-center gap-2 rounded-md border border-rule bg-sheet text-sm text-graphite shadow-sm sm:pl-3"><span className="hidden sm:inline">Group by</span>
+        {view !== "connections" && new Set(data?.nodes.map((n) => n.space)).size > 1 ? <label className="flex items-center gap-2 rounded-md border border-rule bg-sheet text-sm text-graphite shadow-sm sm:pl-3"><span className="hidden sm:inline">Group by</span>
           <select aria-label="Group by" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} className="min-h-11 border-0 bg-transparent py-1 pl-3 text-ink sm:pl-0 lg:min-h-9">
             <option value="type">Type</option><option value="space">Space</option></select></label> : null}
         {view !== "list" ? <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-3 flex flex-col overflow-hidden rounded-md border border-rule bg-sheet shadow-sm sm:static" role="group" aria-label="Zoom">

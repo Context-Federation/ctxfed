@@ -50,7 +50,9 @@ test("ticks the checklist from what is really there, and keyboard users can desc
   await expect(step("drafting")).toHaveAttribute("data-done", "true");
   await expect(app.locator("#review").getByText("Rollbacks redeploy the previous image tag.")).toBeVisible();
   const { csrf } = await (await app.request.get(`${world.base}/api/v1/me`)).json() as { csrf: string };
-  const rr = await app.request.post(`${world.base}/api/v1/review/${id}`, { headers: { "x-csrf-token": csrf }, data: { action: "confirm" } });
+  const { proposed } = await (await app.request.get(`${world.base}/api/v1/review`)).json() as { proposed: { id: string; seen: string }[] };
+  const seen = proposed.find((p) => p.id === id)!.seen;
+  const rr = await app.request.post(`${world.base}/api/v1/review/${id}`, { headers: { "x-csrf-token": csrf }, data: { action: "confirm", seen } });
   expect(rr.ok(), await rr.text()).toBe(true);
   await app.reload();
   await expect(step("review")).toHaveAttribute("data-done", "true");
@@ -89,9 +91,9 @@ test("shows where projects stand with stale ones flagged, and links to the map a
   await expect(app.getByLabel("Space")).toHaveValue("novapay");
 });
 
-test("Home's space switcher links to the overview", async ({ app }) => {
-  await app.getByLabel("Brief for").selectOption("novapay");
-  await app.getByRole("link", { name: "Open the overview of novapay" }).click();
+test("Home shows what tools read about one space, and leads to it", async ({ app }) => {
+  await app.getByLabel("About:").selectOption("novapay");
+  await app.getByRole("link", { name: "Open this space" }).click();
   await expect(app.getByRole("heading", { level: 1 })).toHaveText("novapay");
 });
 

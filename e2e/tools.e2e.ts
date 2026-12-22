@@ -143,7 +143,7 @@ test("on a phone, a tool for the computer starts with the way there", async ({ a
 
 test("without a connection the page says so once, and gets over it", async ({ app, world, errors }) => {
   await app.goto(`${world.base}/app/connections`);
-  await expect(app.getByRole("heading", { name: "Your AI tools" })).toBeVisible();
+  await expect(app.getByRole("heading", { name: "AI tools", exact: true })).toBeVisible();
   await app.route("**/api/v1/**", (r) => r.abort());
   await app.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(app.getByRole("alert")).toHaveText("We couldn't reach Context Federation. Check your connection. Try again");
@@ -153,16 +153,21 @@ test("without a connection the page says so once, and gets over it", async ({ ap
   errors.splice(0);                                                                              // the browser's own words for the aborted calls
 });
 
-test("a tool that hasn't read anything says what is left, and Home counts it", async ({ app, world }) => {
+test("a tool that hasn't read anything: Home gives the question to ask, and says when it worked", async ({ app, world }) => {
   const call = await connect(app, world.base);
   await app.goto(`${world.base}/app/`);
-  await expect(app.getByText("One AI tool hasn't read your context yet.")).toBeVisible();
+  world.cf.confirm("sarah", world.ids.rule);                                                     // a decision would come first
+  await app.reload();
+  await expect(app.getByRole("heading", { name: "Check that Claude reads it" })).toBeVisible();
+  await expect(app.getByRole("button", { name: "Copy question" })).toBeVisible();
   await app.goto(`${world.base}/app/connections`);
   await expect(card(app, "Claude").getByRole("button", { name: "Copy line" })).toBeVisible();
-  await call("get_context_brief");
   await app.goto(`${world.base}/app/`);
-  await expect(app.getByRole("heading", { name: /^Hello,/ })).toBeVisible();
-  await expect(app.getByText(/read your context yet/)).toHaveCount(0);
+  await expect(app.getByText("Waiting for Claude to read your context…")).toBeVisible();
+  await call("get_context_brief");
+  await expect(app.getByText("It works. Claude read your context just now.")).toBeVisible({ timeout: 10_000 });
+  await app.getByRole("button", { name: "Done" }).click();
+  await expect(app.getByText("Claude read your context just now. Nothing needs you.")).toBeVisible();
 });
 
 test("change what a tool can use: at once, restricted spaces apart, and never by themselves", async ({ app, world }) => {
@@ -260,7 +265,7 @@ test("a move that hides something from an AI tool leads to letting the tool use 
   await connect(app, world.base);
   await app.goto(`${world.base}/app/context`);
   await app.getByText("Prefers Go for backend services.").click();
-  await app.getByRole("dialog", { name: "Edit" }).getByRole("button", { name: "Move…" }).click();
+  await app.getByRole("dialog", { name: "Preference" }).getByRole("button", { name: "Move", exact: true }).click();
   await expect(app.locator("[data-move-facts]")).toContainText("Claude will stop seeing it until you let it use novapay.");
   await app.getByRole("button", { name: "Move this memory to novapay" }).click();
   const said = app.locator("[data-messages]");
@@ -349,7 +354,7 @@ test("every address that points here still opens the right place", async ({ app,
   await app.goto("about:blank"); await app.goto(`${world.base}/app/connections#add`);
   await expect(app.getByRole("heading", { name: "Add an AI tool" })).toBeInViewport();
   await app.goto("about:blank"); await app.goto(`${world.base}/app/connections#tools`);
-  await expect(app.getByRole("heading", { name: "Your AI tools" })).toBeVisible();
+  await expect(app.getByRole("heading", { name: "AI tools", exact: true })).toBeVisible();
 });
 
 test("the Allow page: plain, usable on a phone, keeps choices after an error", async ({ app, world }) => {

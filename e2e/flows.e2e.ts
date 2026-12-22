@@ -7,14 +7,11 @@ import { makePdf } from "../test/fixtures/pdf";
 
 const SOURCES_KEY = Buffer.alloc(32, 7).toString("base64");
 
-const nav = async (page: import("@playwright/test").Page, name: string) => {
-  // Desktop and tablet: sidebar. Phone: bottom bar for the main pages, the Menu for the rest.
-  const re = new RegExp(`^${name}(\\s*\\d+.*)?$`);   // a count badge may follow the name
-  const link = page.getByRole("link", { name: re }).filter({ visible: true }).first();
-  if (await link.count()) { await link.click(); return; }
-  await page.getByText("Menu", { exact: true }).click();
-  await page.getByRole("link", { name: re }).filter({ visible: true }).first().click();
-};
+/** One of the five entries: the same names in the bar at the bottom of a phone and in the sidebar. */
+const nav = (page: import("@playwright/test").Page, name: "Home" | "Context" | "AI tools" | "Spaces" | "Settings") =>
+  page.getByRole("navigation", { name: "Main" }).filter({ visible: true }).getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
+/** Another page of the app, by its address. How a person gets there is tested in home.e2e.ts. */
+const visit = (page: import("@playwright/test").Page, path: string) => page.goto(new URL(`/app/${path}`, page.url()).href);
 
 test.describe("signing in", () => {
   test("wrong password is refused, right one lands on Home, sign out works", async ({ page, world }) => {
@@ -25,20 +22,11 @@ test.describe("signing in", () => {
     await expect(page.getByText(/didn.t match|wrong|incorrect/i)).toBeVisible();
     await signIn(page, world.base);
     await expect(page.getByRole("heading", { name: "Hello, Sarah" })).toBeVisible();
-    const signOut = page.getByRole("button", { name: "Sign out" }).filter({ visible: true });
-    if (!(await signOut.count())) await page.getByText("Menu", { exact: true }).click();
-    await signOut.first().click();
+    await nav(page, "Settings");
+    await page.getByRole("button", { name: "Sign out" }).click();
     await page.waitForURL((u) => !u.pathname.startsWith("/app"));
     await page.goto(`${world.base}/app/`);
     await expect(page.locator("input[name=password]")).toBeVisible();
-  });
-});
-
-test.describe("home", () => {
-  test("shows the brief and what's waiting", async ({ app }) => {
-    await expect(app.getByText("Prefers Go for backend services.").first()).toBeVisible();
-    await expect(app.getByText("1 rule is waiting for you.")).toBeVisible();
-    await expect(app.getByText(/look like the same thing/)).toBeVisible();
   });
 });
 
@@ -46,25 +34,26 @@ test.describe("context", () => {
   test("add, edit, end and delete a memory", async ({ app }) => {
     await nav(app, "Context");
     await app.getByRole("button", { name: "Add" }).click();
-    await app.getByLabel("What kind of thing is it?").selectOption("fact");
-    await app.getByLabel("What should your AI tools know?").fill("Lives in Lisbon.");
+    await app.getByRole("dialog").getByLabel("Kind", { exact: true }).selectOption("fact");
+    await app.getByLabel("What your AI tools should know").fill("Lives in Lisbon.");
     await app.getByRole("dialog").getByRole("button", { name: "Add" }).click();
-    await expect(app.getByText("Added.")).toBeVisible();
+    await expect(app.getByText(/^Added\./)).toBeVisible();
     await expect(app.getByText("Lives in Lisbon.")).toBeVisible();
 
     await app.getByText("Prefers Go for backend services.").click();
-    await app.getByLabel("What should your AI tools know?").fill("Prefers Rust for backend services.");
+    await app.getByLabel("What your AI tools should know").fill("Prefers Rust for backend services.");
     await app.getByRole("button", { name: "Save changes" }).click();
     await expect(app.getByText("Saved.")).toBeVisible();
     await expect(app.getByText("Prefers Go for backend services.")).toHaveCount(0);
 
     await app.getByText("Apollo launches in March.").click();
     await app.getByRole("button", { name: "End it" }).click();
-    await expect(app.getByText("Ended.")).toBeVisible();
+    await expect(app.getByText(/^Ended\./)).toBeVisible();
     await expect(app.getByText("Apollo launches in March.")).toHaveCount(0);
 
     await app.getByText("Lives in Lisbon.").click();
-    await app.getByRole("button", { name: "Delete for good…" }).click();
+    await app.getByRole("dialog").getByText("More", { exact: true }).click();
+    await app.getByRole("button", { name: "Delete for good" }).click();
     await app.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
     await expect(app.getByText("Deleted.")).toBeVisible();
     await expect(app.getByText("Lives in Lisbon.")).toHaveCount(0);
@@ -76,7 +65,9 @@ test.describe("context", () => {
     await expect(app.getByText("Vegetarian; doesn't eat fish either.")).toBeVisible();
     await expect(app.getByText("Prefers Go for backend services.")).toHaveCount(0);
     await app.getByLabel("Search", { exact: true }).fill("");
-    await app.getByRole("group", { name: "Filter by kind" }).getByRole("button", { name: "Decisions" }).click();
+    await app.getByRole("button", { name: "Filter" }).click();
+    await app.getByRole("dialog").getByRole("button", { name: "Decisions" }).click();
+    await app.getByRole("dialog").getByRole("button", { name: /^Show/ }).click();
     await expect(app.getByText("Apollo uses PostgreSQL for invoices because they need transactions.")).toBeVisible();
     await expect(app.getByText("Prefers Go for backend services.")).toHaveCount(0);
   });
@@ -84,18 +75,19 @@ test.describe("context", () => {
   test("an edit keeps the old version in history", async ({ app }) => {
     await nav(app, "Context");
     await app.getByText("Prefers Go for backend services.").click();
-    await app.getByLabel("What should your AI tools know?").fill("Prefers Rust for backend services.");
+    await app.getByLabel("What your AI tools should know").fill("Prefers Rust for backend services.");
     await app.getByRole("button", { name: "Save changes" }).click();
     await app.getByText("Prefers Rust for backend services.").click();
-    await app.getByText("History", { exact: true }).click();
-    await expect(app.getByText("Prefers Go for backend services.")).toBeVisible();
+    await app.getByRole("dialog").getByText("More", { exact: true }).click();
+    await expect(app.getByRole("dialog").getByText("Prefers Go for backend services.")).toBeVisible();
   });
 });
 
 test.describe("bulk and space focus", () => {
   test("select several items and file them under a project", async ({ app, world }) => {
     await nav(app, "Context");
-    await app.getByRole("button", { name: "Select" }).click();
+    await app.getByRole("button", { name: "More" }).click();
+    await app.getByRole("button", { name: "Select several" }).click();
     await app.getByLabel("Select: Prefers Go for backend services.").check();
     await app.getByLabel("Select: Vegetarian; doesn't eat fish either.").check();
     const bar = app.getByRole("region", { name: "Selected memories" });
@@ -107,62 +99,66 @@ test.describe("bulk and space focus", () => {
     expect((world.cf.store.get(world.ids.veg) as { about: string[] }).about).toContain(world.ids.apollo);
   });
 
-  test("moves an AI tool asked for wait in Review as one group; keep what should stay", async ({ app, world }) => {
+  test("moves an AI tool asked for wait as one question; keep what should stay", async ({ app, world }) => {
     const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
     await world.cf.callTool(conn, "remember", { bulk: [{ select: { ids: [world.ids.go, world.ids.veg] }, move_to: "novapay" }] });
-    await app.reload();
-    await expect(app.getByText("1 rule and 2 moves are waiting for you.")).toBeVisible();
-    await nav(app, "Review");
-    await expect(app.getByText("Move 2 memories to novapay")).toBeVisible();
+    await visit(app, "review");
+    await expect(app.getByText("An AI tool wants to move 2 memories to novapay.")).toBeVisible();
+    await expect(app.getByText("Rob Diaz will see them.")).toBeVisible();
     await app.getByRole("checkbox", { name: "Vegetarian; doesn't eat fish either." }).uncheck();
     await app.getByRole("button", { name: "Move 1" }).click();
-    await expect(app.getByText("Moved 1. Kept 1 where it was.")).toBeVisible();
+    await expect(app.getByText("Moved 1 to novapay.")).toBeVisible();
     const spaceOf = (id: string) => world.cf.store.get(id)!.space;
     expect(spaceOf(world.ids.go)).not.toBe(spaceOf(world.ids.veg));
     expect(world.cf.store.pendingMoves()).toHaveLength(0);
   });
 
-  test("Home shows the brief for one space", async ({ app }) => {
-    await app.getByLabel("Brief for").selectOption("novapay");
+  test("Home shows what tools read about one space", async ({ app }) => {
+    await app.getByLabel("About:").selectOption("novapay");
     await expect(app.getByRole("heading", { name: "What your AI tools read about novapay" })).toBeVisible();
-    await expect(app.getByText(/Focus: novapay/)).toBeVisible();
     await expect(app.getByText(/Deploys go out Tuesdays and Thursdays only/)).toBeVisible();
     await expect(app).toHaveURL(/focus=space%3Anovapay/);
   });
 });
 
-test.describe("review", () => {
-  test("confirm a rule; it reaches the brief", async ({ app }) => {
-    await nav(app, "Review");
-    await app.getByRole("button", { name: "Confirm rule" }).click();
-    await expect(app.getByText("Confirmed.")).toBeVisible();
+test.describe("needs you", () => {
+  test("accept a rule; Undo makes it wait again", async ({ app, world }) => {
+    await visit(app, "review");
+    const state = () => (world.cf.store.get(world.ids.rule) as { state: string }).state;
+    await app.getByRole("button", { name: "Accept", exact: true }).click();
+    await expect(app.getByText("Accepted. Your AI tools follow it from their next conversation.")).toBeVisible();
     await expect(app.getByText("Always answer in British English.")).toHaveCount(0);
+    expect(state()).toBe("confirmed");
+    await app.getByRole("button", { name: "Undo" }).click();
+    await expect(app.getByText("It waits for you again.")).toBeVisible();
+    await expect(app.getByText("Always answer in British English.")).toBeVisible();
+    expect(state()).toBe("proposed");
   });
 
   test("keep a proposed rule as a preference", async ({ app, world }) => {
-    await nav(app, "Review");
-    await app.getByRole("button", { name: "Keep as a preference" }).click();
+    await visit(app, "review");
+    await app.getByRole("button", { name: "Keep as a preference instead" }).click();
     await expect(app.getByText(/Kept as a preference/)).toBeVisible();
     const prefs = world.cf.store.memories(world.cf.store.spaces().map((s) => s.id)).filter((m) => m.kind === "preference" && /British/.test(m.text) && !m.valid_to);
     expect(prefs).toHaveLength(1);
   });
 
-  test("proposals from a document: the passage beside each, edit and confirm, reject, nothing comes back", async ({ app, world }) => {
+  test("proposals from a document: the passage under each, edit and accept, dismiss, nothing comes back", async ({ app, world }) => {
     const doc = world.cf.knowledge.documents(world.cf.store.spaces().map((s) => s.id))[0];
     const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "novapay", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
     const draft = (text: string, chunk: string) => ({ kind: "fact", text, space: "novapay", about: ["me"], source: { kind: "document", id: doc.id, chunk } });
     await world.cf.callTool(conn, "remember", { memories: [draft("Releases need a green checklist.", "c1"), draft("Rollbacks redeploy the previous image tag.", "c2")] });
-    await nav(app, "Review");
-    const group = app.getByRole("article", { name: "From Deployment runbook" });
+    await visit(app, "review");
+    const group = app.getByRole("article", { name: "Deployment runbook" });
     await expect(group.getByText("Releases need a green checklist.")).toBeVisible();
     await expect(group.getByText(/once the release checklist is green/)).toBeVisible();
     await group.getByRole("listitem").filter({ hasText: "Releases need a green checklist." }).getByRole("button", { name: "Edit" }).click();
-    await group.getByLabel("What to remember").fill("Releases go out once the release checklist is green.");
-    await group.getByRole("button", { name: "Save and confirm" }).click();
-    await expect(app.getByText(/^Confirmed\./)).toBeVisible();
-    await group.getByRole("listitem").filter({ hasText: "Rollbacks redeploy" }).getByRole("button", { name: "Reject" }).click();
-    await expect(app.getByText(/won't be drafted from this document again/)).toBeVisible();
-    await expect(app.getByRole("article", { name: "From Deployment runbook" })).toHaveCount(0);
+    await group.getByLabel("What your AI tools should know").fill("Releases go out once the release checklist is green.");
+    await group.getByRole("button", { name: "Save and accept" }).click();
+    await expect(app.getByText(/^Accepted\./)).toBeVisible();
+    await group.getByRole("listitem").filter({ hasText: "Rollbacks redeploy" }).getByRole("button", { name: "Dismiss" }).click();
+    await expect(app.getByText(/This document won't suggest it again/)).toBeVisible();
+    await expect(app.getByRole("article", { name: "Deployment runbook" })).toHaveCount(0);
     const mems = world.cf.store.memories(world.cf.store.spaces().map((s) => s.id));
     expect(mems.find((m) => m.text === "Releases go out once the release checklist is green.")?.state).toBe("confirmed");
     const again = await world.cf.callTool(conn, "remember", { memories: [draft("Rollbacks redeploy the previous image tag.", "c2")] });
@@ -178,62 +174,67 @@ test.describe("review", () => {
     world.cf.confirm("sarah", id);
     await world.cf.knowledge.sync(doc.source.id, [{ item_id: "runbooks/deploy.md", title: "Deployment runbook", mime: "text/markdown",
       text: "# Deployment runbook\n\n## Releases\n\nDeploys go out on Tuesdays and Thursdays, once the release checklist is green.\n\n## Rollback\n\nTo roll back, run the rollback job and tell the on-call channel.\n" }], { by: "sarah" });
-    await nav(app, "Review");
-    const section = app.getByRole("region", { name: "Source changed" });
+    await visit(app, "review");
+    await app.getByText(/^Tidy up/).click();
+    const section = app.getByRole("listitem").filter({ hasText: "The document behind this changed" });
     await expect(section.getByText("Rollbacks redeploy the previous image tag.")).toBeVisible();
     await expect(section.getByText(/run the rollback job/)).toBeVisible();
-    await section.getByRole("link", { name: /Open the passage/ }).click();
+    await section.getByRole("link", { name: "Deployment runbook" }).click();
     await expect(app.getByRole("dialog").getByText(/run the rollback job/)).toBeVisible();
     await app.goBack();
-    await app.getByRole("region", { name: "Source changed" }).getByRole("button", { name: "Still true" }).click();
-    await expect(app.getByText(/now cites the passage as it is/)).toBeVisible();
-    await expect(app.getByRole("region", { name: "Source changed" })).toHaveCount(0);
+    await app.getByText(/^Tidy up/).click();
+    await section.getByRole("button", { name: "Keep it" }).click();
+    await expect(app.getByText("Kept.", { exact: true })).toBeVisible();
+    await expect(section).toHaveCount(0);
   });
 
-  test("reject a rule asks first", async ({ app }) => {
-    await nav(app, "Review");
-    await app.getByRole("button", { name: "Reject…" }).click();
-    await app.getByRole("alertdialog").getByRole("button", { name: "Reject rule" }).click();
-    await expect(app.getByText("Rejected and deleted.")).toBeVisible();
+  test("dismissing a rule asks first", async ({ app }) => {
+    await visit(app, "review");
+    await app.getByRole("button", { name: "Dismiss" }).click();
+    await app.getByRole("alertdialog").getByRole("button", { name: "Delete it" }).click();
+    await expect(app.getByText("Dismissed.")).toBeVisible();
   });
 
   test("merge duplicate organisations and keep one of two near-duplicate memories", async ({ app }) => {
-    await nav(app, "Review");
-    await app.getByRole("button", { name: /^Merge into/ }).click();
-    await expect(app.getByText(/^Merged/).first()).toBeVisible();
-    await app.getByRole("button", { name: "Keep the newer one" }).click();
-    await expect(app.getByText(/Kept the newer one/)).toBeVisible();
+    await visit(app, "review");
+    await app.getByText("Tidy up (2)").click();
+    await app.getByRole("button", { name: "Keep this one: AATS" }).click();
+    await expect(app.getByText("Asociatia Artistilor Tineri in Strainatate is part of AATS now.")).toBeVisible();
+    await app.getByRole("button", { name: /^Keep this one: Gift idea/ }).click();
+    await expect(app.getByText("Kept that one. The other one ended.")).toBeVisible();
+    await expect(app.getByText(/^Tidy up/)).toHaveCount(0);
   });
 
   test("merging a private name into a shared one shows both spaces and keeps the private name to yourself", async ({ app, world }) => {
     const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
     await world.cf.callTool(conn, "remember", { entities: [{ type: "organization", label: "Globex", space: "novapay", distinct: true }] });
     await world.cf.callTool(conn, "remember", { entities: [{ type: "organization", label: "Globex Corp", space: "~", distinct: true, aliases: ["Project Kite"] }] });
-    await nav(app, "Review");
+    await visit(app, "review");
+    await app.getByText(/^Tidy up/).click();
     const row = app.getByRole("listitem").filter({ hasText: "Globex Corp" });
-    await expect(row).toContainText("In novapay");
-    await expect(row).toContainText("Only you");
-    await expect(row.getByRole("button", { name: /instead$/ })).toHaveCount(0);
-    await expect(row.getByLabel(/Also show its names and description to everyone in novapay/)).not.toBeChecked();
-    await row.getByRole("button", { name: "Merge into Globex" }).click();
-    await expect(app.getByText(/^Merged "/).first()).toBeVisible();
+    await expect(row).toContainText("in novapay");
+    await expect(row.getByRole("button", { name: /^Keep this one/ })).toHaveCount(1);
+    await expect(row.getByLabel(/Also show the names and description of the second one to everyone in novapay/)).not.toBeChecked();
+    await row.getByRole("button", { name: "Keep this one: Globex" }).click();
+    await expect(app.getByText("Globex Corp is part of Globex now.")).toBeVisible();
     const kept = world.cf.store.entities(world.cf.store.spaces().map((s) => s.id)).filter((e) => e.label.startsWith("Globex") && !e.valid_to);
     expect(kept.map((e) => [e.label, e.aliases])).toEqual([["Globex", []]]);
   });
 });
 
-test.describe("map and timeline", () => {
+test.describe("map and history", () => {
   test("the map draws in groups and in connections", async ({ app }) => {
-    await nav(app, "Map");
+    await visit(app, "map");
     await app.getByRole("button", { name: "Groups", exact: true }).click();
     await expect(app.locator("canvas").first()).toBeVisible();
-    await app.getByRole("button", { name: "Connections", exact: true }).click();
+    await app.getByRole("button", { name: "Links", exact: true }).click();
     await expect(app.locator("canvas").first()).toBeVisible();
     await expect(app.getByLabel("Group by")).toHaveCount(0);           // grouping only applies to Groups and List
   });
 
-  test("the list groups by type, sorts by what's attached, searches and opens details", async ({ app }) => {
-    await nav(app, "Map");
+  test("the list groups by type, sorts by what's attached, searches and opens details", async ({ app, world }) => {
+    await world.cf.callTool({ user: "sarah", granted: ["novapay"], default_write_space: "novapay", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" }, "remember", { entities: [{ type: "tool", label: "Pager" }] });
+    await visit(app, "map");
     await app.getByRole("button", { name: "List", exact: true }).click();
     const people = app.getByRole("region", { name: "People" });
     await expect(people.getByRole("button")).toHaveText([/Mihai.*2 memories/, /Ana Popescu.*1 memory/]);   // most memories first
@@ -244,12 +245,12 @@ test.describe("map and timeline", () => {
     await expect(app.getByText("Ana works as a pediatric nurse in Gdańsk.")).toBeVisible();
     await app.getByLabel("Group by").selectOption("space");
     await app.getByPlaceholder("Find a person or project").fill("");
-    await expect(app.getByRole("region", { name: "Only you" })).toBeVisible();
+    await expect(app.getByRole("region", { name: "Personal" })).toBeVisible();
   });
 
-  test("the timeline shows changes and ended items", async ({ app }) => {
+  test("History shows changes and ended items", async ({ app }) => {
     await app.goto(app.url().replace(/\/app\/.*$/, "/app/timeline"));
-    await expect(app.getByRole("heading", { name: "Timeline" })).toBeVisible();
+    await expect(app.getByRole("heading", { name: "History" })).toBeVisible();
     await expect(app.getByText("Worked at Northwind Telecom before NovaPay.").first()).toBeVisible();
     await expect(app.getByText("Ended", { exact: true }).first()).toBeVisible();
   });
@@ -257,7 +258,7 @@ test.describe("map and timeline", () => {
 
 test.describe("chats", () => {
   test("open a session, see the resume command, write a handoff, delete, find the computers", async ({ app }) => {
-    await nav(app, "Chats");
+    await visit(app, "chats");
     await app.getByRole("button", { name: /Fix the login bug in auth.ts/ }).click();
     const sheet = app.getByRole("dialog");
     await expect(sheet.getByLabel("Command").first()).toHaveValue("claude --resume 11111111-2222-3333-4444-555555555555");
@@ -265,7 +266,7 @@ test.describe("chats", () => {
     await sheet.getByRole("button", { name: "Write a handoff" }).click();
     await expect(sheet.getByLabel("Handoff")).toHaveValue(/## Goal/);
     await expect(sheet.getByText(/Secrets/)).toBeVisible();
-    await sheet.getByRole("button", { name: "Delete from the library…" }).click();
+    await sheet.getByRole("button", { name: "Delete chat" }).click();
     await app.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
     await expect(app.getByText(/Deleted, with its transcript/)).toBeVisible();
     // Computers are set up in one place, with the AI tools.
@@ -328,7 +329,7 @@ test.describe("knowledge", () => {
     await page.goto(`${world.base}/app/knowledge?space=novapay`);
     await expect(page.getByText("Deployment runbook")).toBeVisible();
     await expect(page.getByRole("button", { name: "Add files" })).toHaveCount(0);
-    await expect(page.getByText("you can read this space but not add to it")).toBeVisible();
+    await expect(page.getByText("you can read them, not add any")).toBeVisible();
   });
 });
 

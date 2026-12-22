@@ -1,5 +1,5 @@
-// Shared skills in the web app: a skill an AI tool proposed shows in Review, its diff puts permission changes and
-// warnings first, and confirming it shares it. Also accessibility and fit on every device.
+// Shared skills in the web app: a skill an AI tool proposed shows under Needs you, its diff puts permission changes and
+// warnings first, and accepting it shares it. Also accessibility and fit on every device.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "./fixtures";
 
@@ -7,15 +7,15 @@ const agent = { user: "sarah", granted: ["~", "novapay"], default_write_space: "
 const md = (body: string, extra = "") => `---\nname: release-checklist\ndescription: Steps to cut and verify a release. Use before tagging.\n${extra}---\n\n# Release checklist\n\n${body}`;
 
 test.describe("skills", () => {
-  test("review a proposed skill, then a new version with its diff, and confirm both", async ({ app, world }) => {
+  test("review a proposed skill, then a new version with its diff, and accept both", async ({ app, world }) => {
     const r = await world.cf.callTool(agent, "save_skill", { space: "novapay", files: [{ path: "SKILL.md", text: md("1. Run the tests.\n2. Tag the release.\n") }] });
     const id = (r.structuredContent as { skill: { id: string } }).skill.id;
     await app.goto(`${world.base}/app/review`);
-    await expect(app.getByRole("heading", { name: "Skills waiting for you" })).toBeVisible();
-    await app.getByRole("link", { name: "Review changes" }).click();
-    await expect(app.getByRole("heading", { name: /Review release-checklist v1/ })).toBeVisible();
+    await expect(app.getByRole("heading", { name: "Skills" })).toBeVisible();
+    await app.getByRole("link", { name: "See changes" }).click();
+    await expect(app.getByRole("heading", { name: /Changes in release-checklist v1/ })).toBeVisible();
     await expect(app.getByText("A new skill: everything is new.")).toBeVisible();
-    await app.getByRole("button", { name: "Confirm v1" }).click();
+    await app.getByRole("button", { name: "Accept" }).click();
     await expect(app.getByRole("heading", { name: "Version 1, as shared" })).toBeVisible();
 
     await world.cf.callTool(agent, "save_skill", { space: "novapay", note: "Check staging first",
@@ -31,7 +31,7 @@ test.describe("skills", () => {
     expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
     const overflow = await app.evaluate(() => document.scrollingElement!.scrollWidth - window.innerWidth);
     expect(overflow, "horizontal scroll").toBeLessThanOrEqual(0);
-    await app.getByRole("button", { name: "Confirm v2" }).click();
+    await app.getByRole("button", { name: "Accept" }).click();
     await expect(app.getByRole("heading", { name: "Version 2, as shared" })).toBeVisible();
     await app.getByRole("tab", { name: "scripts/check.sh (script)" }).click();
     await expect(app.getByText("git status --short")).toBeVisible();

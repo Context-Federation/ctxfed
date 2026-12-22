@@ -75,10 +75,11 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
 
         <section aria-labelledby="brief-h" className="mt-10">
           <h2 id="brief-h" className="text-[17px] font-semibold">{space ? `What your AI tools read about ${spaceName(space)}` : "What your AI tools read first"}</h2>
-          {sharing(me) ? <label className="mt-2 flex items-center gap-2 text-sm text-graphite">About:
+          {sharing(me) ? <div className="mt-2 flex items-center gap-4 text-sm"><label className="flex min-w-0 items-center gap-2 text-graphite">About:
             <select value={space} onChange={(e) => { const next = new URLSearchParams(params); if (e.target.value) next.set("focus", `space:${e.target.value}`); else next.delete("focus"); setParams(next, { replace: true }); }}
               className="min-h-11 min-w-0 max-w-full truncate rounded-md border border-rule bg-sheet px-3 py-1 text-ink lg:min-h-9">
-              <option value="">Everything</option>{me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label> : null}
+              <option value="">Everything</option>{me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label>
+            {space && !space.startsWith("~") ? <Link to={`/spaces/${space}`} className="inline-flex min-h-11 shrink-0 items-center text-iris underline">Open this space</Link> : null}</div> : null}
           {failed ? <div className="mt-3"><LoadError message={failed} retry={() => void load()} /></div>
             : !brief ? <div aria-busy className="mt-4 space-y-3">{[80, 95, 60, 88].map((x) => <div key={x} className="h-5 rounded bg-sheet" style={{ width: `${x}%` }} />)}</div>
             : <Lines brief={brief} spaces={sharing(me)} onOpen={(id) => void edit(id)} />}

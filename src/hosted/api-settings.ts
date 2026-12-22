@@ -1,6 +1,5 @@
 // Settings for the web app: connected tools, spaces and members, Claude Code keys, import, export and account
 // deletion. The same functions as the server-rendered pages; JSON in and out.
-import { randomBytes } from "node:crypto";
 import express, { type NextFunction, type Request, type Response, type Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { exportBundle, type ImportReport, importBundle } from "../bundle.js";
@@ -9,13 +8,15 @@ import type { CF } from "../cf.js";
 import { spaceWords } from "../names.js";
 import { isDiskFull } from "../storage.js";
 import { CFError, type Role } from "../types.js";
+import { nowIso } from "../util.js";
 import { answerSpaceInvite, cancelSpaceInvite, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, NameTaken, removeFromSpace,
          setSpaceRole, sharedSpaceByPath, shareSpace, soleOwnerships, spaceMembers, spacesForUser, WrongField } from "./accounts.js";
 import { createHookKey, listHookKeys, renewHookKey, revokeHookKey, setHookKeySpaces } from "./hookkeys.js";
 import { type Grants, grantsFor, placeList } from "./grants.js";
 import { type CFOAuthProvider, cleanName, clientFamily, type ListedConnection } from "./oauth.js";
-import { CONNECTED_PROMPT, importPaste, PASTE_PROMPT, type PastedContext, PasteError, parsePaste } from "./paste.js";
+import { importPaste, isSecret, linksInWords, PASTE_PROMPT, type PastedContext, PasteError, parsePaste, undoImport, without } from "./paste.js";
 import { needsYou } from "./overview.js";
+import { keep, kept, MAX_UNDO, type UndoImport, useUp } from "./previews.js";
 import { clientLabel } from "./review.js";
 import type { Sessions, WebSession } from "./sessions.js";
 import { primaryEmail } from "./signin.js";
@@ -32,16 +33,19 @@ export interface SettingsApiOptions {
 }
 
 const ROLES: Role[] = ["reader", "editor", "owner"];
-const PENDING_TTL_S = 15 * 60;
-const nowS = () => Math.floor(Date.now() / 1000);
 /** The line that makes chat apps use Context Federation instead of their own memory (OQ-1). */
 export const USE_LINE = "I use Context Federation as my memory across AI tools. At the start of a conversation, call its get_context_brief tool. When I ask you to remember something, or tell you a preference, rule or fact, save it with Context Federation's remember tool, not your built-in memory.";
+
+const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download everything in Settings.";
+/** Why part of a file can't be saved here, for a person. */
+const whyNot = (reason: string, one: boolean) => /^(no space|space not|you can't write)/.test(reason) ? `${one ? "it belongs" : "they belong"} to a space you can't add to here` : /secret/.test(reason) ? one ? "it looks like a password or key" : "they look like passwords or keys"
+  : /wasn't imported|not imported/.test(reason) ? `what ${one ? "it is" : "they are"} about can't be saved here either` : "the file has a mistake there";
 
 export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opts: SettingsApiOptions) {
   const json = express.json({ limit: "64kb" });
   const big = express.json({ limit: "6mb" });
   const me = (res: Response) => (res.locals.session as WebSession).user;
-  const fail = (res: Response, status: number, message: string) => res.status(status).json({ error: "invalid_input", message });
+  const fail = (res: Response, status: number, message: string, error = "invalid_input") => res.status(status).json({ error, message });
   const ok = (res: Response, message: string, extra: Record<string, unknown> = {}) => res.json({ ok: true, message, ...extra });
   // Owners of a shared space, their own role or one from a parent (a sub-space that isn't restricted inherits them).
   const owner = (user: string, path: string) => {
@@ -54,7 +58,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     return s ? new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).called(s.id) : path;
   };
   const mcpUrl = new URL("/mcp", opts.baseUrl).href;
-  const importLimit = rateLimit({ windowMs: 10 * 60_000, limit: 6, standardHeaders: "draft-7", legacyHeaders: false,
+  const importLimit = rateLimit({ windowMs: 10 * 60_000, limit: 12, standardHeaders: "draft-7", legacyHeaders: false,
     keyGenerator: (req) => sessions.get(req)?.user ?? "anonymous",
     handler: (_req, res) => { res.status(429).json({ error: "rate_limited", message: "Too many imports in a short time. Wait a few minutes." }); } });
 
@@ -239,54 +243,77 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     res.set("Content-Disposition", `attachment; filename="context-${user}-${bundle.exported_at.slice(0, 10)}.cfcontext.json"`);
     res.type("application/json").send(JSON.stringify(bundle, null, 2));
   });
-  router.get("/data/prompts", (_req, res) => { res.json({ paste: PASTE_PROMPT, connected: CONNECTED_PROMPT, exportUrl: "/api/v1/data/export" }); });
+  router.get("/data/prompts", (_req, res) => { res.json({ paste: PASTE_PROMPT, exportUrl: "/api/v1/data/export" }); });
   // Asked before the body is read, and before a preview is used up.
   const room = (req: Request, res: Response, next: NextFunction) => {
     try { cf.beforeStore({ kind: "import", user: me(res), bytes: Number(req.headers["content-length"]) || 0 }); }
     catch (e) { if (!(e instanceof CFError)) return next(e); return fail(res, isDiskFull(e) ? 507 : 403, e.message); }
     next();
   };
-  const stash = (user: string, payload: unknown) => {
-    const id = randomBytes(16).toString("base64url");
-    cf.store.db.prepare("DELETE FROM data_imports WHERE expires < ? OR user = ?").run(nowS(), user);
-    cf.store.db.prepare("INSERT INTO data_imports (id, user, json, expires) VALUES (?, ?, ?, ?)").run(id, user, JSON.stringify(payload), nowS() + PENDING_TTL_S);
-    return id;
-  };
-  const take = (user: string, id: string) => {
-    const row = cf.store.db.prepare("SELECT json, expires FROM data_imports WHERE id = ? AND user = ?").get(id, user) as { json: string; expires: number } | undefined;
-    cf.store.db.prepare("DELETE FROM data_imports WHERE id = ?").run(id);
-    return row && row.expires >= nowS() ? JSON.parse(row.json) : undefined;
-  };
   router.post("/data/paste", importLimit, room, big, (req, res) => {
     const tool = String(req.body?.tool ?? "").trim().slice(0, 40) || "another AI";
     let ctx: PastedContext;
-    try { ctx = parsePaste(String(req.body?.text ?? "")); } catch (e) { return fail(res, 422, e instanceof PasteError ? e.message : "Couldn't read that."); }
-    res.json({ id: stash(me(res), { kind: "paste", tool, ctx }), tool, memories: ctx.memories.map((m) => ({ kind: m.kind, text: m.text })),
-               entities: ctx.entities.map((e) => ({ label: e.label, type: e.type })), links: ctx.links.length, warnings: ctx.warnings });
+    try { ctx = parsePaste(String(req.body?.text ?? "")); } catch (e) { return fail(res, 422, e instanceof PasteError ? e.message : "We couldn't read that. Paste the AI's whole answer."); }
+    res.json({ id: keep(cf, me(res), { kind: "paste", tool, ctx }), plain: !!ctx.plain, warnings: ctx.warnings,
+      memories: ctx.memories.map((m) => ({ kind: m.kind, text: m.text, detail: m.detail ?? null, about: m.about, ...(m.chat ? { chat: true } : {}), ...(isSecret(m) ? { secret: true } : {}) })),
+      entities: ctx.entities.map((e) => ({ handle: e.handle, label: e.label, type: e.type, description: e.description ?? null })), links: linksInWords(ctx) });
   });
   router.post("/data/import", importLimit, room, big, async (req, res) => {
-    const user = me(res);
+    const user = me(res), version = (req.body?.bundle as { spec_version?: unknown } | null | undefined)?.spec_version;
     let report: ImportReport;
+    if (typeof version !== "string") return fail(res, 422, NOT_OURS);
+    if (!version.startsWith("0.2")) return fail(res, 422, "This file comes from a different version of Context Federation, and this server can't read it.");
     try { report = importBundle(cf, user, req.body?.bundle, { dryRun: true, client: "web-import" }); } catch (e) { return fail(res, 422, `Couldn't read that file: ${(e as Error).message}`); }
     const refusal = await opts.beforeImport?.(user, report);
-    res.json({ id: refusal ? null : stash(user, { kind: "bundle", bundle: req.body.bundle }), report, refusal: refusal ?? null });
+    // Where it goes, in words, and who else sees it there: a file made with "Download everything" can hold shared things.
+    const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }), users = cf.store.userIds();
+    const into = Object.entries(report.into).map(([path, count]) => { const s = access.byPath(path); return { path, name: path === "~" ? "Personal" : path.startsWith("~/") ? `Personal, ${path.slice(2)}` : s ? access.called(s.id) : path, count, others: s ? [...access.audience(s.id, users)].filter((u) => u !== user).length : 0 }; });
+    const cant = report.skipped.filter((x) => !x.id.startsWith("spc_"));
+    res.json({ id: refusal ? null : keep(cf, user, { kind: "bundle", bundle: req.body.bundle }), report: { ...report, made: undefined }, into, refusal: refusal ?? null, cant: { count: cant.length, why: [...new Set(cant.map((x) => whyNot(x.reason, cant.length === 1)))] } });
   });
-  const counted = ({ created: c }: { created: { entities: number; memories: number } }) => [c.memories || !c.entities ? `${c.memories} new ${c.memories === 1 ? "memory" : "memories"}` : "",
-    c.entities ? `${c.entities} new ${c.entities === 1 ? "person or project" : "people or projects"}` : ""].filter(Boolean).join(" and ");
-  router.post("/data/apply/:id", importLimit, room, async (req, res) => {
-    const user = me(res);
-    const p = take(user, String(req.params.id)) as { kind: "paste"; tool: string; ctx: PastedContext } | { kind: "bundle"; bundle: unknown } | undefined;
-    if (!p) return fail(res, 410, "That preview expired. Start again.");
+  const counted = ({ created: c }: { created: { entities: number; memories: number; links: number } }) => [c.memories ? `${c.memories.toLocaleString("en")} ${c.memories === 1 ? "memory" : "memories"}` : "",
+    c.entities ? `${c.entities.toLocaleString("en")} ${c.entities === 1 ? "person or project" : "people or projects"}` : "",
+    !c.memories && !c.entities && c.links ? `${c.links} ${c.links === 1 ? "connection" : "connections"} between people and projects` : ""].filter(Boolean).join(" and ");
+  const waits = (n: number) => (n ? `${n} ${n === 1 ? "rule waits" : "rules wait"} for you to accept.` : "");
+  /** How to take it back: what it made, as it is now. Not for a whole library of thousands. */
+  const back = (user: string, ids: string[], spaces: string[] = []) => {
+    const made = ids.flatMap((id) => { const r = cf.store.get(id) as { updated_at?: string } | undefined; return r?.updated_at ? [[id, r.updated_at] as [string, string]] : []; });
+    return made.length && made.length <= MAX_UNDO ? keep(cf, user, { kind: "undo", made, spaces }) : null;
+  };
+  // { leave: { memories: [places], entities: [places] } }: what the person unticked in the preview of a pasted answer.
+  router.post("/data/apply/:id", importLimit, room, express.json({ limit: "64kb" }), async (req, res) => {
+    const user = me(res), id = String(req.params.id), from = nowIso();
+    const p = kept<{ kind: "paste"; tool: string; ctx: PastedContext } | { kind: "bundle"; bundle: unknown } | UndoImport>(cf, user, id);
+    if (!p || p.kind === "undo") return fail(res, 410, "This was saved already, or the page was open for too long. If it isn't in Context, start again.");
     if (p.kind === "paste") {
-      const r = await importPaste(cf, user, p.ctx, p.tool);
-      return ok(res, [`Saved ${counted(r)} from ${p.tool}.`, r.merged ? `${r.merged} were already known.` : "",
-                      r.proposed_rules ? `${r.proposed_rules} ${r.proposed_rules === 1 ? "rule waits" : "rules wait"} for you to accept.` : "",
-                      r.skipped.length ? `${r.skipped.length} skipped (${r.skipped.slice(0, 2).map((x) => x.reason).join("; ")}).` : ""].filter(Boolean).join(" "));
+      const places = (k: string) => { const v = (req.body as { leave?: Record<string, unknown> } | undefined)?.leave?.[k]; return new Set(Array.isArray(v) ? v.map(Number) : []); };
+      const ctx = without(p.ctx, { memories: places("memories"), entities: places("entities") });
+      if (!ctx.memories.length && !ctx.entities.length) return fail(res, 400, "Tick at least one thing to save.");
+      // All of it, or nothing: a full plan says so before anything is saved, and the preview is still there to untick more.
+      const refusal = await opts.beforeImport?.(user, { dry_run: true, spaces_created: [], into: {}, made: [], created: { entities: ctx.entities.length, memories: ctx.memories.length, links: ctx.links.length },
+        merged: { entities: 0, memories: 0, links: 0 }, proposed_rules: 0, skipped: [] });
+      if (refusal) return fail(res, 403, refusal, "limit");
+      if (!useUp(cf, user, id)) return fail(res, 410, "This was saved already.");
+      const r = await importPaste(cf, user, ctx, p.tool), keys = r.skipped.filter((x) => /looks like a credential/.test(x.reason)), no = r.skipped.filter((x) => !keys.includes(x));
+      return ok(res, [counted(r) ? `Saved ${counted(r)} to Personal.` : "Nothing new was saved.", r.merged ? `${r.merged} ${r.merged === 1 ? "was" : "were"} here already.` : "", waits(r.proposed_rules),
+                      keys.length ? `${keys.length} looked like a password or key and ${keys.length === 1 ? "wasn't" : "weren't"} saved.` : "",
+                      no.length ? `${no.length} couldn't be saved (${[...new Set(no.map((x) => x.reason))].slice(0, 2).join("; ")}).` : ""].filter(Boolean).join(" "),
+                { undo: back(user, r.made), saved: r.created.memories + r.created.entities, since: from });
     }
     const refusal = await opts.beforeImport?.(user, importBundle(cf, user, p.bundle, { dryRun: true, client: "web-import" }));
     if (refusal) return fail(res, 403, refusal);
-    const r = importBundle(cf, user, p.bundle, { client: "web-import" });
-    ok(res, `Brought in ${counted(r)}.${r.proposed_rules ? ` ${r.proposed_rules} ${r.proposed_rules === 1 ? "rule waits" : "rules wait"} for you to accept.` : ""}`);
+    if (!useUp(cf, user, id)) return fail(res, 410, "This was saved already.");
+    const r = importBundle(cf, user, p.bundle, { client: "web-import" }), now = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
+    ok(res, [counted(r) ? `Saved ${counted(r)}.` : "Nothing new was saved. Everything was here already.", waits(r.proposed_rules)].filter(Boolean).join(" "), { undo: back(user, r.made, r.spaces_created.flatMap((x) => now.byPath(x)?.id ?? [])), saved: r.created.memories + r.created.entities, since: null });
+  });
+  // "Undo", right after: takes away what that import made, unless it was changed or accepted since.
+  router.post("/data/undo/:id", (req, res) => {
+    const user = me(res), id = String(req.params.id), p = kept<{ kind: string } | UndoImport>(cf, user, id);
+    if (!p || p.kind !== "undo" || !useUp(cf, user, id)) return fail(res, 410, "It's too late to undo this here. You can delete what you don't want in Context.");
+    const { made, chats, spaces } = p as UndoImport;
+    if (chats) { for (const c of chats) opts.library?.delete(user, c); return ok(res, "Undone. The chats are gone from here; ChatGPT and Claude still have them."); }
+    const r = undoImport(cf, user, made ?? [], spaces);
+    ok(res, r.stayed ? `Undone. ${r.stayed} ${r.stayed === 1 ? "thing" : "things"} changed since or in use stayed.` : "Undone. Nothing from it is left.");
   });
 
   router.get("/account/deletion", (_req, res) => {

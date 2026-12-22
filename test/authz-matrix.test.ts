@@ -170,7 +170,7 @@ const ROWS: Row[] = [
   { method: "PATCH", route: "/connections/:id", what: "one more space", min: "owner", where: ["personal"], make: async () => connected(), body: () => ({ add: "novapay/board" }) },
   { method: "DELETE", route: "/connections/:id", min: "owner", where: ["personal"], make: async () => connected() },
   // Your own account; the limits and flows have their own tests. Signed out and without CSRF must be refused.
-  ...["/claude-code/keys", "/devices", "/sessions/import", "/data/paste", "/data/import", "/data/apply/:id", "/account/delete"].map((route): Row => ({ method: "POST", route, min: "any", url: () => route.replace(":id", "x"), body: () => ({}), skipAllowed: "own data" })),
+  ...["/claude-code/keys", "/devices", "/sessions/import", "/data/paste", "/data/import", "/data/apply/:id", "/data/undo/:id", "/account/delete"].map((route): Row => ({ method: "POST", route, min: "any", url: () => route.replace(":id", "x"), body: () => ({}), skipAllowed: "own data" })),
   // Admins only: for everyone else it doesn't exist.
   { method: "GET", route: "/admin", min: "admin" }, { method: "GET", route: "/admin/health", min: "admin" },
   { method: "POST", route: "/admin/invites", min: "admin", body: () => ({ email: "x@example.com" }) },

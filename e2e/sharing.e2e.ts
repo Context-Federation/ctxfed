@@ -1,14 +1,14 @@
 // Sharing with other people: one screen for a new space, everything in it made or nothing, then the first steps on the
 // space's own page, each with its result left behind.
 import { addUser, createSharedSpace, setPassword } from "../dist/hosted/accounts.js";
-import { expect, PASSWORD, signIn, startWorld, test, type World } from "./fixtures";
+import { copying, expect, PASSWORD, signIn, startWorld, test, type World } from "./fixtures";
 
 const agent = (user: string, granted: string[]) => ({ user, granted, default_write_space: granted[0], elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" });
 const shared = (world: World) => world.cf.store.spaces().filter((s) => s.kind === "shared").map((s) => s.slug).sort();
 const invites = (world: World) => world.cf.store.db.prepare("SELECT email, role FROM space_invites ORDER BY email").all();
 
-test("a name, two addresses and one button: the space is there, and says what to send to whom", async ({ app, world, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test("a name, two addresses and one button: the space is there, and says what to send to whom", async ({ app, world }) => {
+  const copied = await copying(app);
   await app.goto(`${world.base}/app/spaces`);
   await app.getByRole("link", { name: "New space" }).click();
   await expect(app.getByRole("heading", { level: 1 })).toHaveText("Share context with other people");
@@ -27,7 +27,7 @@ test("a name, two addresses and one button: the space is there, and says what to
   await expect(app.getByText("Send this to tom@example.com and ada@example.com")).toBeInViewport();
   await expect(app.getByText("2 invited, none joined yet. We don't send emails.")).toBeVisible();
   await app.getByRole("button", { name: "Copy invitation" }).click();
-  expect(await app.evaluate(() => navigator.clipboard.readText())).toBe(`I've shared Apollo Labs with you on Context Federation. Sign in at ${world.base} with this email address and press Join.`);
+  expect(await copied()).toBe(`I've shared Apollo Labs with you on Context Federation. Sign in at ${world.base} with the email address I invited and press Join.`);
   await expect(app.getByText("Copied. Now paste it in a message to them.", { exact: true }).first()).toBeVisible();
   await expect(app.getByText("Send this to tom@example.com and ada@example.com")).toBeVisible();      // still says to whom
   expect(shared(world)).toEqual(["apollo-labs", "novapay"]);

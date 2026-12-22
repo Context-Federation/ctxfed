@@ -19,7 +19,7 @@ const chip = (on: boolean) => `min-h-11 rounded-full border px-3 py-1 text-[13px
 
 export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const [params, setParams] = useSearchParams();
-  const q = params.get("q") ?? "", kind = params.get("kind") ?? "", space = params.get("space") ?? "", about = params.get("about") ?? "", old = params.get("old") ?? "";
+  const q = params.get("q") ?? "", kind = params.get("kind") ?? "", space = params.get("space") ?? "", about = params.get("about") ?? "", old = params.get("old") ?? "", brought = params.get("brought") ?? "";
   const [data, setData] = useState<{ memories: MemoryItem[]; entities: EntityItem[] } | null>(null);
   const [failed, setFailed] = useState("");
   const { setNotice, say } = useMessages(), navigate = useNavigate();
@@ -35,7 +35,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const [filtering, setFiltering] = useState(false);
   const shares = sharing(me);
 
-  const load = useCallback(() => { api.context({ q, kind, space, about, old }).then((d) => { setData(d); setFailed(""); }, (e: Error) => setFailed(e.message)); }, [q, kind, space, about, old]);
+  const load = useCallback(() => { api.context({ q, kind, space, about, old, brought }).then((d) => { setData(d); setFailed(""); }, (e: Error) => setFailed(e.message)); }, [q, kind, space, about, old, brought]);
   useChanges(() => { load(); onChange(); });
   useEffect(load, [load]);
   useEffect(() => { const t = setTimeout(() => set("q", search.trim()), 250); return () => clearTimeout(t); }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -80,7 +80,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const clear = () => { setSearch(""); setParams(new URLSearchParams(), { replace: true }); };
   // What narrows the list now. Each goes away with one tap; the kinds are always there on a wide screen.
   const filters = [...(kind ? [{ key: "kind", label: KINDS.find((k) => k.id === kind)?.many ?? kind, narrow: true }] : []), ...(space ? [{ key: "space", label: spaceName(space), narrow: false }] : []),
-    ...(old ? [{ key: "old", label: "Needs an update", narrow: false }] : [])];
+    ...(old ? [{ key: "old", label: "Needs an update", narrow: false }] : []), ...(brought ? [{ key: "brought", label: "Just brought in", narrow: false }] : [])];
   const gone = useRef(-1);
   const unfilter = (key: string, i: number) => { gone.current = i; set(key, ""); };
   useEffect(() => {
@@ -91,7 +91,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   }, [filters.length]);
   const any = !!(q || about || filters.length);
   // People and projects nothing is saved about yet: last, and only on the plain list.
-  const bare = !data || kind || old || about ? [] : data.entities.filter((e) => e.type !== "you" && !e.memories);
+  const bare = !data || kind || old || brought || about ? [] : data.entities.filter((e) => e.type !== "you" && !e.memories);
   const more: MenuItem[] = [
     ...(data?.memories.some((m) => m.writable) ? [{ label: "Select several", icon: ListChecks, run: () => setSelecting(true) }] : []),
     { label: "Map", icon: Network, to: "/map" }, { label: "History", icon: History, to: "/timeline" },
@@ -130,7 +130,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
 
       {data && data.memories.length === 0 ? (
         <div className="mt-8 border-y border-rule py-10 text-center">
-          <p className="font-medium">{any ? "Nothing matches." : "Nothing here yet."}</p>
+          <p className="font-medium">{brought && filters.length === 1 ? "Nothing from it is here any more." : any ? "Nothing matches." : "Nothing here yet."}</p>
           <p className="mt-1 text-sm text-graphite">{any ? <button className="min-h-11 text-iris underline" onClick={clear}>Clear the filters</button>
             : <><Link className="text-iris underline" to="/connections">Connect an AI tool</Link>, <Link className="text-iris underline" to="/settings/import">bring in what one already knows</Link>, or add something yourself.</>}</p>
         </div>) : null}
@@ -158,13 +158,13 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                         <input type="checkbox" checked={selected.has(m.id)} disabled={!m.writable} onChange={() => pick([m.id], !selected.has(m.id))}
                           aria-label={`Select: ${m.text}`} className="mt-1 h-5 w-5 accent-[var(--color-iris)]" />
                         <span className="hidden pt-1 sm:block"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
-                        <span><span className="font-serif text-[17px] leading-snug">{m.text}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]"><span className="font-serif text-[17px] leading-snug">{m.text}</span>
                           <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-graphite"><span className="sm:hidden">{kindName(m.kind)}</span>
                             {shares ? <span>{spaceName(m.space)}</span> : null}{!m.writable ? <span>You can read it, not change it</span> : null}</span></span>
                       </label>) : (
                     <button id={`m-${m.id}`} onClick={() => setEditing(m)} className="group grid w-full grid-cols-[1fr_20px] gap-1 px-4 py-4 text-left hover:bg-paper/60 sm:grid-cols-[116px_1fr_20px] sm:gap-4">
                       <span className="pt-1 col-start-1"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
-                      <span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
                         <span className="font-serif text-[17px] leading-snug group-hover:text-iris">{m.text}</span>
                         <span className="mt-1 flex flex-wrap gap-x-3 text-[13px] text-graphite">
                           {m.state === "proposed" ? <span className="font-medium text-k-rule">{m.yours_to_accept ? "Waiting for you" : `Waiting for an owner of ${spaceName(m.space)}`}</span> : null}

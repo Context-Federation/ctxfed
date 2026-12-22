@@ -62,7 +62,11 @@ export function Dock() {
   }, [message, stays, held, dismiss]);
   // Offering a way back is no use if the keyboard can't get there: it goes to the message, which sits outside the page.
   // A panel that closes hands the focus back first.
-  useEffect(() => { if (!message?.action && !message?.focus) return; const t = setTimeout(() => box.current?.focus({ preventScroll: true }), 50); return () => clearTimeout(t); }, [message?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!message?.action && !message?.focus) return; 
+    // Not from someone who went on in that moment: it would close the menu they just opened.
+    const t = setTimeout(() => { stop(); box.current?.focus({ preventScroll: true }); }, 50), stop = () => { clearTimeout(t); for (const e of ["pointerdown", "keydown"]) document.removeEventListener(e, stop, true); };
+    for (const e of ["pointerdown", "keydown"]) document.addEventListener(e, stop, true);
+    return stop; }, [message?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Saved." is about the page it was said on. What was said just now, on the way to this page, stays.
   useEffect(() => { if (message && !message.action && !stays && Date.now() - message.at > 2000) dismiss(); }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // The page leaves this much room at its end, so nothing is ever stuck behind the message.

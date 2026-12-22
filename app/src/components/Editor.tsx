@@ -144,7 +144,7 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
               <Versions history={history} busy={busy} onUse={(v) => { if (changed) { setError("Save your changes first, then choose an earlier version."); return; } void run(() => api.reopen(v.id, v.back!.seen, m.id).catch(async (e: Error) => {
                 await api.history(m.id).then((h) => setHistory(h.versions), () => undefined); throw e; }), (r) => broughtBack(r)); }} />
               <Confirm title="Delete this for good?" action="Delete" onConfirm={() => run(() => api.remove(m.id), "Deleted.")}
-                body={<><p className="font-serif text-[16px] text-ink">"{m.text}"</p><p className="mt-2">It goes from your context and its history. This can't be undone.</p></>}
+                body={<><p className="font-serif text-[16px] text-ink [overflow-wrap:anywhere]">"{m.text}"</p><p className="mt-2">It goes from your context and its history. This can't be undone.</p></>}
                 trigger={<Button type="button" className="text-danger" disabled={busy}>Delete for good</Button>} />
             </div>
           </details></> : null}
@@ -168,7 +168,7 @@ function Versions({ history, busy, onUse }: { history: MemoryVersion[] | null; b
             {v.detail ? <p className="mt-0.5 whitespace-pre-wrap text-sm text-graphite [overflow-wrap:anywhere]">{v.detail}</p> : null}
             <p className="mt-0.5 text-[13px] text-graphite">{v.in_force ? "In force now" : `${v.from}, ${day(v.created_at)}${v.ended_at && day(v.ended_at) !== day(v.created_at) ? ` to ${day(v.ended_at)}` : ""}`}</p>
             {v.same ? <p className="mt-1 text-sm text-graphite"><Already same={v.same} why={v.why} /></p> : null}
-            {!b ? null : b.more.count ? <Confirm title="Share these words?" action={act} onConfirm={() => onUse(v)} body={<><p className="font-serif text-[16px] text-ink">"{v.text}"</p><div className="mt-2"><Means back={b} known={now} /></div></>}
+            {!b ? null : b.more.count ? <Confirm title="Share these words?" action={act} onConfirm={() => onUse(v)} body={<><p className="font-serif text-[16px] text-ink [overflow-wrap:anywhere]">"{v.text}"</p><div className="mt-2"><Means back={b} known={now} /></div></>}
                 trigger={<Button type="button" className="mt-2" aria-describedby={`v-${v.id}`} >{act}</Button>} />
               : <><div className="mt-2 empty:hidden"><Means back={b} known={now} /></div><Button type="button" className="mt-2" aria-describedby={`v-${v.id}`} onClick={() => onUse(v)}>{act}</Button></>}
           </li>); })}</ol></Still>)}</div>);

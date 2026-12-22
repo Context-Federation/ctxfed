@@ -2,7 +2,7 @@
 // space (invite, change what someone can do, cancel, describe, leave, delete) done from there.
 import { addMember, addUser, createSharedSpace, inviteToSpace, setPassword } from "../dist/hosted/accounts.js";
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, PASSWORD, signIn, test, type World } from "./fixtures";
+import { copying, expect, PASSWORD, signIn, test, type World } from "./fixtures";
 
 const agent = (user: string, granted: string[]) => ({ user, granted, default_write_space: granted[0], elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" });
 const id = (world: World, slug: string) => world.cf.store.spaces().find((s) => s.slug === slug)!.id;
@@ -43,8 +43,8 @@ test("shows what AI tools read about the space without leaving the page", async 
   await expect(app.locator("#brief").getByText("Deploys go out Tuesdays and Thursdays only.")).toBeVisible();
 });
 
-test("the owner invites someone, copies the invitation, and cancels it, all on the space's page", async ({ app, world, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test("the owner invites someone, copies the invitation, and cancels it, all on the space's page", async ({ app, world }) => {
+  const copied = await copying(app);
   await app.goto(`${world.base}/app/spaces/novapay`);
   await app.getByRole("button", { name: "Invite", exact: true }).click();
   const sheet = app.getByRole("dialog", { name: "People in novapay" }), email = sheet.getByLabel("Invite someone by email");
@@ -59,7 +59,7 @@ test("the owner invites someone, copies the invitation, and cancels it, all on t
   await expect(row.getByRole("button", { name: "Copy invitation for ana@example.com" })).toBeFocused();
   expect(world.cf.store.db.prepare("SELECT email, role FROM space_invites").all()).toEqual([{ email: "ana@example.com", role: "reader" }]);
   await sheet.getByRole("button", { name: "Copy invitation for ana@example.com" }).click();
-  expect(await app.evaluate(() => navigator.clipboard.readText())).toBe(`I've shared novapay with you on Context Federation. Sign in at ${world.base} with this email address and press Join.`);
+  expect(await copied()).toBe(`I've shared novapay with you on Context Federation. Sign in at ${world.base} with ana@example.com and press Join.`);
   await sheet.getByRole("button", { name: "Cancel the invitation for ana@example.com" }).click();
   await expect(sheet.getByText("The invitation for ana@example.com is cancelled.")).toBeInViewport();
   await expect(sheet.getByText("ana@example.com", { exact: true })).toHaveCount(0);

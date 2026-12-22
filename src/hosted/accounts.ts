@@ -14,7 +14,7 @@ import { grantees, settleGrants } from "./grants.js";
 import { userByVerifiedEmail, verifiedEmails } from "./signin.js";
 
 /** An email address as people write it; not the brackets, quotes or names a mail app copies along, which could never match. */
-const EMAIL = /^[^@\s<>()",;:]+@[^@\s<>()",;:]+\.[^@\s<>()",;:.]+$/;
+export const EMAIL = /^[^@\s<>()",;:]+@[^@\s<>()",;:]+\.[^@\s<>()",;:.]+$/;
 
 /** Lets the person with this (verified) email sign in as `user` with an identity provider. Used once, on first sign-in. */
 export function inviteEmail(cf: CF, user: string, email: string) {
@@ -316,7 +316,10 @@ export function removeFromSpace(cf: CF, by: string, path: string, user: string, 
     removed.push(path);
     for (const m of inner) if (otherOwner(cf, m.space, user)) { cf.store.removeMember(m.space, user); removed.push(before.path(m.space)); }
     if (inner.length) settleGrants(cf, user);
-    for (const p of removed) for (const e of emails) cancelSpaceInvite(cf, p, e);
+    // Also an invitation to a space inside that they were in anyway: nobody saw it, and it would let them back in.
+    const shut = [...before.byId.values()].filter((x) => x.id === s.id || (x.kind === "shared" && before.isDescendantOrSelf(x.id, s.id) && (inside || before.role(user, x.id)) && (before.role(by, x.id) === "owner" || (user === by && before.role(by, x.id))))).map((x) => x.id);
+    const drop = cf.store.db.prepare("DELETE FROM space_invites WHERE email = ? AND space = ?");
+    for (const id of shut) for (const e of emails) drop.run(e, id);
   });
   const after = access();
   const still = [...after.byId.values()].filter((x) => x.kind === "shared" && after.isDescendantOrSelf(x.id, s.id) && after.role(by, x.id) && after.role(user, x.id));

@@ -190,7 +190,40 @@ describe("the data page", () => {
     const preview = await (await upload(sarah, sCsrf)).json() as { id: string; report: { merged: { memories: number } } };
     expect(preview.report.merged.memories).toBeGreaterThan(0);
     const apply = await fetch(`${base}/api/v1/data/apply/${preview.id}`, { method: "POST", headers: { cookie: sarah, "x-csrf-token": sCsrf } });
-    expect(((await apply.json()) as { message: string }).message).toContain("Brought in 0 new memories");
+    expect(((await apply.json()) as { message: string }).message).toBe("Nothing new was saved. Everything was here already.");
+
+    // What goes to a shared space is said before, with who sees it there; Undo takes back what came in.
+    createSharedSpace(cf, { path: "acme", owner: "sarah" }); addMember(cf, "acme", "rob", "editor");
+    await cf.callTool({ user: "sarah", granted: ["~", "acme"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }, "remember", { memories: [{ kind: "fact", text: "Acme closes at five.", space: "acme" }] });
+    const shared = exportBundle(cf, "sarah");
+    for (const m of cf.store.memories([cf.store.spaces().find((s) => s.slug === "acme")!.id])) cf.store.delete(m.id);
+    const post = async (path: string, body?: unknown): Promise<Record<string, any>> => { const r = await fetch(`${base}/api/v1${path}`, { method: "POST", headers: { cookie: sarah, "content-type": "application/json", "x-csrf-token": sCsrf }, body: JSON.stringify(body ?? {}) }); return { status: r.status, ...(await r.json()) as Record<string, any> }; };
+    const seen = await post("/data/import", { bundle: shared });
+    expect(seen.into).toContainEqual({ path: "acme", name: "acme", count: 1, others: 1 });
+    expect(JSON.stringify(seen.report)).not.toContain('"made"');
+    const saved = await post(`/data/apply/${seen.id}`), acme = () => cf.store.memories([cf.store.spaces().find((s) => s.slug === "acme")!.id]).map((m) => m.text);
+    expect(saved).toMatchObject({ status: 200, message: "Saved 1 memory." });
+    expect(acme()).toEqual(["Acme closes at five."]);
+    expect((await post(`/data/undo/${saved.undo}`)).message).toBe("Undone. Nothing from it is left.");
+    expect(acme()).toEqual([]);
+
+    // Files that aren't ours, in words about what to do; what can't be saved here, with the reason.
+    for (const bundle of [{ hello: 1 }, [], null, "x"]) expect(await post("/data/import", { bundle }), JSON.stringify(bundle)).toMatchObject({ status: 422, message: expect.stringContaining("That isn't a Context Federation file.") });
+    expect(await post("/data/import", { bundle: { ...shared, spec_version: "9.0" } })).toMatchObject({ status: 422, message: expect.stringContaining("different version") });
+    const mine = shared.memories.find((m) => m.space !== shared.memories.find((x) => x.text === "Acme closes at five.")!.space)!;
+    const odd = await post("/data/import", { bundle: { ...shared, memories: [{ ...mine, id: "mem_01NEW", text: "Water the fern." }, { ...mine, id: "mem_01KEY", text: "AKIAIOSFODNN7EXAMPLE wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }] } });
+    expect(odd.cant.count).toBe(1); expect(odd.cant.why).toHaveLength(1); expect(odd.cant.why[0]).toMatch(/password|key/);
+    expect(odd.into.map((x: { name: string }) => x.name).join()).toMatch(/^Personal/);
+
+    // A space the file made goes with Undo when nothing else is in it.
+    const personal = shared.spaces.find((x) => x.kind === "personal" && !x.parent) ?? shared.spaces[0], spaces = () => cf.store.spaces().map((x) => x.slug), before = spaces();
+    const extra = { ...personal, id: "spc_01GARDEN", slug: "garden", name: "Garden", parent: personal.id, path: "~/garden" };
+    const made = await post("/data/import", { bundle: { ...shared, spaces: [...shared.spaces, extra], memories: [{ ...mine, id: "mem_01MAFTT9XNAK1GGWV5RXF13FRN", space: extra.id, text: "The fern likes shade." }], entities: [], links: [] } });
+    const put = await post(`/data/apply/${made.id}`);
+    expect(made.into).toEqual([{ path: "~/garden", name: "Personal, garden", count: 1, others: 0 }]);
+    expect(spaces()).toContain("garden");
+    await post(`/data/undo/${put.undo}`);
+    expect(spaces()).toEqual(before);
     server.close();
   });
 

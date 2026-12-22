@@ -1,13 +1,20 @@
 // Connecting an AI tool and saying what it may use, with a real sign-in (OAuth) and real MCP calls. Only this computer is
-// contacted: the "AI tool" is this test, and its address after Allow is one nothing listens on.
+// contacted: the "AI tool" is this test, and its address after Allow is a page of its own.
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { addMember, addUser, createSharedSpace, inviteToSpace, setPassword } from "../dist/hosted/accounts.js";
 import { createHookKey } from "../dist/hosted/hookkeys.js";
 import { expect, PASSWORD, signIn, test } from "./fixtures";
 
-const BACK = "http://127.0.0.1:9/callback", V = "v".repeat(50);
+/** Where the "AI tool" gets its answer: a small page of this test's own, as browsers refuse some closed ports by themselves. */
+const tool = createServer((_req, res) => res.end("Connected."));
+let BACK = "";
+test.beforeAll(async () => { await new Promise<void>((r) => tool.listen(0, "127.0.0.1", r)); BACK = `http://127.0.0.1:${(tool.address() as AddressInfo).port}/callback`; });
+test.afterAll(() => { tool.closeAllConnections(); tool.close(); });
+const V = "v".repeat(50);
 /** The page an AI tool opens in the person's browser. */
 async function opens(page: Page, base: string, name = "Claude") {
   const { client_id } = await (await fetch(`${base}/register`, { method: "POST", headers: { "content-type": "application/json" },

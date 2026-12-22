@@ -2,7 +2,7 @@
 // a rule still waits for the space's owner, and messages are in view wherever you are on the page.
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { expect, PASSWORD, signIn, test, type World } from "./fixtures";
+import { expect, OFFLINE, PASSWORD, signIn, test, type World } from "./fixtures";
 import { addMember, addUser, createSharedSpace, inviteToSpace, setPassword } from "../dist/hosted/accounts.js";
 
 const agent = (user: string, granted: string[]) => ({ user, granted, default_write_space: granted[0], elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" });
@@ -216,7 +216,7 @@ test("Undo without a connection keeps the way back: Try again finishes it", asyn
   await message(app).getByRole("button", { name: "Try again" }).click();
   await expect(message(app)).toContainText("Taken back.");
   expect(spaceOf(world, ids.go)).not.toBe("novapay");
-  expect(errors.filter((e) => !/ERR_INTERNET_DISCONNECTED|access control/.test(e))).toEqual([]);
+  expect(errors.filter((e) => !OFFLINE.test(e) && !/access control/.test(e))).toEqual([]);
   errors.length = 0;
 });
 
@@ -320,6 +320,6 @@ test("no connection: plain words, and Try again brings the page back", async ({ 
   await expect(app.getByText("Lives in Grünerløkka, Oslo.").first()).toBeVisible();
   await expect(app.getByRole("heading", { level: 1, name: "Context" })).toBeFocused();      // the button is gone
   // The browser notes the lost connection itself; nothing else may have gone wrong.
-  expect(errors.filter((e) => !/ERR_INTERNET_DISCONNECTED/.test(e))).toEqual([]);
+  expect(errors.filter((e) => !OFFLINE.test(e))).toEqual([]);
   errors.length = 0;
 });

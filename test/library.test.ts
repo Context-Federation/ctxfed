@@ -149,7 +149,10 @@ describe("store", () => {
     const lib = new Library(cf, { limits: { maxBytes: () => 500 } });
     const d = lib.deviceForKey(lib.createDevice("sarah", "Laptop").key)!;
     const s = readClaudeCode(fx("claude-session.jsonl"))!;
-    expect(lib.sync(d, { sessions: [{ index: s.index, entries: s.entries }] })[0].skipped_reason).toMatch(/limit/);
+    expect(lib.sync(d, { sessions: [{ index: s.index, entries: s.entries }] })[0].skipped_reason).toMatch(/no room for more chats/);
+    // A product can say why, and what to do.
+    const told = new Library(cf, { limits: { maxBytes: () => 500, whenFull: (u) => `Full, ${u}.` } });
+    expect(told.sync(d, { sessions: [{ index: s.index, entries: s.entries }] })[0].skipped_reason).toBe("Full, sarah.");
   });
 
   it("stores entries compressed, counts quota on the real size, and stops at a nearly full disk", () => {
@@ -300,7 +303,13 @@ describe("over HTTP, and the collector end to end", () => {
 
       // Upload a Claude export in the web app, then delete a session.
       const up = await web("/sessions/import", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: readFileSync(fx("claude-conversations.json")) });
-      expect(await up.json()).toMatchObject({ source: "claude", conversations: 1 });
+      const sent = await up.json() as { undo: string; message: string };
+      expect(sent).toMatchObject({ source: "claude", conversations: 1, updated: 1, message: "Saved 1 Claude chat to Personal." });
+      // Undo takes away only what it made, once.
+      const count = () => (cf.store.db.prepare("SELECT COUNT(*) AS n FROM lib_sessions").get() as { n: number }).n, before = count();
+      expect((await web(`/data/undo/${sent.undo}`, { method: "POST" })).status).toBe(200);
+      expect(count()).toBe(before - 1);
+      expect((await web(`/data/undo/${sent.undo}`, { method: "POST" })).status).toBe(410);
       expect((await web(`/sessions/${id}`, { method: "DELETE" })).status).toBe(200);
       expect(existsSync(join(tmp, "archives", `${id}.bin`))).toBe(false);
     } finally { server.close(); }

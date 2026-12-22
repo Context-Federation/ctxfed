@@ -24,6 +24,9 @@ All notable changes to this project are listed here. The format follows
   doesn't fit, the footer says how many and what `max_tokens` to ask for (`omitted.rules`, fixture F32). It names who
   wrote shared information, labels descriptions, decisions and links as information, drops invisible characters, and
   no longer slows down with thousands of memories.
+- Removing somebody takes back every invitation that would let them in again, also one nobody sees because they were in
+  already. `takeOutOfSpaces` finds a person by any of their verified addresses and stays quick with hundreds of spaces.
+- A pasted answer shows its connections in words and leaves out other names for people, so nothing is saved unseen.
 - Removing a member says which spaces inside they still see and can remove them there too (`?inside=1`).
 - An answer in the review decides only what the page listed. The page names everything that accepting ends, the end date
   and who stops seeing what is moved; a move that waits is dropped once its memory has ended or was replaced; and a waiting
@@ -93,6 +96,14 @@ All notable changes to this project are listed here. The format follows
   (`PATCH /api/v1/connections/:id`, and `/claude-code/keys/:id`; spec §4.7.3). Only its signed-in owner can, and it counts
   at once. After creating or joining a space, one tap lets your tools use it.
 - AI tools shows when each tool last read your context, so you can see that it works.
+- **Bring things in** (`/app/settings/import`): what another AI knows about you, old ChatGPT or Claude chats, and a Context
+  Federation file on one page. Any answer can be pasted: one that isn't in the form asked for becomes separate notes, as
+  information and never as rules. Everything is shown before it is saved, can be left out line by line, and has See them and
+  Undo afterwards (`POST /api/v1/data/apply/:id` takes `leave` and returns `undo`; `POST /api/v1/data/undo/:id`). A file
+  that can't be read, or can't be saved in full, says why; choosing is a step the browser's Back and Forward know.
+- For products: `appPlanFor` (a line on the "Plan and people" row in Settings), and `peopleOf`, `inviteToSpaces` and
+  `takeOutOfSpaces` for the people in the spaces somebody owns, by the same rules as a space's own page. The page reads
+  `notice_link` from `GET /plan`, `ends` from `POST /plan/cancel` and the error code `card` when another card may help.
 
 ### Changed
 - **Documents** starts with the list and the search. The space picker is there only with more than one space, adding files is
@@ -100,6 +111,10 @@ All notable changes to this project are listed here. The format follows
   above the list. How to turn sources on is told to the server's admins and nobody else. A search result opens at its passage.
 - Chats starts with its list too.
 - Ending a memory no longer asks twice: it can be undone.
+- Billing and Team are one page, "Plan and people" (`/app/billing`), for products that have plans. What a change costs is
+  shown before the button, and a seat and a space are two choices. `/app/team` leads there.
+- `POST /api/v1/data/paste` answers with a list to choose from, and `GET /api/v1/data/prompts` no longer has `connected`.
+- Importing pasted text or chats never ends a current status.
 - The web app has five entries, the same on a phone and a computer: Home, Context, AI tools, Spaces (once you share one)
   and Settings. The phone's Menu is gone. Map, History, Skills and selecting are under More in Context; Documents and
   Chats are tabs there; Team, Billing, Admin and signing out are in Settings. Every old address keeps working.

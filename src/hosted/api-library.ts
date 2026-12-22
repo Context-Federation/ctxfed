@@ -10,6 +10,7 @@ import { ImportError } from "../library/imports.js";
 import { type Device, Library, LibraryError, MAX_ARCHIVE_BYTES, MAX_SYNC_BYTES } from "../library/store.js";
 import { count } from "../metrics.js";
 import { listHookKeys } from "./hookkeys.js";
+import { keep, MAX_UNDO } from "./previews.js";
 
 const fail = (res: Response, e: unknown) => {
   const status = e instanceof LibraryError ? e.status : e instanceof ImportError ? 400 : 500;
@@ -80,13 +81,18 @@ export function mountLibraryApi(router: Router, cf: CF, lib: Library, me: (res: 
       upload = await receiveUpload(req, MAX_IMPORT_BYTES, Number.isFinite(declared) ? declared : undefined);
       if (!upload.bytes) throw new ImportError("Choose the export file first.");
       const user = me(res), space = q(req, "space") ?? "~";
+      const made: string[] = [], why = new Set<string>();
       let added = 0, skipped = 0;
       const { source, conversations } = await importExportFile(upload.path, (sessions) => {
         const results = lib.importSessions(user, sessions, space);
         added += results.filter((r) => r.accepted > 0).length; skipped += results.filter((r) => r.skipped_reason).length;
+        for (const r of results) { if (r.created && r.id && made.length <= MAX_UNDO) made.push(r.id); if (r.skipped_reason && why.size < 2) why.add(r.skipped_reason); }
       });
       count(cf.store.db, "saving", `session_import_${source}`);
-      res.json({ ok: true, source, conversations, updated: added, skipped, message: `Imported ${conversations} ${source === "chatgpt" ? "ChatGPT" : "Claude"} conversations${skipped ? `; ${skipped} skipped` : ""}.` });
+      res.json({ ok: true, source, conversations, updated: added, skipped, undo: made.length && made.length <= MAX_UNDO ? keep(cf, user, { kind: "undo", chats: made }) : null,
+        message: [!added && skipped ? "No chats were saved." : !added ? "Nothing new." : `Saved ${added.toLocaleString("en")} ${source === "chatgpt" ? "ChatGPT" : "Claude"} ${added === 1 ? "chat" : "chats"} to ${space === "~" ? "Personal" : space}.`,
+          conversations - added - skipped > 0 ? `${(conversations - added - skipped).toLocaleString("en")} were here already.` : "",
+          skipped ? `${skipped.toLocaleString("en")} couldn't be saved. ${[...why].join(" ")}` : ""].filter(Boolean).join(" ") });
     } catch (e) {
       if (!req.complete) res.set("Connection", "close");                 // don't read the rest of a refused upload
       fail(res, e);

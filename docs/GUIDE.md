@@ -75,7 +75,14 @@ one) and Settings.
   the list and the search first; **Add documents** opens a panel, and **Sources** its own page, for the people who can use them.
 - **AI tools** connects tools and says when each last read your context.
 - **Settings** holds the rest: sharing with other people, bringing things in, downloading everything, deleting the
-  account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health).
+  account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health). A product with plans adds "Plan and people".
+- **Bring things in** (`/app/settings/import`) takes three things: what another AI knows about you (copy the question, paste
+  its answer), your old chats (a ChatGPT or Claude export, where chats are kept) and a Context Federation file. You see what
+  would be saved and where, and untick what you don't want; nothing is saved before that. Answers and chats go to Personal.
+  An answer in another form than asked for becomes separate notes, always information and never rules; rules in a sorted
+  answer wait for you to accept them. Who has to do with whom stands under their name; other names for somebody in an answer
+  aren't kept. Passwords and keys are never saved. Undo, for 15 minutes, takes back what was added and not changed since,
+  and spaces a file made that are empty again.
 
 Someone who shares nothing sees no roles, members or space pickers. Addresses from before (`/app/review`,
 `/app/connections#claude-code`, `/app/settings#import`, …) keep working.
@@ -112,7 +119,7 @@ address opens Context filtered to Personal.
 
 - **People**: tap the row to see everyone and what they can do. Owners invite by email there, change what someone can do
   (**Can read**, **Can add and edit**, **Owner**; more when the space around it gives them more), remove people, and copy or cancel a waiting invitation. Nobody else sees
-  email addresses or invitations.
+  email addresses or invitations. Removing somebody also takes back every invitation that would let them in again.
 - **Add**: a memory, documents, or things you already have in Personal (ticked by you, then the Move sheet says who will
   see them). Never suggested: things already waiting to move, you and memories mainly about you, and your family.
 - **More**: the description (owners; AI tools read it when they choose where to save), map, history, a new space inside it,
@@ -171,8 +178,8 @@ you create it, not after. When a name could be mistaken for another space's, the
 (novapay-2). Words the app uses itself (Personal, Only you, Everything) can't be a name. Separate areas inside it (engineering, go-to-market, and leadership for only the people you add) are
 there if you open them, and off. Either all of it is made or nothing is.
 
-The server sends no email: **Copy invitation** gives you the text to send, with the space's name and where to sign in and
-nothing about what is in it. The person signs in with that address and presses Join. While `CF_SIGNUP=off`, a waiting
+The server sends no email: **Copy invitation** gives you the text to send, with the space's name, where to sign in and with
+which address, and nothing about what is in it. The person signs in with that address and presses Join. While `CF_SIGNUP=off`, a waiting
 invitation from an owner also lets that verified address open an account, for 30 days after it was written (`CF_SPACE_INVITES`,
 below). Whom those new people invite in turn counts towards the same owner's number.
 
@@ -239,7 +246,7 @@ ctxfed sessions handoff <ses_id>          # a summary to paste into any other AI
 ```
 
 Secrets are replaced on your computer before anything is sent, and again on the server. ChatGPT and Claude exports
-can be uploaded on the Chats page (in Context, or "Keep your chats" under More). Format: [the session library spec](https://github.com/Context-Federation/specs).
+can be uploaded under Settings, Bring things in. Format: [the session library spec](https://github.com/Context-Federation/specs).
 
 ## Shared skills
 

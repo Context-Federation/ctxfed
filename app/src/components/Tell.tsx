@@ -25,7 +25,7 @@ export function Tell({ me, onAdd, onSaved }: { me: Me; onAdd: (text: string) => 
     if (!text.trim()) { setError("Write what they should know first."); document.getElementById("tell")?.focus(); return; }
     if (!drafts) { onAdd(text.trim()); setText(""); return; }
     setBusy(true);
-    try { const d = await api.post<Draft>("/assistant/plan", { message: text }); setDraft(d); setKeep(new Set(d.labels.map((l) => l.index))); }
+    try { const d = await api.post<Draft>("/assistant/plan", { message: text }); setDraft(d); setKeep(new Set(d.labels.map((l) => l.index))); requestAnimationFrame(() => { const b = document.getElementById("tell-draft"); b?.focus({ preventScroll: true }); b?.scrollIntoView({ block: "nearest" }); }); }
     catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const save = async () => {
@@ -41,14 +41,14 @@ export function Tell({ me, onAdd, onSaved }: { me: Me; onAdd: (text: string) => 
       <h2 className="text-[17px] font-semibold"><label htmlFor="tell">Tell your AI tools something new</label></h2>
       <form noValidate onSubmit={(e) => { e.preventDefault(); void go(); }} className={`mt-3 flex gap-2 sm:flex-row sm:items-start ${drafts ? "flex-col" : ""}`}>
         <textarea id="tell" value={text} onChange={(e) => setText(e.target.value)} rows={drafts ? 2 : 1} maxLength={drafts ? 4000 : 2000} aria-invalid={!!error} aria-describedby="tell-help"
-          placeholder={drafts ? "e.g. I left the choir. Vlad is my brother; he likes tennis." : "e.g. Prefers aisle seats on short flights"} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && (!drafts || e.metaKey || e.ctrlKey)) { e.preventDefault(); void go(); } }}
+          placeholder={drafts ? "e.g. I left the choir. Vlad is my brother; he likes tennis." : "e.g. Allergic to peanuts"} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && (!drafts || e.metaKey || e.ctrlKey)) { e.preventDefault(); void go(); } }}
           className={`${inputCls} [field-sizing:content] max-h-60 min-w-0 flex-1 resize-none ${error ? "border-danger" : ""}`} />
         <Button type="submit" aria-busy={busy} className="shrink-0 self-start sm:min-h-11">{draft ? "Draft again" : drafts ? busy ? "Drafting…" : "Draft the changes" : "Add"}</Button>
       </form>
       <div id="tell-help" aria-live="polite">{error ? <div className="mt-2"><Notice tone="error">{error}</Notice></div> : null}
         {drafts && !draft ? <p className="mt-1.5 text-[13px] text-graphite">Your message goes to Anthropic to draft this. You choose what is saved.</p> : null}</div>
       {draft ? (
-        <div className="mt-4 rounded-lg border border-rule bg-sheet p-4">
+        <div id="tell-draft" tabIndex={-1} className="mt-4 scroll-mb-28 rounded-lg border border-rule bg-sheet p-4">
           <p className="text-[15px]">{draft.summary}</p>
           {draft.labels.length ? <ul className="mt-2 divide-y divide-rule border-y border-rule">{draft.labels.map((l) => (
             <li key={l.index}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-2.5">

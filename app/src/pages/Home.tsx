@@ -19,7 +19,8 @@ const SHOWN = 6;                  // lines of a group before "Show all"
 
 /**
  * One question at a time, one field, and what your AI tools read first. The card is the first of: an invitation, what
- * waits for an answer, a set-up that isn't finished. With none of them there is no card.
+ * waits for an answer, a set-up that isn't finished. With none of them there is no card. Right after joining a space, the
+ * question is which AI tools may use it.
  */
 export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
   const [params, setParams] = useSearchParams();
@@ -67,8 +68,7 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
       <p className="mt-1 text-graphite" data-dynamic>{fresh ? "Tell one AI something, and they all know it." : <>
         <Link to="/connections" className="underline decoration-rule underline-offset-4 hover:decoration-ink">{read ? `${read.name} read your context ${ago(read.at)}.` : "No AI tool has read your context yet."}</Link>
         {!me.counts.decisions && !me.invitations?.length && read ? " Nothing needs you." : ""}</>}</p>
-      {joined && me.spaces.some((s) => s.path === joined) ? <LetTools space={joined} focus /> : null}
-      {now}
+      {joined && me.tools && me.spaces.some((s) => s.path === joined) ? <LetTools space={joined} focus /> : now}
 
       {fresh ? null : <>
         <Tell me={me} onAdd={(t) => void add(t)} onSaved={changed} />

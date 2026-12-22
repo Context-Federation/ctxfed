@@ -407,7 +407,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (!ids.length) return fail(res, 400, "Select something first.");
     if (ids.length > 500) return fail(res, 400, "At most 500 at a time.");
     const look = lookAtMove(cf, me(res), ids, { offer: b.offer === true, tools: toolsOf(me(res)) });
-    if (!look.ids.length) return fail(res, 404, "Those items are gone.", "not_found");
+    if (!look.ids.length) return fail(res, 404, "Those memories are gone.", "not_found");
     res.json(look);
   });
 

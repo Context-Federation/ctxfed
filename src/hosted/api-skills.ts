@@ -159,7 +159,7 @@ export function mountSkillsApi(router: Router, cf: CF, me: (res: Response) => st
   router.delete("/skills/:id", forget("delete"));
 }
 
-/** Skill versions waiting for this person's decision, for the Review page. */
+/** Skill versions waiting for this person's decision, for Needs you. */
 export function skillsForReview(cf: CF, user: string) {
   const a = new Access(cf.store, { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
   return pendingSkillsFor(cf.store, a, user).map((p) => ({ ...p, by: p.actor === "human" && ["web", "review_ui", "cli"].includes(p.by) ? "you" : clientLabel(cf, p.by).replace(/^device:/, "") }));

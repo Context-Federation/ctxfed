@@ -190,7 +190,7 @@ describe("the data page", () => {
     const preview = await (await upload(sarah, sCsrf)).json() as { id: string; report: { merged: { memories: number } } };
     expect(preview.report.merged.memories).toBeGreaterThan(0);
     const apply = await fetch(`${base}/api/v1/data/apply/${preview.id}`, { method: "POST", headers: { cookie: sarah, "x-csrf-token": sCsrf } });
-    expect(((await apply.json()) as { message: string }).message).toContain("Imported 0 new items");
+    expect(((await apply.json()) as { message: string }).message).toContain("Brought in 0 new memories");
     server.close();
   });
 

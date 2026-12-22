@@ -1,4 +1,4 @@
-// What waits for a person's review (spec §8.1, §9.4), for the web app's Review page and the brief.
+// What waits for a person's review (spec §8.1, §9.4), for the app's Home and Needs you, and the brief.
 // - Rules written by an agent start as proposed and are not obeyed until confirmed.
 // - Moves that widen who can see a record wait for an editor of both spaces.
 import { createHash } from "node:crypto";

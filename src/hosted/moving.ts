@@ -237,7 +237,7 @@ export async function moveNow(cf: CF, conn: Connection, b: { ids: string[]; move
   const no = (reason: NotMoved["reason"], message: string, by: string[] = []): NotMoved => ({ changed: true, reason, by, message });
   const check = () => {
     const view = new View(cf, user, tools), records = view.read(b.ids), to = view.access.byPath(b.move_to);
-    if (!records.length) return no("gone", "Those items are gone.");
+    if (!records.length) return no("gone", "Those memories are gone.");
     if (to && records.every((r) => r.space === to.id)) return no("already", `Already in ${b.move_to}.`);
     const dest = to && view.access.writable.has(to.id) ? view.destination(to, records).dest : undefined;
     if (dest && !dest.moves && dest.stays.length) {

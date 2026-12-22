@@ -21,6 +21,7 @@ import { Knowledge, type KnowledgeWrite } from "./knowledge/store.js";
 import { getDocument, searchKnowledge } from "./knowledge/tools.js";
 import { type DraftingAnswer, KNOWLEDGE_LIMITS, type KnowledgeChange } from "./knowledge/types.js";
 import { SemanticIndex, type SemanticIndexOptions } from "./embeddings/index.js";
+import { roomForSources } from "./shape.js";
 import type { Embedder } from "./embeddings/types.js";
 import { type SourceOp, Sources, type SourcesOptions } from "./knowledge/sources.js";
 
@@ -40,6 +41,10 @@ export interface Ctx {
   /** Where a human confirms proposed items (hosted mode), if there is such a page. */
   reviewUrl?: string;
 }
+
+/** The same call with the space each item was given. */
+const withSpaces = (args: RememberIn, pre: Awaited<ReturnType<typeof preResolveSpaces>>): Record<string, unknown> => ({ ...args, ...Object.fromEntries((["entities", "memories", "links"] as const)
+  .flatMap((k) => (args[k] ? [[k, args[k]!.map((x, i) => { const space = pre.get(`/${k}/${i}`); return typeof space === "string" ? { ...x, space } : x; })]] : []))) });
 
 const ALLOWED_ARGS: Record<string, string[]> = {
   get_context_brief: ["focus", "max_tokens", "include_past_status"],
@@ -238,7 +243,9 @@ export class CF {
       const unknown = Object.keys(args).filter((k) => !allowed.includes(k));
       if (unknown.length) throw new CFError("invalid_input", `Unknown parameters: ${unknown.join(", ")}. ${name} takes ${allowed.join(", ")}.${EXAMPLES[name] ? ` For example ${EXAMPLES[name]}` : ""}`, { unknown_parameters: unknown });
       const ctx = this.ctx(conn, elicit);
-      await this.hooks.beforeTool?.(ctx, name, args);
+      // Where each thing goes is settled first, so that the product's own rules see it (a plan of the space's owner).
+      const pre = name === "remember" ? await preResolveSpaces(ctx, args as RememberIn) : new Map<string, never>();
+      await this.hooks.beforeTool?.(ctx, name, pre.size ? withSpaces(args as RememberIn, pre) : args);
       try { this.store.logUsage(`tool:${name}`, conn.client); } catch { /* usage logging must never break a call */ }
       let out: Record<string, unknown>;
       let text: string;
@@ -265,7 +272,6 @@ export class CF {
         case "remember": {
           const input = args as RememberIn;
           if (!input.dry_run) this.beforeStore({ kind: "context", user: conn.user, bytes: JSON.stringify(args).length });
-          const pre = await preResolveSpaces(ctx, input);
           const r = this.store.tx(() => remember(ctx, input, pre), !!input.dry_run);
           if (!input.dry_run) this.semantic?.kick();
           out = r;
@@ -534,7 +540,7 @@ export class CF {
     if (old.space !== m.space || !this.mayDecide(byUser, m)) return false;
     const add = m.provenance.sources.filter((x) => x.kind === "document" && !old.provenance.sources.some((y) => JSON.stringify(y) === JSON.stringify(x)));
     this.store.tx(() => {
-      if (add.length) this.store.put("memory", { ...old, provenance: { ...old.provenance, sources: [...old.provenance.sources, ...add] }, updated_at: nowIso() });
+      if (add.length && roomForSources([...old.provenance.sources, ...add])) this.store.put("memory", { ...old, provenance: { ...old.provenance, sources: [...old.provenance.sources, ...add] }, updated_at: nowIso() });
       for (const doc of CF.citedDocuments(m)) this.knowledge.rejectProposal(m.space, doc, m.text);
       this.store.delete(m.id);
     });

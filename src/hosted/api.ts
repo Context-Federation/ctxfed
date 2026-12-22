@@ -3,6 +3,7 @@
 // same rules apply (spaces, secrets guard, review). Writes from here are the person's own: a rule they write in a
 // personal space is confirmed, like a rule from a trusted connection.
 import express, { type Express, type Request, type Response, type Router } from "express";
+import { rateLimit } from "express-rate-limit";
 import { timingSafeEqual } from "node:crypto";
 import { Access } from "../access.js";
 import { CF } from "../cf.js";
@@ -28,12 +29,15 @@ import { fold, oneEdit, tokens } from "../text.js";
 /**
  * The web app's filter box: every word of the query must appear, ignoring accents, case and word endings; words of
  * five letters or more also match with one letter wrong. A plain substring still matches (e.g. part of a word).
+ * Only the first 200 characters count: each word is looked up in everything the person can read.
  */
-function matchesQuery(q: string, text: string): boolean {
-  if (fold(text).includes(fold(q))) return true;
-  const words = new Set(tokens(text));
-  const want = tokens(q);
-  return want.length > 0 && want.every((w) => words.has(w) || (w.length >= 5 && [...words].some((x) => x.length >= 5 && oneEdit(w, x))));
+function matcher(query: string): (text: string) => boolean {
+  const q = fold(query.length > 200 ? query.slice(0, 200).replace(/\s+\S*$/, "") : query), want = [...new Set(tokens(q))];
+  return (text) => {
+    if (fold(text).includes(q)) return true;
+    const words = new Set(tokens(text));
+    return want.length > 0 && want.every((w) => words.has(w) || (w.length >= 5 && [...words].some((x) => x.length >= 5 && oneEdit(w, x))));
+  };
 }
 import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, mergeEntities } from "./merge.js";
 import { clientLabel, pendingFor, reviewer, waitingMemories, waitingMoves, writerLabel } from "./review.js";
@@ -55,6 +59,8 @@ export interface ApiOptions extends Partial<SettingsApiOptions> {
   planFor?: (user: string) => string | undefined;
   /** Features the app shows when the product provides them, e.g. "plan" for a product that serves /api/v1/plan. */
   features?: string[];
+  /** Requests a minute from one person (default 300: a page asks for a handful). */
+  apiRateLimit?: number;
   /** A product's own JSON endpoints, mounted under /api/v1 with the same session and CSRF checks. */
   extend?: (router: Router, user: (res: Response) => string) => void;
 }
@@ -90,6 +96,9 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     active(cf.store.db, s.user, "web");
     next();
   });
+  // Many of these pages read everything a person has, on the one thread that serves everybody.
+  router.use(rateLimit({ windowMs: 60_000, limit: opts.apiRateLimit ?? 300, standardHeaders: "draft-7", legacyHeaders: false, keyGenerator: (_req, res) => me(res), validate: { keyGeneratorIpFallback: false },
+    handler: (_req, res) => { res.status(429).json({ error: "rate_limited", message: "That was a lot at once. Wait a minute and try again." }); } }));
   const me = (res: Response) => (res.locals.session as WebSession).user;
   const fail = (res: Response, status: number, message: string, error = "invalid_input") => res.status(status).json({ error, message });
   const tool = async (res: Response, name: string, args: Record<string, unknown>, as: Partial<Connection> = {}) => {
@@ -182,7 +191,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   router.get("/context", (req, res) => {
     const user = me(res);
     const access = new Access(cf.store, conn(cf, user));
-    const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+    const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "", matches = matcher(q);
     const kind = typeof req.query.kind === "string" ? req.query.kind : "";
     const space = typeof req.query.space === "string" ? req.query.space : "";
     const about = typeof req.query.about === "string" ? req.query.about : "";
@@ -201,7 +210,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       .filter((m) => (!kind || m.kind === kind) && inSpace(m.space) && (!about || m.about.includes(about) || m.scope.includes(about)))
       .filter((m) => (!id || m.id === id) && (!old || (m.kind === "status" && m.state === "confirmed" && m.updated_at < old)))
       .filter((m) => !brought || (m.created_at >= brought && m.provenance.sources.some((s) => s.kind === "import")))
-      .filter((m) => !q || matchesQuery(q, `${m.text} ${m.about.map(label).join(" ")}`))
+      .filter((m) => !q || matches(`${m.text} ${m.about.map(label).join(" ")}`))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .slice(0, 500)
       .map((m) => ({

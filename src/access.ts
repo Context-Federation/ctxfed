@@ -3,6 +3,8 @@ import type { Connection, Role, Space } from "./types.js";
 import type { Store } from "./store.js";
 import { spaceWords } from "./names.js";
 
+/** Spaces one root may hold, itself included: every request reads the whole tree (an implementation limit). */
+const MAX_SPACES = 500;
 const RANK: Record<Role, number> = { reader: 1, editor: 2, owner: 3 };
 
 /** A per-request view of the space tree for one connection. */
@@ -37,6 +39,14 @@ export class Access {
     let s = this.byId.get(id)!;
     while (s.parent) s = this.byId.get(s.parent)!;
     return s;
+  }
+
+  /** Whether no more spaces fit inside the tree this one belongs to. */
+  full(id: string): boolean {
+    const root = this.root(id).id;
+    let n = 0;
+    for (const s of this.byId.values()) if (this.isDescendantOrSelf(s.id, root) && ++n >= MAX_SPACES) return true;
+    return false;
   }
 
   /** Ancestors from the space itself up to its root. */

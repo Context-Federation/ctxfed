@@ -52,7 +52,8 @@ export function graphData(cf: CF, user: string, opts: { space?: string } = {}): 
   for (const m of memories) {
     const about = m.about.filter((a) => byId.has(a));
     for (const a of about.length ? about : [u.me]) {
-      mems.set(a, [...(mems.get(a) ?? []), { id: m.id, kind: m.kind, text: m.text, proposed: m.state === "proposed" }]);
+      const item = { id: m.id, kind: m.kind, text: m.text, proposed: m.state === "proposed" }, there = mems.get(a);
+      if (there) there.push(item); else mems.set(a, [item]);
     }
   }
   // Keep the most connected entities when there are too many to draw.

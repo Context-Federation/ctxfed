@@ -63,7 +63,7 @@ function page(ctx: Ctx, args: SearchArgs, hits: SearchHit[]) {
   // The hidden count must not depend on the query (§4.7.3): a per-query count would let a connection limited to some
   // spaces learn, keyword by keyword, what the user's other spaces contain. It is the brief's figure: current memories
   // in spaces the user can read but this connection isn't granted.
-  const hidden = ctx.store.memories(ctx.access.ungranted).filter((m) => isCurrent(m)).length;
+  const hidden = ctx.store.current(ctx.access.ungranted).length;
   return { results, truncated, hidden: { count: hidden } };
 }
 
@@ -162,8 +162,7 @@ export function searchHits(ctx: Ctx, args: SearchArgs, opts: { all?: boolean } =
 
   // Memories
   if (!args.entity_types?.length) {
-    for (const m of store.memories([...spaces])) {
-      if (!includePast && !isCurrent(m)) continue;
+    for (const m of includePast ? store.memories(spaces) : store.current(spaces)) {
       if (args.kinds?.length && !args.kinds.includes(m.kind)) continue;
       // Records scoped to other projects are excluded unless the query names them (§6.2).
       if (focusEnt && m.scope.length && !m.scope.includes(focusEnt.id) && !m.scope.some((id) => overlap(labelOf.get(id)?.label ?? ""))) continue;

@@ -212,7 +212,7 @@ export class CF {
       resolver: new Resolver(store, access, user.me),
       allUsers: () => store.userIds(),
       pendingReviewCount: () => {
-        const proposed = store.memories(access.readable).filter((m) => m.state === "proposed" && isCurrent(m)).length;
+        const proposed = store.current(access.readable).filter((m) => m.state === "proposed").length;
         // The same moves the person finds in Review: one they may no longer confirm would never leave the count.
         const mine = store.pendingMoves().filter((m) => m.by_user === conn.user);
         const policy = mine.length ? new Policy(store, access, { user: conn.user, person: true }) : undefined;
@@ -337,8 +337,8 @@ export class CF {
     if (typeof args.ref !== "string") throw new CFError("invalid_input", `ref is required: an id or a name, for example ${EXAMPLES.get_entity}`);
     const { access, store, resolver } = ctx;
     const e = resolver.entityOrThrow(args.ref);
-    const memories = store.memories(access.readable)
-      .filter((m) => (args.include_past || isCurrent(m)) && (m.about.includes(e.id) || m.scope.includes(e.id)))
+    const memories = (args.include_past ? store.memories(access.readable) : store.current(access.readable))
+      .filter((m) => (m.about.includes(e.id) || m.scope.includes(e.id)))
       .filter((m) => m.kind !== "rule" || m.state === "confirmed" || args.include_past)
       .sort((a, b) => b.usage.helpful_count - a.usage.helpful_count || b.updated_at.localeCompare(a.updated_at));
     const visible = new Map(resolver.visibleEntities(true).map((x) => [x.id, x]));
@@ -346,7 +346,7 @@ export class CF {
     const sk = (x: Entity) => resolver.skeleton(x);
     const outgoing = links.filter((l) => l.from === e.id && visible.has(l.to)).map((l) => ({ link: l, to: sk(visible.get(l.to)!) }));
     const incoming = links.filter((l) => l.to === e.id && visible.has(l.from)).map((l) => ({ link: l, from: sk(visible.get(l.from)!) }));
-    const hidden = store.memories(access.ungranted).filter((m) => isCurrent(m) && m.about.includes(e.id)).length;
+    const hidden = store.current(access.ungranted).filter((m) => m.about.includes(e.id)).length;
     const out = { entity: { ...e, space: access.path(e.space) }, memories: memories.map((m) => ({ ...m, space: access.path(m.space) })),
                   links: { outgoing, incoming }, truncated: false, hidden: { count: hidden } };
     const text = [

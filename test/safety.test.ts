@@ -15,6 +15,7 @@ import { createHostedApp, type HostedOptions } from "../src/hosted/server.js";
 import { linkIdentity } from "../src/hosted/signin.js";
 import { Store } from "../src/store.js";
 import { type Connection, type Entity, LIMITS, type Memory } from "../src/types.js";
+import { isCurrent } from "../src/util.js";
 
 const PW = "correct horse battery staple";
 type Answer = { status: number; body: any };
@@ -225,6 +226,15 @@ describe("one account can't take everybody's time", () => {
     for (let i = 0; i < 60; i++) await tool(conn("rob", "~"), "remember", { memories: [{ kind: "fact", text: "Likes tea.", source: { kind: "note", note: `${i} ${"y".repeat(1500)}` } }] });
     const [m] = cf.store.memories([cf.store.user("rob")!.root_space]) as Memory[];
     expect(JSON.stringify(m).length).toBeLessThan(12_000);
+  });
+  it("what ended is left out before it is read, however its date is written", async () => {
+    const root = cf.store.user("rob")!.root_space, id = await save(conn("rob", "~"), { memories: [{ kind: "fact", text: "One." }] }), m = cf.store.get(id) as Memory, day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+    [null, day(-30), day(-1), day(1), day(30).slice(0, 10), day(-30).slice(0, 10), "1 Jan 2020", "1 Jan 2199", "Jan 1, 2199", "2199-01-01T00:00:00+14:00"]
+      .forEach((valid_to, i) => cf.store.put("memory", { ...m, id: `${id.slice(0, -2)}${10 + i}`, valid_to }));
+    cf.store.put("memory", { ...m, id: `${id.slice(0, -2)}ZZ`, valid_from: day(3) });
+    const plain = cf.store.memories([root]).filter((x) => isCurrent(x)).map((x) => x.id);
+    expect(plain).toHaveLength(7);
+    expect(cf.store.current([root]).map((x) => x.id)).toEqual(plain);
   });
   it("a long search reads as far as a person writes", async () => {
     const id = await save(conn("rob", "~"), { memories: [{ kind: "fact", text: "The ledger is in Stockholm." }] });

@@ -131,7 +131,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const user = me(res);
     const u = cf.store.user(user)!;
     const access = new Access(cf.store, conn(cf, user));
-    const items = cf.store.memories(access.readable).filter((m) => isCurrent(m)).length;
+    const items = cf.store.current(access.readable).length;
     const v = reviewer(cf, user), waiting = waitingMemories(cf, v), moves = waitingMoves(cf, v), rules = waiting.filter((m) => m.kind === "rule").length;
     const skillsWaiting = skillsForReview(cf, user).length;
     const changedSources = sourceChanged(cf, access).filter((x) => x.writable).length;
@@ -177,7 +177,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const add = (to: keyof typeof groups, m: Memory | undefined, text?: string) => {
       if (m && !Object.values(groups).some((g) => g.some((x) => x.id === m.id))) groups[to].push({ id: m.id, kind: m.kind, text: text ?? m.text, space: access.path(m.space), about: text ? null : label(m.about[0]) });
     };
-    const role = b?.sections?.some((s) => s.name === "owner") ? cf.store.memories(access.readable).find((m) => m.kind === "fact" && m.key === "role" && m.about[0] === meId && m.state === "confirmed" && isCurrent(m)) : undefined;
+    const role = b?.sections?.some((s) => s.name === "owner") ? cf.store.current(access.readable).find((m) => m.kind === "fact" && m.key === "role" && m.about[0] === meId && m.state === "confirmed") : undefined;
     add("you", role);
     for (const s of b?.sections ?? []) if (["rules", "focus", "preferences", "active"].includes(s.name)) for (const i of s.items) {
       const m = i.id.startsWith("mem_") ? cf.store.get(i.id) as Memory | undefined : undefined, now = m?.kind === "status" || m?.kind === "handoff";
@@ -206,7 +206,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const inSpace = (id: string) => !space || access.path(id) === space || access.path(id).startsWith(`${space}/`);
     const label = (id: string) => (id === meId ? "You" : byId.get(id)?.label ?? "");
     const asked = new Map(waitingMoves(cf, reviewer(cf, user)).map((m) => [m.record, { move_to: m.to, move_ask: m.group ?? m.id }]));
-    const memories = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m))
+    const memories = cf.store.current(access.readable)
       .filter((m) => (!kind || m.kind === kind) && inSpace(m.space) && (!about || m.about.includes(about) || m.scope.includes(about)))
       .filter((m) => (!id || m.id === id) && (!old || (m.kind === "status" && m.state === "confirmed" && m.updated_at < old)))
       .filter((m) => !brought || (m.created_at >= brought && m.provenance.sources.some((s) => s.kind === "import")))
@@ -219,7 +219,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
         from: writerLabel(cf, access, m), created_at: m.created_at, updated_at: m.updated_at, ...(m.state === "proposed" ? { yours_to_accept: cf.mayDecide(user, m, access) } : {}), ...asked.get(m.id),
       }));
     const counts = new Map<string, number>();
-    for (const m of cf.store.memories(access.readable).filter((x: Memory) => isCurrent(x))) for (const a of m.about) counts.set(a, (counts.get(a) ?? 0) + 1);
+    for (const m of cf.store.current(access.readable)) for (const a of m.about) counts.set(a, (counts.get(a) ?? 0) + 1);
     res.json({
       memories,
       entities: entities.filter((e) => inSpace(e.space) && (!q || e.label.toLowerCase().includes(q) || e.aliases.some((a) => a.toLowerCase().includes(q))))

@@ -3,7 +3,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { CORE_MIGRATIONS, migrate } from "./migrations.js";
 import type { AnyRecord, Entity, Link, Memory, RecordType, Role, Space, User } from "./types.js";
-import { clock } from "./util.js";
+import { clock, isCurrent } from "./util.js";
 
 export class Store {
   readonly db: DatabaseSync;
@@ -120,6 +120,12 @@ export class Store {
   }
   entities(spaces: Iterable<string>) { return this.list<Entity>("entity", spaces); }
   memories(spaces: Iterable<string>) { return this.list<Memory>("memory", spaces); }
+  /** The memories in force now. What ended stays out before it is parsed: with years of history that is most of the time a page takes. */
+  current(spaces: Iterable<string>): Memory[] {
+    const day = new Date(clock.now().getTime() - 2 * 86_400_000).toISOString(), until = "json_extract(json, '$.valid_to')";
+    const q = `SELECT json FROM records WHERE type = 'memory' AND space IN (SELECT value FROM json_each(?)) AND (${until} IS NULL OR ${until} >= ? OR ${until} NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*')`;
+    return (this.db.prepare(q).all(JSON.stringify([...spaces]), day) as { json: string }[]).map((r) => JSON.parse(r.json) as Memory).filter((m) => isCurrent(m));
+  }
   links(spaces: Iterable<string>) { return this.list<Link>("link", spaces); }
   /** Rules in these spaces: for checks that must see rules the caller can't read. Never shown to anyone. Finds them by
    *  the text of the stored JSON, which is many times quicker than parsing every memory. */

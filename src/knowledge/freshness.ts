@@ -41,7 +41,7 @@ export function sourceChanged(cf: CF, access: Access, opts: { limit?: number } =
   const chunksOf = new Map<string, StoredChunk[]>();
   const chunks = (doc: string) => { let c = chunksOf.get(doc); if (!c) { c = cf.knowledge.chunks(doc); chunksOf.set(doc, c); } return c; };
   const out: SourceChanged[] = [];
-  const memories = cf.store.memories([...access.readable]).filter((m) => m.state === "confirmed" && isCurrent(m) && docSources(m).length)
+  const memories = cf.store.current(access.readable).filter((m) => m.state === "confirmed" && docSources(m).length)
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   for (const m of memories) {
     for (const src of docSources(m)) {

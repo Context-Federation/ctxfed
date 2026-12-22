@@ -396,7 +396,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const about = (it.about?.length ? it.about : ["me"]).map((r) => refId(r, "about"));
     const scope = (it.scope ?? []).map((r) => refId(r, "scope"));
     const key = it.key ?? null;
-    const current = store.memories([space.id]).filter((m) => isCurrent(m));
+    const current = store.current([space.id]);
     // A document citation (Knowledge Library §9.2): it must be readable here; it gets the chunk's hash and version when
     // they're missing; and a memory an AI tool drafts from a document always waits for a person.
     let src = it.source ?? input.source;
@@ -653,7 +653,7 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
   // are never ended or deleted: on delete, they only lose the reference, so nothing dangles.
   const foreign: { mems: Memory[]; links: Link[] } = { mems: [], links: [] };
   if (rec.id.startsWith("ent_")) {
-    const refMems = store.memories(access.byId.keys()).filter((m) => isCurrent(m) && m.scope.includes(rec.id));
+    const refMems = store.current(access.byId.keys()).filter((m) => m.scope.includes(rec.id));
     const refLinks = store.links(access.byId.keys()).filter((l) => isCurrent(l) && (l.from === rec.id || l.to === rec.id));
     // The owner of the space it is in may always let go of it. Rules of others that apply to it then aren't theirs to end:
     // they are treated like records in spaces this caller can't write.

@@ -45,7 +45,7 @@ export async function dossier(ctx: Ctx, args: DossierArgs) {
   const spaces = spaceFilter(ctx, args.spaces);
   const includePast = !!args.include_past;
   const sp = (id: string) => access.path(id);
-  const hidden = store.memories(access.ungranted).filter((m) => isCurrent(m)).length;
+  const hidden = store.current(access.ungranted).length;
   const topicText = args.topic.trim();
 
   const res = resolver.focus(topicText);
@@ -59,7 +59,7 @@ export async function dossier(ctx: Ctx, args: DossierArgs) {
 
   const entities = new Map(resolver.visibleEntities(true).map((e) => [e.id, e]));
   const currentEntity = (id: string) => { const e = entities.get(id); return e && isCurrent(e) ? e : undefined; };
-  const memories = store.memories(spaces).filter((m) => (includePast || isCurrent(m)) && (m.kind !== "rule" || m.state === "confirmed"));
+  const memories = (includePast ? store.memories(spaces) : store.current(spaces)).filter((m) => (m.kind !== "rule" || m.state === "confirmed"));
   const lines: Line[] = [];
   const heading = (key: string, text: string) => lines.push({ text, drop: D.LAST, key });
   const add = (section: SectionName, under: string[], text: string, drop: number, item: Item, alt?: string) =>

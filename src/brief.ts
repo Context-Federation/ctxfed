@@ -61,7 +61,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
   }
 
   // Visible set
-  const all = store.memories(access.readable).filter((m) => isCurrent(m));
+  const all = store.current(access.readable);
   // Proposed memories of any kind wait for a person: they show only in the pending count (§8.1, Knowledge Library §9.3).
   const visible = all.filter((m) => m.state === "confirmed");
   const entities = new Map(resolver.visibleEntities().map((e) => [e.id, e]));
@@ -248,7 +248,7 @@ export function contextBrief(ctx: Ctx, args: { focus?: string; max_tokens?: numb
   if (skills) lines.push({ text: skills, section: "skills", drop: DROP.skills, item: { id: "skills", text: skills, space: "" } });
 
   // Counts
-  const hidden = store.memories(access.ungranted).filter((m) => isCurrent(m)).length;
+  const hidden = store.current(access.ungranted).length;
   const pending = ctx.pendingReviewCount();
 
   // Budget: whole lines go, lowest class first and the last line of a class first; long texts are shortened on the way.

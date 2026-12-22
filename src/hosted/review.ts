@@ -104,8 +104,8 @@ export function reviewer(cf: CF, user: string) {
 type Reviewer = ReturnType<typeof reviewer>;
 
 /** The suggestions this person can accept, the oldest first: a new one never pushes in front of the one being read. */
-export const waitingMemories = (cf: CF, v: Reviewer): Memory[] => cf.store.memories(v.access.readable)
-  .filter((m) => m.state === "proposed" && isCurrent(m) && cf.mayDecide(v.user, m, v.access))
+export const waitingMemories = (cf: CF, v: Reviewer): Memory[] => cf.store.current(v.access.readable)
+  .filter((m) => m.state === "proposed" && cf.mayDecide(v.user, m, v.access))
   .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 
 /** The moves this person can confirm. */

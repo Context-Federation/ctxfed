@@ -2,7 +2,7 @@
 // Read-only. Data comes from /graph/data.json; drawing happens in the browser (Cytoscape.js, served from here).
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
-import type { Entity, Link, Memory } from "../types.js";
+import type { Entity, Link } from "../types.js";
 import { isCurrent } from "../util.js";
 
 const MAX_NODES = 1500;
@@ -46,7 +46,7 @@ export function graphData(cf: CF, user: string, opts: { space?: string } = {}): 
     }
     entities = all.filter((e) => inTree.has(e.id) || outside.has(e.id));
   }
-  const memories = cf.store.memories(readable).filter((m: Memory) => isCurrent(m));
+  const memories = cf.store.current(readable);
   const byId = new Map(entities.map((e) => [e.id, e]));
   const mems = new Map<string, GraphData["nodes"][number]["memories"]>();
   for (const m of memories) {

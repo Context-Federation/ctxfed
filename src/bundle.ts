@@ -250,7 +250,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
     // 3. Memories.
     const dupKey = (m: Pick<Memory, "space" | "kind" | "text" | "about" | "scope">) =>
       [m.space, m.kind, normText(m.text), [...m.about].sort().join(","), [...m.scope].sort().join(",")].join("\u0000");
-    const current = new Set(cf.store.memories(readable).filter((r) => isCurrent(r)).map(dupKey));
+    const current = new Set(cf.store.current(readable).map(dupKey));
     const memoryMap = new Map<string, string>();
     for (const m of bundle.memories) {
       const state = idState(m.id);

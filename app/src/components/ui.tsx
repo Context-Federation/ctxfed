@@ -91,8 +91,8 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 /** "a", "a and b", "a, b and c". */
 export const list = (xs: string[], and = "and") => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} ${and} ${xs.at(-1)}`);
 
-/** Space paths in plain words: "~" is yours alone. */
-export const spaceName = (p: string) => (p === "~" ? "Only you" : p.startsWith("~/") ? `Only you, ${p.slice(2)}` : p);
+/** A space the way the person says it: "~" is their Personal space. The same words as the server's Allow page. */
+export const spaceName = (p: string) => (p === "~" ? "Personal" : p.startsWith("~/") ? `Personal, ${p.slice(2)}` : p);
 
 /** Tooltip for icon-only controls, on hover and keyboard focus. The control keeps its own aria-label. */
 export function IconTip({ label, children }: { label: string; children: ReactNode }) {

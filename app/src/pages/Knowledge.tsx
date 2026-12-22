@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type KnowledgeChunk, type KnowledgeDoc, type KnowledgeHit, type Me } from "../api";
 import { Button, Confirm, inputCls, LoadError, Notice, Sheet, spaceName } from "../components/ui";
+import { sharing } from "../components/Layout";
+import { ContextTabs } from "../components/Nav";
 import { useMessages } from "../components/Messages";
 import { Sources } from "./KnowledgeSources";
 
@@ -13,12 +15,13 @@ const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : 
 
 interface ListData { documents: KnowledgeDoc[]; results: KnowledgeHit[]; usage: { documents: number; bytes: number }; limits: { max_original_bytes: number }; writable: boolean }
 
-// The knowledge library of one space: long documents AI tools read with search_knowledge and get_document. They are
+// The documents of one space: long documents AI tools read with search_knowledge and get_document. They are
 // never part of the brief.
 export function Knowledge({ me }: { me: Me }) {
   const [params, setParams] = useSearchParams();
   const { id: openId } = useParams();
   const navigate = useNavigate();
+  const shares = sharing(me);
   const space = params.get("space") ?? me.spaces[0]?.path ?? "~";
   const [q, setQ] = useState("");
   const [data, setData] = useState<ListData | null>(null);
@@ -38,12 +41,13 @@ export function Knowledge({ me }: { me: Me }) {
 
   return (
     <div>
-      <h1 className="text-[28px] font-semibold tracking-tight">Knowledge</h1>
-      <p className="mt-1 max-w-[65ch] text-graphite">Long documents for a space: runbooks, READMEs, notes. Everyone who can read the space can read them, and their AI tools search them when the context doesn't answer a question. They are never part of the brief.</p>
+      <h1 className="text-[28px] font-semibold tracking-tight">Documents</h1>
+      <ContextTabs me={me} on="documents" />
+      <p className="mt-4 max-w-[65ch] text-graphite">Runbooks, READMEs, notes. AI tools search them when your memories don't answer a question.{shares ? ` Everyone in ${space.startsWith("~") ? "a shared space" : spaceName(space)} can read what is in it.` : ""}</p>
 
-      <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-end">
-        <label className="text-sm font-medium sm:w-64">Space<select value={space} onChange={(e) => { setQ(""); setParams({ space: e.target.value }); }} className={`${inputCls} mt-1`}>
-          {me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label>
+      <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end">
+        {shares ? <label className="text-sm font-medium sm:w-64">Space<select value={space} onChange={(e) => { setQ(""); setParams({ space: e.target.value }); }} className={`${inputCls} mt-1`}>
+          {me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label> : null}
         <label className="flex-1 text-sm font-medium">Search<input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Words from a passage" className={`${inputCls} mt-1`} /></label>
       </div>
 
@@ -56,7 +60,7 @@ export function Knowledge({ me }: { me: Me }) {
       {data?.writable ? <AddFiles space={space} maxBytes={data.limits.max_original_bytes} onDone={(m) => { setNotice(m); load(); }} onError={setError} /> : null}
 
       {data ? <>
-        <p className="mt-6 text-[13px] text-graphite" data-dynamic>{data.usage.documents} document{data.usage.documents === 1 ? "" : "s"} · {mb(data.usage.bytes)}{data.writable ? "" : " · you can read this space but not add to it"}</p>
+        <p className="mt-6 text-[13px] text-graphite" data-dynamic>{data.usage.documents} document{data.usage.documents === 1 ? "" : "s"} · {mb(data.usage.bytes)}{data.writable ? "" : " · you can read them, not add any"}</p>
         {q.trim() ? (data.results.length ? <ul className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">{data.results.map((r) => (
           <li key={r.citation}><button onClick={() => open(r.document.id)} className="group w-full px-4 py-4 text-left hover:bg-paper/60">
             <span className="block font-medium group-hover:text-iris">{r.document.title}{r.chunk.heading_path.length ? <span className="font-normal text-graphite"> / {r.chunk.heading_path.join(" / ")}</span> : null}</span>
@@ -78,8 +82,8 @@ export function Knowledge({ me }: { me: Me }) {
             <ChevronRight size={18} aria-hidden className="self-center text-graphite group-hover:text-iris" />
           </button></li>))}</ul>
         : <div className="mt-2 rounded-md border border-rule bg-sheet px-4 py-6 text-sm text-graphite">
-            <p className="font-medium text-ink">No documents in {spaceName(space)} yet</p>
-            <p className="mt-1">{data.writable ? "Add Markdown, text, HTML or PDF files above, or a whole folder from a terminal:" : "Editors and owners of this space can add them."}</p>
+            <p className="font-medium text-ink">No documents{shares ? ` in ${spaceName(space)}` : ""} yet</p>
+            <p className="mt-1">{data.writable ? "Add Markdown, text, HTML or PDF files above, or a whole folder from a terminal:" : "People who can add and edit in this space can add them."}</p>
             {data.writable ? <code className="mt-2 block break-all rounded bg-paper px-3 py-2 font-mono text-[13px] text-ink">npx -y ctxfed knowledge import ./docs --space {space}</code> : null}
           </div>}
       </> : !failed ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : null}
@@ -127,7 +131,7 @@ function DocumentSheet({ id, onClose, onDeleted }: { id: string; onClose: () => 
   const [drafted, setDrafted] = useState("");
   const { hash } = useLocation();
   useEffect(() => { api.get<NonNullable<typeof doc>>(`/knowledge/documents/${encodeURIComponent(id)}`).then(setDoc, (e: Error) => setError(e.message)); }, [id]);
-  // A link to one passage (doc#c3, e.g. from Review's "source changed") scrolls to it once the text is in.
+  // A link to one passage (doc#c3, e.g. from Needs you's "source changed") scrolls to it once the text is in.
   useEffect(() => { if (doc && hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" }); }, [doc, hash]);
   const draftNow = async () => {
     setError(""); setDrafted("");
@@ -142,9 +146,9 @@ function DocumentSheet({ id, onClose, onDeleted }: { id: string; onClose: () => 
         <p className="text-graphite">{d.source.kind === "upload" ? "Added" : `From ${SOURCE[d.source.kind] ?? d.source.kind}, fetched`} <time dateTime={d.source.fetched_at}>{when(d.source.fetched_at)}</time>{d.author ? ` by ${d.author.name}` : ""} · {size(d.chars)} · {doc.chunks.length} passage{doc.chunks.length === 1 ? "" : "s"}</p>
         {d.source.url ? <p className="mt-1"><a href={d.source.url} target="_blank" rel="noreferrer noopener" className="font-medium text-iris underline">Open in {SOURCE[d.source.kind] ?? "the original"}</a></p> : null}
         {d.privacy.redactions ? <p className="mt-2 text-danger">{d.privacy.redactions} secret{d.privacy.redactions === 1 ? " was" : "s were"} replaced with [REDACTED]. Rotate {d.privacy.redactions === 1 ? "it" : "them"} where the file came from.</p> : null}
-        {d.truncated ? <p className="mt-2 text-graphite">This file was longer than the library keeps; the end was left out.</p> : null}
+        {d.truncated ? <p className="mt-2 text-graphite">This file was longer than we keep; the end was left out.</p> : null}
         {doc.can_draft ? <div className="mt-3"><Button onClick={() => void draftNow()}>Draft memories now</Button>
-          <p className="mt-1 text-[12px] text-graphite">The assistant reads this document and proposes memories; they wait in Review until you confirm them.</p></div> : null}
+          <p className="mt-1 text-[12px] text-graphite">An AI reads this document and suggests memories. They wait on Home until you accept them.</p></div> : null}
         <p className="mt-3 text-graphite">AI tools cite a passage as <span className="font-mono text-[12px] text-ink">{d.id}#c1</span>.</p>
         <ol className="mt-4 flex flex-col gap-4">{doc.chunks.map((c) => (
           <li key={c.anchor} id={c.anchor} className={`scroll-mt-4 rounded-md border bg-paper p-3 ${hash === `#${c.anchor}` ? "border-iris" : "border-rule"}`}>

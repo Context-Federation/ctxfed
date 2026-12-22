@@ -81,13 +81,13 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => void }) 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[28px] font-semibold tracking-tight">Connections</h1>
+        <h1 className="text-[28px] font-semibold tracking-tight">AI tools</h1>
         {data && !none && !adding ? <Button variant="primary" onClick={add}><Plus size={16} aria-hidden />Add an AI tool</Button> : null}
       </div>
       <div ref={top} tabIndex={-1} className="mt-4 outline-none empty:mt-0" aria-live="polite">{gone ? <Notice>{gone}</Notice> : null}</div>
       {error ? <div className="mt-4"><Notice tone="error">{error.replace(/ and try again\.$/i, ".").replace(/\s*Try again\.$/, "")} <button type="button" onClick={() => load()} className="inline-flex min-h-11 items-center font-medium underline sm:min-h-0">Try again</button></Notice></div> : null}
 
-      <Section id="tools" title="Your AI tools">
+      <Section id="tools" title="Connected">
         {!data ? (error ? null : <div aria-busy className="h-28 rounded-lg bg-sheet" />) : none
           ? <p className="text-sm text-graphite">None yet. Pick one below. This page tells you when it works.</p>
           : <ul className="space-y-3">

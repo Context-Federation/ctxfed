@@ -2,6 +2,7 @@ import { Check, Minus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, type PlanInfo } from "../api";
 import { Link } from "react-router-dom";
+import { Back } from "../components/Nav";
 import { Button, Confirm, LoadError, Notice, Section } from "../components/ui";
 import { useMessages } from "../components/Messages";
 
@@ -36,12 +37,12 @@ export function Billing() {
   };
   const go = (path: string, body?: unknown) => { setBusy(path); api.post<{ url: string }>(path, body).then((r) => { location.href = r.url; }, (e: Error) => { setError(e.message); setBusy(""); }); };
 
-  if (!p) return <div><h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>{failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" />}</div>;
+  if (!p) return <div><Back to="/settings">Settings</Back><h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>{failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" />}</div>;
   const sub = p.subscription, paid = p.plan.id !== "free";
   const lapsed = p.status !== "active";
   return (
     <div>
-      <h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>
+      <Back to="/settings">Settings</Back><h1 className="text-[28px] font-semibold tracking-tight">Billing</h1>
       <p className="mt-1 text-graphite">Your plan, what you use, and how you pay.</p>
       <div className="mt-4" aria-live="polite">
         {p.covered_by ? <Notice>{p.covered_by}'s Team plan covers you. <Link className="underline" to="/team">Team</Link></Notice> : null}

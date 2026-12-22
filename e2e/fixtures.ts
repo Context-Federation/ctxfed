@@ -85,6 +85,25 @@ export async function startWorld(opts: Record<string, unknown> = {}): Promise<Wo
   return { base, cf, ids, server, hosted };
 }
 
+/** An AI tool this person connected with `granted`; `read` minutes ago it read their context, if at all. */
+export function connect(w: World, user: string, name: string, granted = ["~"], read?: number): string {
+  const client_id = `https://${name.toLowerCase().replace(/\W/g, "")}.example/client`;
+  w.hosted.provider.approve({ id: `txn-${user}-${name}`, client_id, client_name: name, user, params: { codeChallenge: "x", redirectUri: "http://127.0.0.1:9/cb" } } as never, granted, "~", "http://127.0.0.1:1/");
+  const id = w.hosted.provider.listConnections(user).find((c) => c.client_name === name)!.id;
+  if (read !== undefined) w.cf.store.db.prepare("UPDATE oauth_connections SET last_read_at = ? WHERE id = ?").run(new Date(Date.now() - read * 60_000).toISOString(), id);
+  return id;
+}
+
+/** Two more people: Nina, who just signed up, and Omar, who has context of his own and shares nothing. */
+export async function others(w: World) {
+  addUser(w.cf, "nina", "Nina Berg"); setPassword(w.cf, "nina", PASSWORD);
+  addUser(w.cf, "omar", "Omar Haddad"); setPassword(w.cf, "omar", PASSWORD);
+  await w.cf.callTool({ ...agent("omar"), trusted_for_rules: true, client: "web" }, "remember", {
+    entities: [{ handle: "book", type: "project", label: "Cookbook" }, { handle: "lena", type: "person", label: "Lena" }],
+    memories: [{ kind: "rule", text: "Use metric units." }, { kind: "preference", text: "Prefers short answers." }, { kind: "status", text: "Cookbook: the soup chapter is done.", about: ["book"] }] });
+  connect(w, "omar", "Claude", ["~"], 5);
+}
+
 export async function signIn(page: Page, base: string, user = "sarah") {
   await page.goto(`${base}/`);
   await page.fill("input[name=user]", user);
@@ -116,13 +135,15 @@ export const PAGES = [
   { name: "home", path: "/app/", ready: "Hello, Sarah" },
   { name: "context", path: "/app/context", ready: "Prefers Go for backend services." },
   { name: "map", path: "/app/map", ready: null },
-  { name: "timeline", path: "/app/timeline", ready: "Timeline" },
-  { name: "review", path: "/app/review", ready: "Rules waiting for you" },
-  { name: "connections", path: "/app/connections", ready: "Your AI tools" },
+  { name: "timeline", path: "/app/timeline", ready: "History" },
+  { name: "review", path: "/app/review", ready: "Always answer in British English." },
+  { name: "connections", path: "/app/connections", ready: "AI tools" },
   { name: "spaces", path: "/app/spaces", ready: "novapay" },
   { name: "space-overview", path: "/app/spaces/novapay", ready: "Get novapay ready" },
   { name: "company-setup", path: "/app/setup/company", ready: "Name your company" },
   { name: "settings", path: "/app/settings", ready: "Settings" },
+  { name: "settings-import", path: "/app/settings/import", ready: "Bring things in" },
+  { name: "settings-delete", path: "/app/settings/delete", ready: "Delete account" },
   { name: "chats", path: "/app/chats", ready: "Fix the login bug in auth.ts" },
   { name: "knowledge", path: "/app/knowledge?space=novapay", ready: "Deployment runbook" },
   { name: "admin", path: "/app/admin", ready: "Admin" },

@@ -1,3 +1,4 @@
+import { Back } from "../components/Nav";
 import { useEffect, useState } from "react";
 import { api, type AdminData, type HealthData } from "../api";
 import { Button, inputCls, LoadError, Section } from "../components/ui";
@@ -30,6 +31,7 @@ export function Admin() {
   const s = data?.summary;
   return (
     <div>
+      <Back to="/settings">Settings</Back>
       <h1 className="text-[28px] font-semibold tracking-tight">Admin</h1>
       {s ? <p className="mt-1 text-graphite">{s.users} {s.users === 1 ? "person" : "people"}, {s.newThisWeek} new this week; {s.items.toLocaleString()} items; {s.tools} connected tools.</p> : null}
       {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}

@@ -1,18 +1,23 @@
-import { ChevronRight, ListChecks, Plus, Search } from "lucide-react";
+import { ChevronRight, FileText, History, Import, ListChecks, MessagesSquare, Network, Plus, ScrollText, Search, SlidersHorizontal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem } from "../api";
+import { Link, useSearchParams } from "react-router-dom";
+import { api, KINDS, kindName, type EntityItem, type Me, type MemoryItem } from "../api";
+import { day, Editor } from "../components/Editor";
+import { sharing } from "../components/Layout";
 import { DockBar, useChanges, useMessages } from "../components/Messages";
 import { MoveSheet } from "../components/MoveSheet";
-import { Button, Confirm, inputCls, KindMark, LoadError, Notice, plural, Sheet, spaceName } from "../components/ui";
+import { ActionMenu, ContextTabs, type MenuItem } from "../components/Nav";
+import { Button, inputCls, KindMark, LoadError, plural, Sheet, spaceName } from "../components/ui";
 
 const TYPE: Record<string, string> = { you: "You", person: "Person", organization: "Organisation", project: "Project", repo: "Repository",
   system: "Tool or system", concept: "Topic", event: "Event", document: "Document" };
-const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const memories = (n: number) => plural(n, "memory", "memories");
+const LIMIT = 500;                 // what the server sends at once
+const chip = (on: boolean) => `min-h-11 rounded-full border px-3 py-1 text-[13px] lg:min-h-8 ${on ? "border-ink bg-ink text-paper" : "border-rule bg-sheet text-graphite hover:text-ink"}`;
 
 export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const [params, setParams] = useSearchParams();
-  const q = params.get("q") ?? "", kind = params.get("kind") ?? "", space = params.get("space") ?? "", about = params.get("about") ?? "";
+  const q = params.get("q") ?? "", kind = params.get("kind") ?? "", space = params.get("space") ?? "", about = params.get("about") ?? "", old = params.get("old") ?? "";
   const [data, setData] = useState<{ memories: MemoryItem[]; entities: EntityItem[] } | null>(null);
   const [failed, setFailed] = useState("");
   const { setNotice } = useMessages();
@@ -22,8 +27,10 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [moving, setMoving] = useState<string[] | null>(null);
+  const [filtering, setFiltering] = useState(false);
+  const shares = sharing(me);
 
-  const load = useCallback(() => { api.context({ q, kind, space, about }).then((d) => { setData(d); setFailed(""); }, (e: Error) => setFailed(e.message)); }, [q, kind, space, about]);
+  const load = useCallback(() => { api.context({ q, kind, space, about, old }).then((d) => { setData(d); setFailed(""); }, (e: Error) => setFailed(e.message)); }, [q, kind, space, about, old]);
   useChanges(() => { load(); onChange(); });
   useEffect(load, [load]);
   useEffect(() => { const t = setTimeout(() => set("q", search.trim()), 250); return () => clearTimeout(t); }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -44,7 +51,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const n = new Set(cur); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; });
   const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
 
-  // Group by subject: you first, then the things with most memories.
+  // Group by subject: you first, then the people and projects with most memories.
   const groups = useMemo(() => {
     if (!data) return [];
     const g = new Map<string, { id: string; label: string; me: boolean; items: MemoryItem[] }>();
@@ -58,53 +65,57 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
   const entity = (id: string) => data?.entities.find((e) => e.id === id);
   const focus = about ? entity(about) : undefined;
 
+  const clear = () => { setSearch(""); setParams(new URLSearchParams(), { replace: true }); };
+  // What narrows the list now. Each goes away with one tap; the kinds are always there on a wide screen.
+  const filters = [...(kind ? [{ key: "kind", label: KINDS.find((k) => k.id === kind)?.many ?? kind, narrow: true }] : []), ...(space ? [{ key: "space", label: spaceName(space), narrow: false }] : []),
+    ...(old ? [{ key: "old", label: "Needs an update", narrow: false }] : [])];
+  const any = !!(q || about || filters.length);
+  // People and projects nothing is saved about yet: last, and only on the plain list.
+  const bare = !data || kind || old || about ? [] : data.entities.filter((e) => e.type !== "you" && !e.memories);
+  const more: MenuItem[] = [
+    ...(data?.memories.some((m) => m.writable) ? [{ label: "Select several", icon: ListChecks, run: () => setSelecting(true) }] : []),
+    { label: "Map", icon: Network, to: "/map" }, { label: "History", icon: History, to: "/timeline" },
+    ...(me.counts.skills ? [{ label: "Skills", icon: ScrollText, to: "/skills" }] : []),
+    ...(me.features.includes("knowledge") && !me.counts.documents ? [{ label: "Add documents", icon: FileText, to: "/knowledge" }] : []),
+    ...(me.features.includes("library") && !me.counts.chats ? [{ label: "Keep your chats", icon: MessagesSquare, to: "/chats" }] : []),
+    { label: "Bring things in", icon: Import, to: "/settings/import" }];
+
   return (
     <div>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[28px] font-semibold tracking-tight">{focus ? focus.label : "Your context"}</h1>
-          <p className="mt-1 text-graphite">{focus
-            ? <>{TYPE[focus.type] ?? focus.type}, {spaceName(focus.space)}. <button className="text-iris hover:underline" onClick={() => set("about", "")}>Show everything</button></>
-            : "Everything your AI tools know, grouped by who or what it's about."}</p>
-        </div>
-        <div className="flex gap-2">
-          {data?.memories.some((m) => m.writable) ? <Button onClick={() => (selecting ? stopSelecting() : setSelecting(true))} aria-pressed={selecting}>
-            <ListChecks size={16} aria-hidden />{selecting ? "Done" : "Select"}</Button> : null}
-          <Button variant="primary" onClick={() => setEditing("new")}><Plus size={16} aria-hidden />Add</Button>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-[28px] font-semibold tracking-tight">Context</h1>
+        <div className="flex shrink-0 gap-2">
+          {selecting ? <Button onClick={stopSelecting}>Done</Button> : <>
+            <Button variant="primary" onClick={() => setEditing("new")}><Plus size={16} aria-hidden />Add</Button><ActionMenu label="More" items={more} /></>}
         </div>
       </div>
+      <ContextTabs me={me} on="memories" />
 
-      <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <label className="relative flex-1">
-          <span className="mb-1 block text-sm font-medium">Search</span>
-          <Search size={16} className="pointer-events-none absolute bottom-3 left-3 text-graphite" aria-hidden />
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. Apollo, Priya, cooking"
-            className="w-full rounded-md border border-rule bg-sheet py-2 pl-9 pr-3 text-[15px] placeholder:text-graphite/70" />
-        </label>
-        {me.spaces.length > 1 ? (
-          <label className="flex flex-col text-sm font-medium sm:self-end">Space
-            <select value={space} onChange={(e) => set("space", e.target.value)} className="mt-1 min-h-11 rounded-md border border-rule bg-sheet px-3 py-2 font-normal text-ink sm:min-h-0">
-              <option value="">All</option>{me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}
-            </select></label>) : null}
+      <div className="mt-4 flex gap-2">
+        <label className="relative min-w-0 flex-1"><span className="sr-only">Search</span>
+          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-graphite" aria-hidden />
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search" className={`${inputCls} pl-9`} /></label>
+        <Button onClick={() => setFiltering(true)}><SlidersHorizontal size={16} aria-hidden />Filter</Button>
       </div>
-      <div role="group" aria-label="Filter by kind" className="mt-3 flex flex-wrap gap-2">
-        {[{ id: "", many: "Everything" }, ...KINDS].map((k) => (
-          <button key={k.id} onClick={() => set("kind", k.id)} aria-pressed={kind === k.id}
-            className={`min-h-11 rounded-full border px-3 py-1 text-[13px] sm:min-h-8 ${kind === k.id ? "border-ink bg-ink text-paper" : "border-rule bg-sheet text-graphite hover:text-ink"}`}>{k.many}</button>))}
+      <div role="group" aria-label="Kind" className="mt-3 hidden flex-wrap gap-2 lg:flex">
+        {[{ id: "", many: "Everything" }, ...KINDS].map((k) => <button key={k.id} onClick={() => set("kind", k.id)} aria-pressed={kind === k.id} className={chip(kind === k.id)}>{k.many}</button>)}
       </div>
+      {filters.length ? <ul aria-label="Filters" className={`mt-3 flex-wrap gap-2 ${filters.some((f) => !f.narrow) ? "flex" : "flex lg:hidden"}`}>{filters.map((f) => (
+        <li key={f.key} className={f.narrow ? "lg:hidden" : ""}><button onClick={() => set(f.key, "")} aria-label={`Remove filter: ${f.label}`} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-ink py-1 pl-3 pr-2.5 text-[13px] text-paper lg:min-h-8">{f.label}<X size={14} aria-hidden /></button></li>))}</ul> : null}
+      {about && data ? <p className="mt-4 flex flex-wrap items-center gap-x-3 text-sm text-graphite">Only {focus?.label ?? "one of them"}{focus && shares ? `, in ${spaceName(focus.space)}` : ""}
+        <button className="min-h-11 text-iris underline lg:min-h-0" onClick={() => set("about", "")}>Show everything</button></p> : null}
 
       {failed ? <div className="mt-6"><LoadError message={failed} retry={load} /></div> : null}
       {data === null && !failed ? <div aria-busy className="mt-8 space-y-4">{[1, 2, 3].map((i) => <div key={i} className="h-14 rounded bg-sheet" />)}</div> : null}
 
       {data && data.memories.length === 0 ? (
-        <div className="mt-10 border-y border-rule py-10 text-center">
-          <p className="font-medium">{q || kind || space || about ? "Nothing matches." : "Nothing here yet."}</p>
-          <p className="mt-1 text-sm text-graphite">{q || kind || space || about
-            ? <button className="text-iris hover:underline" onClick={() => { setSearch(""); setParams(new URLSearchParams(), { replace: true }); }}>Clear the filters</button>
-            : <>Connect an AI tool, <a className="text-iris hover:underline" href="/app/settings#import">bring what one already knows</a>, or add something yourself.</>}</p>
+        <div className="mt-8 border-y border-rule py-10 text-center">
+          <p className="font-medium">{any ? "Nothing matches." : "Nothing here yet."}</p>
+          <p className="mt-1 text-sm text-graphite">{any ? <button className="min-h-11 text-iris underline" onClick={clear}>Clear the filters</button>
+            : <><Link className="text-iris underline" to="/connections">Connect an AI tool</Link>, <Link className="text-iris underline" to="/settings/import">bring in what one already knows</Link>, or add something yourself.</>}</p>
         </div>) : null}
 
-      <div className="mt-6 space-y-10">
+      <div className="mt-6 space-y-8">
         {groups.map((g) => {
           const e = entity(g.id);
           const own = g.items.filter((m) => m.writable).map((m) => m.id), on = own.filter((id) => selected.has(id)).length;
@@ -117,7 +128,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                   <span id={`g-${g.id}`} role="heading" aria-level={2} className="text-[17px] font-semibold">{g.label}</span></label> : <h2 id={`g-${g.id}`} className="text-[17px] font-semibold">
                   {e && !g.me && !about ? <button className="inline-flex min-h-11 min-w-11 items-center hover:text-iris lg:min-h-0 lg:min-w-0" onClick={() => set("about", g.id)}>{g.label}</button> : g.label}
                 </h2>}
-                <span className="text-[13px] text-graphite">{e && !g.me ? `${TYPE[e.type] ?? e.type}, ` : ""}{g.items.length} {g.items.length === 1 ? "item" : "items"}</span>
+                <span className="text-[13px] text-graphite">{e && !g.me ? `${TYPE[e.type] ?? e.type}, ` : ""}{memories(g.items.length)}</span>
               </div>
               <ul className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">
                 {g.items.map((m) => (
@@ -129,25 +140,43 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                         <span className="hidden pt-1 sm:block"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
                         <span><span className="font-serif text-[17px] leading-snug">{m.text}</span>
                           <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-graphite"><span className="sm:hidden">{kindName(m.kind)}</span>
-                            <span>{spaceName(m.space)}</span>{!m.writable ? <span>read only</span> : null}</span></span>
+                            {shares ? <span>{spaceName(m.space)}</span> : null}{!m.writable ? <span>You can read it, not change it</span> : null}</span></span>
                       </label>) : (
                     <button id={`m-${m.id}`} onClick={() => setEditing(m)} className="group grid w-full grid-cols-[1fr_20px] gap-1 px-4 py-4 text-left hover:bg-paper/60 sm:grid-cols-[116px_1fr_20px] sm:gap-4">
                       <span className="pt-1 col-start-1"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
                       <span>
                         <span className="font-serif text-[17px] leading-snug group-hover:text-iris">{m.text}</span>
-                        <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-graphite">
-                          {m.state === "proposed" ? <span className="font-medium text-k-rule">Waiting for review</span> : null}
+                        <span className="mt-1 flex flex-wrap gap-x-3 text-[13px] text-graphite">
+                          {m.state === "proposed" ? <span className="font-medium text-k-rule">{m.yours_to_accept ? "Waiting for you" : `Waiting for an owner of ${spaceName(m.space)}`}</span> : null}
                           {m.about.slice(1).map((a) => <span key={a.id}>also about {a.label}</span>)}
-                          <span>{spaceName(m.space)}</span><span>from {m.from}</span><span>{date(m.updated_at)}</span>
+                          <span>{m.from}, {day(m.updated_at)}</span>{shares ? <span>{spaceName(m.space)}</span> : null}
                         </span>
                       </span>
                       <ChevronRight size={18} aria-hidden className="row-start-1 col-start-2 self-center text-graphite group-hover:text-iris sm:col-start-3" />
                     </button>)}
+                    {m.move_to && !selecting ? <p className="flex flex-wrap items-center gap-x-3 border-t border-dashed border-rule px-4 text-[13px]"><span className="py-2 text-k-rule">An AI tool wants to move this to {spaceName(m.move_to)}.</span>
+                      <Link to="/review" className="inline-flex min-h-11 items-center text-iris underline lg:min-h-9">Decide</Link></p> : null}
                   </li>))}
               </ul>
             </section>);
         })}
       </div>
+
+      {data && data.memories.length >= LIMIT ? <p className="mt-6 text-sm text-graphite">These are the newest {LIMIT}. Search or filter to find older ones.</p> : null}
+      {bare.length ? <section aria-labelledby="bare" className="mt-8"><h2 id="bare" className="text-[17px] font-semibold">No memories yet</h2>
+        <ul className="mt-2 flex flex-wrap gap-2">{bare.slice(0, 40).map((e) => <li key={e.id}><button className={chip(false)} onClick={() => set("about", e.id)}>{e.label}</button></li>)}</ul></section> : null}
+
+      <Sheet open={filtering} onOpenChange={setFiltering} title="Filter" footer={<div className="flex gap-2"><Button variant="primary" onClick={() => setFiltering(false)}>{data ? `Show ${memories(data.memories.length)}` : "Show"}</Button>
+        {filters.length ? <Button onClick={() => { for (const f of filters) set(f.key, ""); }}>Clear</Button> : null}</div>}>
+        <div className="space-y-6">
+          <fieldset><legend className="text-sm font-medium">Kind</legend><div className="mt-2 flex flex-wrap gap-2">{[{ id: "", many: "Everything" }, ...KINDS].map((k) => (
+            <button type="button" key={k.id} onClick={() => set("kind", k.id)} aria-pressed={kind === k.id} className={chip(kind === k.id)}>{k.many}</button>))}</div></fieldset>
+          {shares ? <label className="block text-sm font-medium">Space
+            <select value={space} onChange={(e) => set("space", e.target.value)} className={`mt-2 font-normal ${inputCls}`}><option value="">All</option>{me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label> : null}
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm"><input type="checkbox" checked={!!old} onChange={(e) => set("old", e.target.checked ? "1" : "")} className="h-5 w-5 accent-[var(--color-iris)]" />
+            <span><span className="font-medium">Needs an update</span><span className="block text-[13px] text-graphite">A status nobody changed for 30 days</span></span></label>
+        </div>
+      </Sheet>
 
       {selecting && data ? <DockBar><SelectBar entities={data.entities} ids={[...selected]}
         all={data.memories.filter((m) => m.writable).map((m) => m.id)} onAll={(ids) => pick(ids, true)} onClear={() => setSelected(new Set())}
@@ -174,7 +203,7 @@ function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { ent
     setError(""); setBusy(true);
     try {
       const r = await api.bulk({ ids, add_about: [tag] });
-      onDone([r.retagged ? `Filed ${plural(r.retagged, "memory", "memories")} under ${e.label}.` : `Already under ${e.label}.`,
+      onDone([r.retagged ? `Filed ${memories(r.retagged)} under ${e.label}.` : `Already under ${e.label}.`,
         ...(r.skipped.count ? [`${r.skipped.count} left as ${r.skipped.count === 1 ? "it was" : "they were"}.`] : []), ...(r.skipped.reasons ?? [])].join(" "));
     } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
   };
@@ -198,166 +227,6 @@ function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { ent
         <Button aria-expanded={more} aria-controls="select-more" onClick={() => setMore(!more)}>More</Button>
         <Button variant="primary" disabled={!n} onClick={onMove}>Move</Button>
       </div>
-    </div>
-  );
-}
-
-function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; onClose: () => void; onDone: (msg: string, id?: string) => void; onMove: (id: string) => void }) {
-  const isNew = item === "new";
-  const m = isNew ? null : item;
-  const [text, setText] = useState("");
-  const [kind, setKind] = useState<Kind>("preference");
-  const [space, setSpace] = useState("~");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [touched, setTouched] = useState(false);
-  const [aboutIds, setAboutIds] = useState<string[]>([]);
-  const [splitting, setSplitting] = useState<{ text: string; about: string }[] | null>(null);
-  const [history, setHistory] = useState<{ id: string; text: string; from: string; created_at: string; ended_at: string | null }[] | null>(null);
-  const DRAFT = "cf-draft-new";
-  useEffect(() => {
-    let draft: { text?: string; kind?: Kind } = {};
-    if (isNew) { try { draft = JSON.parse(localStorage.getItem(DRAFT) ?? "{}"); } catch { /* no draft */ } }
-    setText(m?.text ?? draft.text ?? ""); setKind(m?.kind ?? draft.kind ?? "preference"); setSpace(m?.space ?? "~"); setError(""); setTouched(false);
-    setAboutIds(m ? m.about.map((a) => a.id) : defaultAbout ? [defaultAbout] : []); setSplitting(null); setHistory(null);
-  }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A new entry survives closing the panel or reloading, until it's added.
-  useEffect(() => { if (isNew) { try { localStorage.setItem(DRAFT, JSON.stringify({ text, kind })); } catch { /* storage off */ } } }, [isNew, text, kind]);
-  const empty = !text.trim();
-
-  const run = async <T,>(f: () => Promise<T>, msg: string | ((r: T) => string)) => {
-    setBusy(true); setError("");
-    try { const r = await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  };
-  const save = () => isNew
-    ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. It isn't in force yet: an owner of ${spaceName(space)} confirms rules there first.` : "Added. Your AI tools see it from their next conversation.")
-    : run(() => api.edit(m!.id, { text, kind, about: aboutIds }), (r) => r.state === "proposed" && m!.state === "confirmed"
-      ? `Saved as a suggestion. The current rule stays in force until an owner of ${spaceName(m!.space)} confirms yours.` : "Saved. The old version is kept in its history.");
-  const readOnly = !!m && !m.writable;
-  const hint = KINDS.find((k) => k.id === kind)?.hint;
-
-  return (
-    <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={isNew ? "Add to your context" : "Edit"}
-      description={m ? `From ${m.from}, ${date(m.created_at)}` : "Your AI tools will see this in their next conversation."}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (empty) { document.getElementById("ed-text")?.focus(); return; } if (!readOnly) void save(); }} className="flex flex-col gap-4">
-        <div>
-          <label htmlFor="ed-kind" className="text-sm font-medium">What kind of thing is it?</label>
-          <select id="ed-kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)} disabled={readOnly}
-            className="mt-2 w-full rounded-md border border-rule bg-sheet px-3 py-2">
-            {KINDS.map((k) => <option key={k.id} value={k.id}>{k.one}</option>)}
-          </select>
-          {hint ? <p className="mt-1 text-[13px] text-graphite">{hint}.</p> : null}
-        </div>
-        <div>
-          <label htmlFor="ed-text" className="text-sm font-medium">What should your AI tools know?</label>
-          <textarea id="ed-text" value={text} onChange={(e) => setText(e.target.value)} onBlur={() => setTouched(true)} rows={4} maxLength={2000} readOnly={readOnly}
-            aria-invalid={touched && empty} aria-describedby="ed-text-help"
-            className={`mt-2 w-full rounded-md border bg-sheet px-3 py-2 font-serif text-[17px] leading-snug ${touched && empty ? "border-danger" : "border-rule"}`} />
-          <p id="ed-text-help" className={`mt-1 text-[13px] ${touched && empty ? "text-danger" : "text-graphite"}`}>{touched && empty
-            ? "Write what your AI tools should know, e.g. \"Prefers aisle seats on short flights.\""
-            : "Write it so it makes sense on its own, e.g. \"Prefers aisle seats on short flights.\""}</p>
-        </div>
-        <About entities={entities} value={aboutIds} onChange={setAboutIds} readOnly={readOnly} />
-        {m && !readOnly ? (
-          <div className="flex items-center justify-between gap-3">
-            <p className="min-w-0 text-sm"><span className="font-medium">Where</span> <span className="ml-2 break-words">{spaceName(m.space)}</span></p>
-            <Button type="button" className="shrink-0" onClick={() => {
-              if (text.trim() !== m.text || kind !== m.kind || aboutIds.join() !== m.about.map((a) => a.id).join()) { setError("Save your changes first, then move it."); return; }
-              onMove(m.id);
-            }}>Move…</Button>
-          </div>) : null}
-        {isNew ? (
-          <div>
-            <label htmlFor="ed-space" className="text-sm font-medium">Save to</label>
-            <select id="ed-space" value={space} onChange={(e) => setSpace(e.target.value)} className="mt-2 w-full rounded-md border border-rule bg-sheet px-3 py-2">
-              {me.spaces.filter((s) => s.writable).map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}
-            </select>
-          </div>) : null}
-        {readOnly ? <Notice>You can read this, but only editors of {spaceName(m!.space)} can change it.</Notice> : null}
-        {!readOnly ? <div className="sticky bottom-0 z-10 -mx-6 flex flex-wrap gap-2 border-t border-rule bg-sheet px-6 py-3 lg:static lg:mx-0 lg:border-0 lg:p-0">
-          {error ? <div className="w-full"><Notice tone="error">{error}</Notice></div> : null}
-          <Button variant="primary" type="submit" aria-busy={busy}>{busy ? "Saving…" : isNew ? "Add" : "Save changes"}</Button>
-          <Button type="button" onClick={onClose}>{isNew ? "Keep as draft" : "Cancel"}</Button></div> : null}
-      </form>
-
-      {m && !readOnly ? (
-        <div className="mt-8 border-t border-rule pt-5">
-          <h3 className="text-sm font-semibold">Mixes several things?</h3>
-          {!splitting ? <>
-            <p className="mt-1 text-[13px] text-graphite">Split it into separate items, each about one person or project, so each can change on its own.</p>
-            <Button type="button" className="mt-3" onClick={() => setSplitting((m.about.length > 1 ? m.about : [...m.about, { id: "", label: "", me: false }]).map((a, i) => ({ text: i === 0 ? m.text : "", about: a.id })))}>Split into separate items</Button>
-          </> : <div className="mt-3 space-y-4">
-            {splitting.map((p, i) => (
-              <div key={i} className="rounded-md border border-rule p-3">
-                <label htmlFor={`sp-${i}`} className="text-[13px] font-medium">Part {i + 1}</label>
-                <textarea id={`sp-${i}`} rows={2} value={p.text} onChange={(e) => setSplitting(splitting.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))}
-                  placeholder={i === 0 ? m.text : "e.g. the part about someone else"} className="mt-1 w-full rounded-md border border-rule bg-sheet px-3 py-2 font-serif text-[16px]" />
-                <label htmlFor={`spa-${i}`} className="mt-2 block text-[13px] text-graphite">About</label>
-                <select id={`spa-${i}`} value={p.about} onChange={(e) => setSplitting(splitting.map((x, j) => (j === i ? { ...x, about: e.target.value } : x)))}
-                  className="mt-1 w-full min-h-11 rounded-md border border-rule bg-sheet px-3 sm:min-h-9">
-                  <option value="">You</option>{entities.filter((e) => e.type !== "you").map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
-                </select>
-              </div>))}
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={() => setSplitting([...splitting, { text: "", about: "" }])}>Add a part</Button>
-              <Button type="button" variant="primary" disabled={busy} onClick={() => {
-                const parts = splitting.filter((p) => p.text.trim());
-                if (parts.length < 2) { setError("Write at least two parts."); return; }
-                void run(() => api.split(m.id, parts.map((p) => ({ text: p.text, kind, about: p.about ? [p.about] : [] }))), `Split into ${parts.length} items. The original is kept in their history.`);
-              }}>Save the parts</Button>
-              <Button type="button" variant="plain" className="text-graphite" onClick={() => setSplitting(null)}>Cancel</Button>
-            </div>
-          </div>}
-        </div>) : null}
-
-      {m ? (
-        <details className="mt-8 border-t border-rule pt-5" onToggle={(e) => { if ((e.target as HTMLDetailsElement).open && !history) api.history(m.id).then((h) => setHistory(h.versions), () => setHistory([])); }}>
-          <summary className="cursor-pointer text-sm font-semibold">History</summary>
-          {history === null ? <p className="mt-2 text-[13px] text-graphite">Loading…</p> : (
-            <ol className="mt-3 space-y-3">{history.map((v, i) => (
-              <li key={v.id} className="border-l-2 border-rule pl-3">
-                <p className={`font-serif text-[15px] ${i ? "text-graphite line-through decoration-rule" : ""}`}>{v.text}</p>
-                <p className="text-[12px] text-graphite">{i === 0 ? "Current version" : "Earlier version"}, saved {new Date(v.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} from {v.from}
-                  {v.ended_at ? `; replaced ${new Date(v.ended_at).toLocaleDateString(undefined, { dateStyle: "medium" })}` : ""}</p>
-              </li>))}</ol>)}
-        </details>) : null}
-
-      {m && !readOnly ? (
-        <div className="mt-8 border-t border-rule pt-5">
-          <h3 className="text-sm font-semibold">No longer right?</h3>
-          <p className="mt-1 text-[13px] text-graphite">End it if it was true but isn't anymore: it stays in the history, and your AI tools stop using it. Delete it if it was never right.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="button" disabled={busy} onClick={() => run(() => api.end(m.id), "Ended. It's kept in the history, and your AI tools stop using it.")}>End it</Button>
-            <Confirm title="Delete this for good?" action="Delete" onConfirm={() => run(() => api.remove(m.id), "Deleted.")}
-              body={<><p className="font-serif text-[16px] text-ink">"{m.text}"</p><p className="mt-2">It's removed from your context and its history. This can't be undone.</p></>}
-              trigger={<Button type="button" variant="plain" className="text-danger" disabled={busy}>Delete for good…</Button>} />
-          </div>
-        </div>) : null}
-    </Sheet>
-  );
-}
-
-/** Who or what a memory is about: the first is its main subject (it's listed under it). */
-function About({ entities, value, onChange, readOnly }: { entities: EntityItem[]; value: string[]; onChange: (v: string[]) => void; readOnly: boolean }) {
-  const label = (id: string) => entities.find((e) => e.id === id)?.label ?? "Someone";
-  const rest = entities.filter((e) => e.type !== "you" && !value.includes(e.id));
-  return (
-    <div>
-      <span id="ed-about" className="text-sm font-medium">About</span>
-      <div className="mt-2 flex flex-wrap items-center gap-2" aria-labelledby="ed-about">
-        {value.length === 0 ? <span className="text-sm text-graphite">You</span> : value.map((id, i) => (
-          <span key={id} className="inline-flex items-center gap-1 rounded-full border border-rule bg-paper py-1 pl-3 pr-1 text-sm">
-            {label(id)}{i === 0 && value.length > 1 ? <span className="text-[12px] text-graphite">main</span> : null}
-            {!readOnly ? <button type="button" aria-label={`Remove ${label(id)}`} onClick={() => onChange(value.filter((x) => x !== id))}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-graphite hover:text-ink">×</button> : null}
-          </span>))}
-        {!readOnly && rest.length ? (
-          <select aria-label="Add who or what it's about" value="" onChange={(e) => { if (e.target.value) onChange([...value, e.target.value]); }}
-            className="min-h-9 rounded-full border border-dashed border-rule bg-sheet px-3 text-sm text-graphite">
-            <option value="">Add a person or project…</option>{rest.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
-          </select>) : null}
-      </div>
-      <p className="mt-1 text-[13px] text-graphite">The first one is the main subject; it's listed under it.</p>
     </div>
   );
 }

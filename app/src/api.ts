@@ -1,16 +1,29 @@
 // Talks to core's /api/v1 with the session cookie; changes carry the CSRF token from /me.
 export type Kind = "rule" | "preference" | "fact" | "decision" | "status" | "handoff";
 export interface Me { user: string; label: string; email: string | null; csrf: string; counts: { memories: number; review: number; duplicates: number; setup?: number; skills?: number;
-    waiting?: { rules: number; memories: number; moves: number; skills: number; sources: number } };
-  onboarding?: { connected: number; setup_done: number; saved_from_tools: number; devices: number | null };
+    waiting?: { rules: number; memories: number; moves: number; skills: number; sources: number };
+    /** What waits for an answer, one for each question. */
+    decisions?: number; documents?: number; chats?: number };
+  invitations?: Invitation[];
+  /** The newest moment an AI tool read this person's context, and how many are connected. */
+  last_read?: { name: string; at: string } | null; tools?: number;
   spaces: { path: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean }
+export interface Invitation { space: string; role: "owner" | "editor" | "reader"; invited_by: string }
 export interface MemoryItem { id: string; kind: Kind; text: string; detail: string | null; space: string; state: "proposed" | "confirmed";
-  writable: boolean; about: { id: string; label: string; me: boolean }[]; from: string; created_at: string; updated_at: string }
+  writable: boolean; about: { id: string; label: string; me: boolean }[]; from: string; created_at: string; updated_at: string;
+  /** Not in force yet: whether this person can accept it. */
+  yours_to_accept?: boolean;
+  /** Where an AI tool asked to move it; this person decides. */
+  move_to?: string }
+/** One line of what AI tools read first. */
+export interface BriefLine { id: string; kind: Kind; text: string; space: string; about: string | null }
+export interface Brief { markdown: string; focus: { id: string; type: string; label: string } | null; sections: Record<"rules" | "you" | "now" | "more", BriefLine[]>; omitted: number }
 export interface EntityItem { id: string; label: string; type: string; space: string; aliases: string[]; description: string | null; memories: number; writable: boolean }
 export interface MemoryDuplicate { similarity: number; items: { id: string; kind: string; text: string; space: string; about: string; updated_at: string }[] }
 /** `widens`: more people see the first than the second. */
 export interface Duplicate { reason: string; widens: boolean; items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[] }
-export interface MoveItem { id: string; record: string; label: string; from: string; to: string; group?: string; widens?: boolean; takes?: boolean; then_owner?: boolean }
+/** Moves an AI tool asked for in one go: one question. `by`: whose tool, when it isn't this person's. `seen` goes back with the answer. */
+export interface MoveAsk { id: string; to: string; by: string | null; more: People; fewer: People; invited: number; rules: MoveSpace["rules"]; one_way: number; seen: string; items: (MoveThing & { move: string; from: string })[] }
 /** What moving some things to each space would mean (POST /move/preview, src/hosted/moving.ts); `seen` goes back with the move. */
 export interface People { count: number; names: string[] }
 export interface Stay { id: string; text: string; why: string }
@@ -31,7 +44,11 @@ export interface SourceChangedItem { id: string; kind: string; text: string; spa
   citation: { document: { id: string; title: string; url: string | null; space: string; source_kind: string } | null; status: "changed" | "deleted";
     cited_anchor: string | null; anchor: string | null; heading_path: string[]; passage: string | null; quote: string | null } }
 export interface ReviewItem { id: string; kind: string; text: string; detail?: string | null; space: string; by: string; at: string;
-  about?: string | null; citation?: ReviewCitation; possible_duplicate?: { id: string; text: string } | null; widening?: boolean }
+  about?: string | null; citation?: ReviewCitation; possible_duplicate?: { id: string; text: string } | null; widening?: boolean;
+  /** What accepting it ends. */
+  replaces?: { id: string; text: string }[];
+  /** What the page showed, to send back with the answer. */
+  seen: string }
 export interface SkillWaiting { skill: string; name: string; version: number; space: string; by: string; warnings: string[]; note: string | null; at: string }
 export interface SkillListItem { id: string; name: string; description: string; space: string; writable: boolean; can_confirm: boolean;
   confirmed: { version: number; by: string; at: string } | null; pending: { version: number; at: string; by: string; warnings: string[] }[]; updated_at: string }
@@ -111,13 +128,13 @@ export const api = {
   upload,
   putFile,
   me: async () => { const m = await call<Me>("/me"); csrf = m.csrf; return m; },
-  brief: (focus?: string) => call<{ markdown: string }>(`/brief${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`),
+  brief: (focus?: string) => call<Brief>(`/brief${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`),
   lookAtMove: (ids: string[], offer = false) => call<MoveLook>("/move/preview", { method: "POST", body: { ids, offer } }),
   /** Moves at once, as the person who was shown who will see it; 409 (NotMoved) when that changed meanwhile. The sheet
    *  stays open while it runs, so it gives up at some point. */
   move: (b: { ids: string[]; move_to: string; seen: string; restore?: string[] }) => call<Moved>("/bulk", { method: "POST", body: { ...b, confirm: true }, timeout: 30_000 }),
   bulk: (b: { ids: string[]; add_about?: string[]; remove_about?: string[] }) => call<BulkResult>("/bulk", { method: "POST", body: b }),
-  context: (p: { q?: string; kind?: string; space?: string; about?: string } = {}) =>
+  context: (p: { q?: string; kind?: string; space?: string; about?: string; old?: string; id?: string } = {}) =>
     call<{ memories: MemoryItem[]; entities: EntityItem[] }>(`/context?${new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][])}`),
   graph: (space?: string) => call<GraphData>(`/graph${space ? `?space=${encodeURIComponent(space)}` : ""}`),
   add: (b: { kind: Kind; text: string; space?: string; about?: string[] }) => call<{ id: string; state: "proposed" | "confirmed" | null }>("/memories", { method: "POST", body: b }),
@@ -126,16 +143,15 @@ export const api = {
   edit: (id: string, b: { text?: string; kind?: Kind; about?: string[] }) => call<{ id: string; state?: "proposed" | "confirmed" | null }>(`/memories/${encodeURIComponent(id)}`, { method: "PATCH", body: b }),
   end: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}/end`, { method: "POST" }),
   remove: (id: string) => call<{ ok: true }>(`/items/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  review: () => call<{ proposed: ReviewItem[]; moves: MoveItem[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] }>("/review"),
+  review: () => call<{ proposed: ReviewItem[]; moves: MoveAsk[]; skills?: SkillWaiting[]; source_changed?: SourceChangedItem[] }>("/review"),
   stillTrue: (id: string) => call<{ ok: boolean }>(`/review/source-changed/${encodeURIComponent(id)}`, { method: "POST", body: { action: "still_true" } }),
-  decide: (id: string, action: "confirm" | "reject" | "as_preference", except?: string[]) =>
-    call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action, ...(except?.length ? { except } : {}) } }),
-  confirmEdited: (id: string, text: string, detail: string | null) =>
-    call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action: "confirm", text, detail: detail ?? "" } }),
-  keepExisting: (id: string, existing: string) =>
-    call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action: "keep_existing", existing } }),
-  decideDocument: (doc: string, action: "confirm" | "reject", except?: string[]) =>
-    call<{ ok: boolean; count: number }>(`/review/documents/${encodeURIComponent(doc)}`, { method: "POST", body: { action, ...(except?.length ? { except } : {}) } }),
+  /** An answer to something that waits: `seen` says what the page showed. 409 when that changed meanwhile: nothing happened. */
+  decide: (x: { id: string; seen: string }, action: "confirm" | "reject" | "as_preference" | "keep_existing", more: { text?: string; detail?: string; existing?: string; except?: string[] } = {}) =>
+    call<{ ok: boolean; id?: string | null }>(`/review/${encodeURIComponent(x.id)}`, { method: "POST", body: { action, seen: x.seen, ...more } }),
+  /** Right after accepting: it waits again. */
+  undoAccept: (id: string) => call<{ ok: boolean }>(`/review/${encodeURIComponent(id)}`, { method: "POST", body: { action: "undo" } }),
+  decideDocument: (doc: string, action: "confirm" | "reject", items: { seen: string }[], except: string[] = []) =>
+    call<{ ok: boolean; count: number }>(`/review/documents/${encodeURIComponent(doc)}`, { method: "POST", body: { action, seen: items.map((x) => x.seen), except } }),
   skills: () => call<{ skills: SkillListItem[] }>("/skills"),
   skill: (id: string) => call<SkillDetail>(`/skills/${encodeURIComponent(id)}`),
   skillVersion: (id: string, v: number) => call<SkillReview>(`/skills/${encodeURIComponent(id)}/versions/${v}`),

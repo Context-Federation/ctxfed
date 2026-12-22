@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Back } from "../components/Nav";
 import { api } from "../api";
 import { Button, Confirm, inputCls, LoadError, Section } from "../components/ui";
 import { useMessages } from "../components/Messages";
@@ -27,6 +28,7 @@ export function Team() {
 
   const head = (
     <>
+      <Back to="/settings">Settings</Back>
       <h1 className="text-[28px] font-semibold tracking-tight">Team</h1>
       {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
     </>
@@ -39,7 +41,7 @@ export function Team() {
         <p className="text-[24px] font-semibold">You're on {t.owner}'s team</p>
         <p className="mt-2 text-sm text-graphite">Their Team plan covers you: Team limits, the assistant, and work use. If they remove you, you keep everything you saved, on the Free plan.</p>
       </section>
-      <p className="mt-6 text-sm text-graphite">Want to share context with them? Create a shared space on <Link className="text-iris underline" to="/spaces">Spaces</Link> and invite them there. A team pays for people; spaces decide who sees what.</p>
+      <p className="mt-6 text-sm text-graphite">A seat does not add you to a space. To share context, create one in <Link className="text-iris underline" to="/spaces">Spaces</Link> and invite people there.</p>
     </div>
   );
 
@@ -47,7 +49,7 @@ export function Team() {
     <div>{head}
       <section className="mt-6 rounded-lg border border-rule bg-sheet p-5">
         <p className="text-lg font-semibold">One plan for a few people</p>
-        <p className="mt-2 max-w-[65ch] text-sm text-graphite">With Team you pay for seats (from 3) and add the people by email. Everyone gets Team limits and the assistant, and can use it for work. Shared spaces decide what each of you sees.</p>
+        <p className="mt-2 max-w-[65ch] text-sm text-graphite">With Team you pay for seats (from 3) and add the people by email. Everyone gets Team limits and the assistant, and can use it for work. A seat does not add someone to a space: you invite people there yourself.</p>
         {t.canBuy ? <Link to="/billing#plans" className="mt-4 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white sm:min-h-9">See Team on Billing</Link> : <p className="mt-4 text-sm text-graphite">Team isn't available yet.</p>}
       </section>
     </div>
@@ -57,6 +59,7 @@ export function Team() {
   return (
     <div>{head}
       <p className="mt-1 text-graphite">{t.used} of {t.seats} seats in use, including yours.{free > 0 ? ` ${free} free.` : ""}</p>
+      <p className="mt-1 text-graphite">A seat does not add someone to a space. Invite them in <Link className="text-iris underline" to="/spaces">Spaces</Link> too.</p>
 
       <Section id="add" title="Add someone" description="They sign in with this email (Google or Microsoft) and Team is theirs. No email is sent: share the link yourself.">
         <form noValidate onSubmit={(e) => { e.preventDefault(); void act(() => api.post<{ message: string }>("/team/members", { email })).then(() => setEmail("")); }}

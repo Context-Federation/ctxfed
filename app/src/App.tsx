@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { api, type ApiError, type Me } from "./api";
 import { Layout } from "./components/Layout";
 import { MessagesProvider } from "./components/Messages";
@@ -13,7 +13,7 @@ import { Billing } from "./pages/Billing";
 import { Team } from "./pages/Team";
 import { Chats } from "./pages/Chats";
 import { Connections } from "./pages/Connections";
-import { Settings } from "./pages/Settings";
+import { BringIn, DeleteAccount, Settings } from "./pages/Settings";
 import { Spaces } from "./pages/Spaces";
 import { SpaceOverviewPage } from "./pages/SpaceOverview";
 import { CompanySetup } from "./pages/CompanySetup";
@@ -40,7 +40,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<Home me={me} onChange={refresh} />} />
           <Route path="/context" element={<Context me={me} onChange={refresh} />} />
-          <Route path="/map" element={<Suspense fallback={<p className="text-graphite">Loading the map…</p>}><MapPage /></Suspense>} />
+          <Route path="/map" element={<Suspense fallback={<p className="p-8 text-graphite">Loading the map…</p>}><MapPage /></Suspense>} />
           <Route path="/timeline" element={<Timeline me={me} />} />
           {me.features.includes("plan") ? <Route path="/billing" element={<Billing />} /> : null}
           {me.features.includes("team") ? <Route path="/team" element={<Team />} /> : null}
@@ -55,14 +55,22 @@ export function App() {
           <Route path="/spaces" element={<Spaces onChange={refresh} />} />
           <Route path="/setup/company" element={<CompanySetup me={me} onChange={refresh} />} />
           {/* A space path can have slashes (novapay/engineering): the rest of the URL is the path. */}
-          <Route path="/spaces/*" element={<SpaceOverviewPage me={me} onChange={refresh} />} />
-          <Route path="/settings" element={<Settings me={me} onChange={refresh} />} />
+          <Route path="/spaces/*" element={<Space me={me} onChange={refresh} />} />
+          <Route path="/settings" element={<Settings me={me} />} />
+          <Route path="/settings/import" element={<BringIn onChange={refresh} />} />
+          <Route path="/settings/delete" element={<DeleteAccount />} />
           {me.admin ? <Route path="/admin" element={<Admin />} /> : null}
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Layout></MessagesProvider>
     </BrowserRouter>
   );
+}
+
+/** Your own space is your context: it has no members, and no page of its own. */
+function Space({ me, onChange }: { me: Me; onChange: () => void }) {
+  const path = useParams()["*"] ?? "";
+  return path.startsWith("~") ? <Navigate replace to={me.spaces.length > 1 ? `/context?space=${encodeURIComponent(path)}` : "/context"} /> : <SpaceOverviewPage me={me} onChange={onChange} />;
 }
 
 function NoStart({ error, retry }: { error: ApiError; retry: () => void }) {

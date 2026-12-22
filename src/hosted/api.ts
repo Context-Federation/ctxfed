@@ -14,7 +14,7 @@ import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
-import { moveSuggestions, setSpaceDescription, spaceOverview, spacesHealth } from "./overview.js";
+import { moveSuggestions, STALE_DAYS, setSpaceDescription, spaceOverview, spacesHealth } from "./overview.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountKnowledgeApi } from "./api-knowledge.js";
 import { mountSourcesApi } from "./api-sources.js";
@@ -178,6 +178,9 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const kind = typeof req.query.kind === "string" ? req.query.kind : "";
     const space = typeof req.query.space === "string" ? req.query.space : "";
     const about = typeof req.query.about === "string" ? req.query.about : "";
+    // One memory by id; or only what needs an update: a "where it stands" that nobody touched for a while.
+    const id = typeof req.query.id === "string" ? req.query.id : "";
+    const old = req.query.old === "1" ? new Date(Date.now() - STALE_DAYS * 86_400_000).toISOString() : "";
     const entities = cf.store.entities(access.readable).filter((e: Entity) => isCurrent(e));
     const byId = new Map(entities.map((e) => [e.id, e]));
     const meId = cf.store.user(user)!.me;
@@ -186,13 +189,14 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const asked = new Map(pendingFor(cf, user).moves.map((m) => [m.record, m.to]));
     const memories = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m))
       .filter((m) => (!kind || m.kind === kind) && inSpace(m.space) && (!about || m.about.includes(about) || m.scope.includes(about)))
+      .filter((m) => (!id || m.id === id) && (!old || (m.kind === "status" && m.state === "confirmed" && m.updated_at < old)))
       .filter((m) => !q || matchesQuery(q, `${m.text} ${m.about.map(label).join(" ")}`))
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .slice(0, 500)
       .map((m) => ({
         id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), state: m.state,
         writable: access.writable.has(m.space), about: m.about.filter((a) => byId.has(a)).map((a) => ({ id: a, label: label(a), me: a === meId })),
-        from: writerLabel(cf, access, m), created_at: m.created_at, updated_at: m.updated_at, ...(asked.has(m.id) ? { move_to: asked.get(m.id) } : {}),
+        from: writerLabel(cf, access, m), created_at: m.created_at, updated_at: m.updated_at, ...(m.state === "proposed" ? { yours_to_accept: cf.mayDecide(user, m) } : {}), ...(asked.has(m.id) ? { move_to: asked.get(m.id) } : {}),
       }));
     const counts = new Map<string, number>();
     for (const m of cf.store.memories(access.readable).filter((x: Memory) => isCurrent(x))) for (const a of m.about) counts.set(a, (counts.get(a) ?? 0) + 1);

@@ -51,19 +51,32 @@ All notable changes to this project are listed here. The format follows
   signed-in person (spec §4.7.4 and §8.1, fixture F33: no tool argument confirms a move).
 - One message area on every page of the web app, in view above the bottom bar, that stays for moves and errors.
 - `POST /api/v1/claude-code/keys/:id/renew`: a new key for a set-up that wasn't finished; the old one stops working.
-- Owners can enter a new token or API key for a source on the Knowledge page: when it expired, or when the person who
+- Owners can enter a new token or API key for a source on the Documents page: when it expired, or when the person who
   connected the source left. The source's documents stay.
 - `ctxfed --version`, `ctxfed help <command or topic>` and `ctxfed help all`. `ctxfed` on its own shows the everyday
   commands. Unknown commands and options are named, with the closest one suggested.
 - `npm run app-commands`: runs every command the web app shows with the package npm would publish, in CI and in
   `npm run regression`.
 - A test that keeps what tool definitions and instructions cost every session within today's size.
-- Connections: change which spaces a connected AI tool uses and where it saves, without connecting it again
+- AI tools: change which spaces a connected AI tool uses and where it saves, without connecting it again
   (`PATCH /api/v1/connections/:id`, and `/claude-code/keys/:id`; spec §4.7.3). Only its signed-in owner can, and it counts
   at once. After creating or joining a space, one tap lets your tools use it.
-- Connections shows when each tool last read your context, so you can see that it works.
+- AI tools shows when each tool last read your context, so you can see that it works.
 
 ### Changed
+- The web app has five entries, the same on a phone and a computer: Home, Context, AI tools, Spaces (once you share one)
+  and Settings. The phone's Menu is gone. Map, History, Skills and selecting are under More in Context; Documents and
+  Chats are tabs there; Team, Billing, Admin and signing out are in Settings. Every old address keeps working.
+- New names: Connections is AI tools, Review is Needs you, Knowledge is Documents, Timeline is History, "Only you" is Personal.
+- Home shows one card at a time (an invitation, a decision to accept, edit or dismiss there, an unfinished set-up), one
+  field to tell your AI tools something new, and what they read first as lines you can tap to change. The checklist and
+  the stacked notices are gone.
+- Needs you shows only the groups that have something, rules one by one and never all at once; duplicates and changed
+  documents are folded under Tidy up and no longer counted in the badge.
+- API: an answer to something that waits (`POST /api/v1/review/:id`, `/review/documents/:doc`) must send the `seen`
+  value that came with it, and is refused with 409 (`changed`) when it changed since. New: action `undo`, which takes
+  an acceptance back. `GET /review` groups moves by what was asked. `GET /brief` also returns `sections`. `GET /me` has
+  `invitations`, `last_read`, `tools` and `counts.decisions`, and no longer `onboarding`.
 - Connecting a tool: one list of steps for Claude, ChatGPT, Claude Code, Codex, Cursor and others, on a page that notices by
   itself when the tool is connected and has read your context. "I've added it", "Skip" and
   `POST /api/v1/connections/:id/setup` are gone. Claude Code and keeping its chats are one set-up with one command.
@@ -80,7 +93,7 @@ All notable changes to this project are listed here. The format follows
 - `ctxfed doctor` ends with "All good" or the first thing to fix. "Not checked" and "Needs authentication" are notes
   with the next step, and hooks whose program is gone are reported.
 - Shorter tool descriptions.
-- Home says what waits by kind ("1 rule and 4 moves"); `/me` has the numbers in `counts.waiting`.
+- `/me` has what waits by kind in `counts.waiting`.
 - A space's page no longer suggests moving things because they match the space's description, nor family.
 - A new page in the web app starts at its top with its heading focused. Without a connection, pages say so in plain
   words with Try again.

@@ -14,8 +14,8 @@ import { Button, inputCls, Notice } from "./ui";
 // - Cursor: cursor.com/docs/mcp/install-links. Where its settings show the sign-in wasn't confirmed, so the step says what to look for.
 
 const NAME = "context-federation";
-const QUESTION = "What does Context Federation know about me?";
-const WAIT_MS = 2 * 60_000;
+export const QUESTION = "What does Context Federation know about me?";
+export const WAIT_MS = 2 * 60_000;
 const HOUR = 3_600_000;
 /** Connected in the last hour, and nothing has come of it yet: its steps go on where the person left. */
 export const isFresh = (c: Connection) => !c.last_read && !c.untracked && Date.now() - Date.parse(c.since) < HOUR;
@@ -32,9 +32,9 @@ export function CopyButton({ value, label, primary = false, unseen = false }: { 
     {unseen && state === "failed" ? <Value>{value}</Value> : null}
   </>;
 }
-const Value = ({ children, code = false }: { children: string; code?: boolean }) => (
+export const Value = ({ children, code = false }: { children: string; code?: boolean }) => (
   <p className={`select-all whitespace-pre-wrap rounded-md bg-paper px-3 py-2 text-[13px] leading-relaxed [overflow-wrap:anywhere] ${code ? "font-mono" : ""}`}>{children}</p>);
-const OpenLink = ({ href, children, primary = false }: { href: string; children: ReactNode; primary?: boolean }) => (
+export const OpenLink = ({ href, children, primary = false }: { href: string; children: ReactNode; primary?: boolean }) => (
   <a href={href} {...(href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})} className={`inline-flex min-h-11 items-center gap-2 rounded-md px-4 text-sm font-medium sm:min-h-9 ${primary ? "bg-iris text-white dark:text-paper" : "border border-rule bg-sheet hover:border-graphite"}`}>
     {children}<ExternalLink size={15} aria-hidden /><span className="sr-only"> (opens in another window)</span></a>);
 
@@ -137,7 +137,7 @@ export function Finish({ tool, name, c, useLine, from = 1, before, url }: { tool
       <ol className="space-y-5 pt-2">{tool.connect(url).map((s, i) => <Step key={i} n={i + 1} title={s.title}>{s.action}</Step>)}</ol></details> : null}
   </>;
 }
-const Dot = () => <span aria-hidden className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-iris motion-reduce:animate-none" />;
+export const Dot = () => <span aria-hidden className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-iris motion-reduce:animate-none" />;
 export const Works = ({ name }: { name: string }) => (
   <p role="status" className="flex items-start gap-3 rounded-md bg-k-status/10 px-3 py-3 text-sm font-medium"><Check size={18} aria-hidden className="mt-px shrink-0 text-k-status" />It works. {name} read your context just now.</p>);
 

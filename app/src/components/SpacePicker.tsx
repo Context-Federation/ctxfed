@@ -1,10 +1,9 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ToolSpace } from "../api";
-import { inputCls } from "./ui";
+import { inputCls, spaceName } from "./ui";
 
-/** A space the way the person says it: "~" is their Personal space. The same words as the server's Allow page. */
-export const placeName = (p: string) => (p === "~" ? "Personal" : p.startsWith("~/") ? `Personal, ${p.slice(2)}` : p);
+export const placeName = spaceName;
 /** "Personal, novapay and family" */
 export const placeList = (paths: string[], and = "and") => paths.map(placeName).join(", ").replace(/, ([^,]*)$/, ` ${and} $1`);
 export const isShared = (p: string) => !p.startsWith("~");

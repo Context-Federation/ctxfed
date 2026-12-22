@@ -1,0 +1,171 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem } from "../api";
+import { More } from "./SpacePicker";
+import { Button, Confirm, inputCls, Notice, Sheet, spaceName } from "./ui";
+
+export const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+const DRAFT = "cf-draft-new";
+type Version = { id: string; text: string; from: string; created_at: string; ended_at: string | null };
+
+/** One memory, or a new one, in a panel over the page: Context and Home open the same one. `start`: the words a new one begins with. */
+export function Editor({ me, item, entities, defaultAbout = "", start, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout?: string; start?: string;
+  onClose: () => void; onDone: (msg: string, id?: string) => void; onMove: (id: string) => void }) {
+  const isNew = item === "new";
+  const m = isNew ? null : item;
+  const [text, setText] = useState("");
+  const [kind, setKind] = useState<Kind>("preference");
+  const [space, setSpace] = useState("~");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [aboutIds, setAboutIds] = useState<string[]>([]);
+  const [splitting, setSplitting] = useState<{ text: string; about: string }[] | null>(null);
+  const [history, setHistory] = useState<Version[] | null>(null);
+  useEffect(() => {
+    let draft: { text?: string; kind?: Kind } = {};
+    if (isNew) { try { draft = JSON.parse(localStorage.getItem(DRAFT) ?? "{}"); } catch { /* no draft */ } }
+    setText(m?.text ?? (start || draft.text) ?? ""); setKind(m?.kind ?? draft.kind ?? "preference"); setSpace(m?.space ?? "~"); setError(""); setTouched(false);
+    setAboutIds(m ? m.about.map((a) => a.id) : defaultAbout ? [defaultAbout] : []); setSplitting(null); setHistory(null);
+  }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A new memory survives closing the panel or reloading, until it's added.
+  useEffect(() => { if (isNew) { try { localStorage.setItem(DRAFT, JSON.stringify({ text, kind })); } catch { /* storage off */ } } }, [isNew, text, kind]);
+  const empty = !text.trim();
+
+  const run = async <T,>(f: () => Promise<T>, msg: string | ((r: T) => string)) => {
+    setBusy(true); setError("");
+    try { const r = await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  const save = () => isNew
+    ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. Your AI tools follow it once an owner of ${spaceName(space)} accepts it.` : "Added. Your AI tools see it from their next conversation.")
+    : run(() => api.edit(m!.id, { text, kind, about: aboutIds }), (r) => r.state === "proposed" && m!.state === "confirmed"
+      ? `Saved as a suggestion. The rule stays as it was until an owner of ${spaceName(m!.space)} accepts yours.` : "Saved.");
+  const readOnly = !!m && !m.writable;
+  const places = me.spaces.filter((s) => s.writable);
+  const changed = !!m && (text.trim() !== m.text || kind !== m.kind || aboutIds.join() !== m.about.map((a) => a.id).join());
+
+  const kindField = (
+    <div>
+      <label htmlFor="ed-kind" className="text-sm font-medium">Kind</label>
+      <select id="ed-kind" value={kind} onChange={(e) => setKind(e.target.value as Kind)} disabled={readOnly} className={`mt-2 ${inputCls}`}>
+        {KINDS.map((k) => <option key={k.id} value={k.id}>{k.one}</option>)}
+      </select>
+      <p className="mt-1 text-[13px] text-graphite">{KINDS.find((k) => k.id === kind)?.hint}.</p>
+    </div>);
+  const about = <About entities={entities} value={aboutIds} onChange={setAboutIds} readOnly={readOnly} />;
+
+  return (
+    <Sheet open={item !== null} onOpenChange={(v) => { if (!v) onClose(); }} title={isNew ? "Add a memory" : kindName(m?.kind ?? kind)}
+      description={m ? `From ${m.from}, ${day(m.created_at)}` : "Your AI tools see it from their next conversation."}>
+      {m?.state === "proposed" ? <div className="mb-4"><Notice>{m.kind === "rule" ? "Your AI tools won't follow this until " : "Your AI tools don't use this until "}{m.yours_to_accept
+        ? <>you accept it. <Link to="/review" className="font-medium underline">See what needs you</Link></> : <>an owner of {spaceName(m.space)} accepts it.</>}</Notice></div> : null}
+      <form noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (empty) { document.getElementById("ed-text")?.focus(); return; } if (!readOnly) void save(); }} className="flex flex-col gap-4">
+        <div>
+          <label htmlFor="ed-text" className="text-sm font-medium">What your AI tools should know</label>
+          <textarea id="ed-text" value={text} onChange={(e) => setText(e.target.value)} onBlur={() => setTouched(true)} rows={4} maxLength={2000} readOnly={readOnly}
+            aria-invalid={touched && empty} aria-describedby="ed-text-help"
+            className={`mt-2 w-full rounded-md border bg-sheet px-3 py-2 font-serif text-[17px] leading-snug ${touched && empty ? "border-danger" : "border-rule"}`} />
+          <p id="ed-text-help" className={`mt-1 text-[13px] empty:hidden ${touched && empty ? "text-danger" : "text-graphite"}`}>{touched && empty
+            ? "Write something first, e.g. \"Prefers aisle seats on short flights.\""
+            : isNew ? "So that it makes sense on its own, e.g. \"Prefers aisle seats on short flights.\"" : ""}</p>
+        </div>
+        {isNew ? <>{kindField}
+          {places.length > 1 ? <div>
+            <label htmlFor="ed-space" className="text-sm font-medium">Save to</label>
+            <select id="ed-space" value={space} onChange={(e) => setSpace(e.target.value)} className={`mt-2 ${inputCls}`}>{places.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select>
+            <p className="mt-1 text-[13px] text-graphite">{space.startsWith("~") ? "Only you can see it." : `Everyone in ${spaceName(space)} can see it.`}</p>
+          </div> : null}
+          {entities.some((e) => e.type !== "you") ? about : null}</> : null}
+        {readOnly ? <><p className="text-sm text-graphite">You can read this, not change it: it is in {spaceName(m!.space)}.</p>{kindField}{about}</> : (
+          <div className="sticky bottom-0 z-10 -mx-6 flex flex-wrap gap-2 border-t border-rule bg-sheet px-6 py-3 lg:static lg:mx-0 lg:border-0 lg:p-0">
+            {error ? <div className="w-full"><Notice tone="error">{error}</Notice></div> : null}
+            <Button variant="primary" type="submit" aria-busy={busy}>{busy ? "Saving…" : isNew ? "Add" : "Save changes"}</Button>
+            {isNew ? <Button type="button" onClick={onClose}>Keep as draft</Button> : null}</div>)}
+
+        {m && !readOnly ? <>
+          {places.length > 1 ? <div className="flex items-center justify-between gap-3 border-t border-rule pt-4">
+            <p className="min-w-0 break-words text-sm"><span className="font-medium">Where: {spaceName(m.space)}</span>{m.space.startsWith("~") ? <span className="block text-[13px] text-graphite">Only you can see it</span> : null}</p>
+            <Button type="button" className="shrink-0" onClick={() => { if (changed) { setError("Save your changes first, then move it."); return; } onMove(m.id); }}>Move</Button>
+          </div> : null}
+          <div className="flex items-center justify-between gap-3 border-t border-rule pt-4">
+            <p className="text-sm"><span className="font-medium">No longer true?</span><span className="block text-[13px] text-graphite">Your AI tools stop using it. It stays in the history.</span></p>
+            <Button type="button" className="shrink-0" disabled={busy} onClick={() => run(() => api.end(m.id), "Ended. Your AI tools stop using it.")}>End it</Button>
+          </div>
+          <details className="border-t border-rule pt-1 text-sm" onToggle={(e) => { if (e.target === e.currentTarget && e.currentTarget.open && !history) api.history(m.id).then((h) => setHistory(h.versions), () => setHistory([])); }}>
+            <More>More</More>
+            <div className="space-y-6 pt-3">
+              {kindField}{about}
+              <p className="text-[13px] text-graphite">Changed something here? Press Save changes above.</p>
+              <div>
+                <h3 className="font-medium">Says several things?</h3>
+                {!splitting ? <>
+                  <p className="mt-1 text-[13px] text-graphite">Split it, so that each can change on its own.</p>
+                  <Button type="button" className="mt-2" onClick={() => setSplitting((m.about.length > 1 ? m.about : [...m.about, { id: "", label: "", me: false }]).map((a, i) => ({ text: i === 0 ? m.text : "", about: a.id })))}>Split it</Button>
+                </> : <div className="mt-3 space-y-4">
+                  {splitting.map((p, i) => (
+                    <div key={i} className="rounded-md border border-rule p-3">
+                      <label htmlFor={`sp-${i}`} className="text-[13px] font-medium">Part {i + 1}</label>
+                      <textarea id={`sp-${i}`} rows={2} value={p.text} onChange={(e) => setSplitting(splitting.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))}
+                        placeholder={i === 0 ? m.text : "e.g. the part about someone else"} className="mt-1 w-full rounded-md border border-rule bg-sheet px-3 py-2 font-serif text-[16px]" />
+                      <label htmlFor={`spa-${i}`} className="mt-2 block text-[13px] text-graphite">About</label>
+                      <select id={`spa-${i}`} value={p.about} onChange={(e) => setSplitting(splitting.map((x, j) => (j === i ? { ...x, about: e.target.value } : x)))} className={`mt-1 ${inputCls}`}>
+                        <option value="">You</option>{entities.filter((e) => e.type !== "you").map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
+                      </select>
+                    </div>))}
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" onClick={() => setSplitting([...splitting, { text: "", about: "" }])}>Add a part</Button>
+                    <Button type="button" variant="primary" disabled={busy} onClick={() => {
+                      const parts = splitting.filter((p) => p.text.trim());
+                      if (parts.length < 2) { setError("Write at least two parts."); return; }
+                      void run(() => api.split(m.id, parts.map((p) => ({ text: p.text, kind, about: p.about ? [p.about] : [] }))), `Split into ${parts.length} memories.`);
+                    }}>Save the parts</Button>
+                    <Button type="button" variant="plain" className="text-graphite" onClick={() => setSplitting(null)}>Cancel</Button>
+                  </div>
+                </div>}
+              </div>
+              <Versions history={history} />
+              <Confirm title="Delete this for good?" action="Delete" onConfirm={() => run(() => api.remove(m.id), "Deleted.")}
+                body={<><p className="font-serif text-[16px] text-ink">"{m.text}"</p><p className="mt-2">It's removed from your context and its history. This can't be undone.</p></>}
+                trigger={<Button type="button" className="text-danger" disabled={busy}>Delete for good</Button>} />
+            </div>
+          </details></> : null}
+      </form>
+    </Sheet>
+  );
+}
+
+function Versions({ history }: { history: Version[] | null }) {
+  if (history && history.length < 2) return null;
+  return (
+    <div><h3 className="font-medium">Earlier versions</h3>
+      {history === null ? <p className="mt-1 text-[13px] text-graphite">Loading…</p> : (
+        <ol className="mt-2 space-y-3">{history.slice(1).map((v) => (
+          <li key={v.id} className="border-l-2 border-rule pl-3">
+            <p className="font-serif text-[15px] text-graphite">{v.text}</p>
+            <p className="text-[12px] text-graphite">{v.from}, {day(v.created_at)}{v.ended_at ? ` to ${day(v.ended_at)}` : ""}</p>
+          </li>))}</ol>)}</div>);
+}
+
+/** Who or what a memory is about: the first is its main subject (it's listed under it). */
+function About({ entities, value, onChange, readOnly }: { entities: EntityItem[]; value: string[]; onChange: (v: string[]) => void; readOnly: boolean }) {
+  const label = (id: string) => entities.find((e) => e.id === id)?.label ?? "Someone";
+  const rest = entities.filter((e) => e.type !== "you" && !value.includes(e.id));
+  return (
+    <div>
+      <span id="ed-about" className="text-sm font-medium">About</span>
+      <div role="group" className="mt-2 flex flex-wrap items-center gap-2" aria-labelledby="ed-about">
+        {value.length === 0 ? <span className="text-sm text-graphite">You</span> : value.map((id, i) => (
+          <span key={id} className="inline-flex items-center gap-1 rounded-full border border-rule bg-paper pl-3 pr-0.5 text-sm">
+            {label(id)}{i === 0 && value.length > 1 ? <span className="text-[12px] text-graphite">main</span> : null}
+            {!readOnly ? <button type="button" aria-label={`Remove ${label(id)}`} onClick={() => onChange(value.filter((x) => x !== id))}
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full text-graphite hover:text-ink lg:h-7 lg:w-7">×</button> : <span className="w-2.5" />}
+          </span>))}
+        {!readOnly && rest.length ? (
+          <select aria-label="Add who or what it's about" value="" onChange={(e) => { if (e.target.value) onChange([...value, e.target.value]); }}
+            className="min-h-11 rounded-full border border-dashed border-rule bg-sheet px-3 text-sm text-graphite lg:min-h-9">
+            <option value="">Add a person or project…</option>{rest.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
+          </select>) : null}
+      </div>
+    </div>
+  );
+}

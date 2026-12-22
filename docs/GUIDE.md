@@ -59,13 +59,27 @@ It must sit behind HTTPS at the base URL. In claude.ai or ChatGPT, add a custom 
 `https://cf.example.com/mcp`: the client discovers OAuth, you sign in, pick the spaces it may see and where it
 saves, and you're connected.
 
-**The web app** (`/app`): Home (your brief and first steps), Context (browse, edit, merge), Map, Timeline, Review
-(proposed rules), Chats (the chat library), Connections (AI tools and computers), Spaces (members, invites, roles),
-Settings (export, import, delete account) and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health).
+**The web app** (`/app`) has the same entries on a phone and a computer: Home, Context, AI tools, Spaces (once you share
+one) and Settings.
+
+- **Home** shows one thing at a time: an invitation, then what waits for your answer (Accept, Edit or Dismiss on the
+  card), then a set-up that isn't finished. Under it, one field to tell your AI tools something new, and what they read
+  first, in plain groups; tap a line to change it.
+- **Needs you** (`/app/review`, from Home) lists everything that waits: rules, moves AI tools asked for, suggestions from
+  documents, changed skills. Rules are accepted one by one, in the version you saw; if one changed meanwhile, you are asked
+  again. Accepting can be undone. **Tidy up**, folded at the end, holds likely duplicates and memories whose document changed.
+- **Context** is everything saved: search, one Filter, Add, and More (Select several, Map, History, Bring things in,
+  Skills). Documents and Chats are tabs there once you have any.
+- **AI tools** connects tools and says when each last read your context.
+- **Settings** holds the rest: sharing with other people, bringing things in, downloading everything, deleting the
+  account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health).
+
+Someone who shares nothing sees no roles, members or space pickers. Addresses from before (`/app/review`,
+`/app/connections#claude-code`, `/app/settings#import`, …) keep working.
 
 ### Space overview
 
-Each space has an overview page (`/app/spaces/<path>`, from Spaces or Home's "Brief for" switcher): one space at a
+Each space has an overview page (`/app/spaces/<path>`, from Spaces): one space at a
 glance instead of one view of everything. It shows the description (owners edit it), members and roles, four
 figures (freshness, gaps, review, library), where things stand (the same status, next-step and decision lines the
 space-focused brief gives agents, with statuses older than 30 days flagged), what the space knows about grouped by
@@ -76,7 +90,7 @@ sources with their sync state and last error), what waits for your review, share
 (`/app/timeline?space=<path>`).
 
 Everything counts only what you can read: the space and the sub-spaces you can read. A restricted sub-space you
-aren't a member of isn't counted, listed or named. Readers don't see sources, as on the Knowledge page.
+aren't a member of isn't counted, listed or named. Readers don't see sources, as on the Documents page.
 
 Shared spaces also get a short checklist, ticked from what is really there: describe the space, invite people, bring
 in documents (a source or uploads), draft memories from them (a source set to draft where the server drafts, or the
@@ -106,7 +120,7 @@ notes, details and sources saved with it. A project a memory is about comes alon
 organisations and what else you saved about a project are only offered. One tap moves
 it, and the message has **Undo**. If the connection drops, the message keeps **Try again**. Undo puts things back, within the same rules: it can't make anyone forget what they
 have read. A rule moved in by someone who isn't an owner waits for an owner, as before. A move an AI tool asks for
-still waits in Review when more people would see it: no tool can confirm one. When you move a thing by hand, such a request
+still waits under Needs you when more people would see it: no tool can confirm one. When you move a thing by hand, such a request
 of your own tools for it is dropped, so it can't take the thing somewhere else later.
 
 JSON API: `POST /api/v1/move/preview` with `{ "ids": […], "offer": true }` answers what each space would mean, with a
@@ -118,13 +132,13 @@ web app.
 ### Who may change what in a shared space
 
 - **Rules** are in force once an owner of the space confirmed them, however they got there. An editor's rule, saved
-  there or moved in, waits in the owners' Review. An owner who writes one in the web app has confirmed it by saving.
+  there or moved in, waits for an owner under Needs you. An owner who writes one in the web app has confirmed it by saving.
 - **Ending, deleting, replacing or moving out** a confirmed rule or skill takes an owner, in the web app. An editor is
   told so and can save a changed version, which waits; the current one stays in force. AI tools never can, and they
   can't rename or move the project those rules apply to, or drop its other names. Whoever owns the space the project is
   in can delete, merge or move it themselves.
 - **Taking anything else out**, so that others stop seeing it, is for the person who saved it or an owner. An AI tool's
-  request waits in that person's Review.
+  request waits for that person under Needs you.
 - **Merging** duplicates keeps the one more people see. The other's names and description go there only if you tick it.
 - **Removing a member** lists the spaces inside where they'd stay, and removes them there too unless you untick it.
 
@@ -155,7 +169,7 @@ waits for your review, documents), each linking to that part of the overview.
   PKCE (S256). Client metadata is fetched with an SSRF guard (no private or internal addresses).
 - **Tokens:** opaque, stored hashed, bound to this server's `/mcp` resource, 1 hour; refresh tokens rotate (30 days)
   with reuse detection. `iss` is returned on redirect (RFC 9207).
-- **What a tool may use:** chosen on the Allow page, changed later under Connections (`PATCH /api/v1/connections/:id`), only by
+- **What a tool may use:** chosen on the Allow page, changed later under AI tools (`PATCH /api/v1/connections/:id`), only by
   the signed-in person it belongs to, never by the tool. It applies at once to tokens already issued. A space includes the
   ones inside it, except restricted ones, which are ticked on their own.
 - **Losing a space:** when someone leaves a space or it is deleted, their tools lose it for good. Joining again gives it to
@@ -163,8 +177,8 @@ waits for your review, documents), each linking to that part of the overview.
 - **Allow only counts when it was meant:** the button works once the page has been visible and in focus for 0.7 seconds
   (`assets/allow.js`). Without scripts, the person signs in again for that authorization.
 - **Without a connection:** `GET /api/v1/brief?paste=1` is what the steps offer to copy: only the Personal space.
-- **Proof that it works:** Connections shows when each tool last read your context, noted at most once a minute.
-- **Claude Code against a hosted server:** Connections creates a read-only key, then
+- **Proof that it works:** AI tools shows when each tool last read your context, noted at most once a minute.
+- **Claude Code against a hosted server:** AI tools creates a read-only key, then
   `ctxfed connect claude-code --hosted https://cf.example.com` (it asks for the `cfk_…` key) installs hooks that fetch the brief from
   it. Only the repository's git remote is sent, never paths or files.
 
@@ -190,7 +204,7 @@ provider-verified emails are ever used.
 
 ## Chat library
 
-In the app: Connections, Claude Code, with "Keep my chats" ticked. It gives you one command and the keys to paste. Or
+In the app: AI tools, Claude Code, with "Keep my chats" ticked. It gives you one command and the keys to paste. Or
 step by step:
 
 ```bash
@@ -202,7 +216,7 @@ ctxfed sessions handoff <ses_id>          # a summary to paste into any other AI
 ```
 
 Secrets are replaced on your computer before anything is sent, and again on the server. ChatGPT and Claude exports
-can be uploaded on the Chats page. Format: [the session library spec](https://github.com/Context-Federation/specs).
+can be uploaded on the Chats page (in Context, or "Keep your chats" under More). Format: [the session library spec](https://github.com/Context-Federation/specs).
 
 ## Shared skills
 
@@ -211,9 +225,9 @@ files, in the open [Agent Skills](https://agentskills.io/specification) format. 
 team shares one copy, and follows [the Shared Skills spec](https://github.com/Context-Federation/specs/blob/main/skills.md).
 
 **How a skill gets shared.** An AI tool calls `save_skill`, or a person runs `ctxfed skills push <folder> --space
-<space>`. Either way the version is *proposed*: nobody gets it yet. An owner of the space opens Review (or the
+<space>`. Either way the version is *proposed*: nobody gets it yet. An owner of the space opens Needs you (or the
 Skills page) and sees the diff: permission changes (`allowed-tools` and similar) first, then warnings (scripts, hidden
-characters, `curl … | sh`, long encoded text, binary files), then every file line by line. Confirming makes it the
+characters, `curl … | sh`, long encoded text, binary files), then every file line by line. Accepting makes it the
 version that is served and synced; the previous one keeps being served until then. Editors can propose, only owners
 confirm, and an AI tool can't end or delete a confirmed skill.
 
@@ -233,7 +247,7 @@ ctxfed skills sync --project ~/code/app              # also .claude/skills and .
 ctxfed skills list
 ```
 
-The device key comes from the app (Connections, Claude Code, with "Keep my chats" ticked); give it the spaces whose skills you want. It may name
+The device key comes from the app (AI tools, Claude Code, with "Keep my chats" ticked); give it the spaces whose skills you want. It may name
 spaces you can only read. Without a server login, `ctxfed skills …` uses your local store (`--local` forces that),
 where `ctxfed skills review`, `confirm <name> <version>` and `reject` do the review at the terminal, and
 `ctxfed skills push <folder> --confirm` confirms your own skill in the same step after showing the diff.
@@ -266,7 +280,7 @@ ctxfed knowledge delete <doc_id>
 
 These work on the store on this computer (or a server's own store, on the server, with `--db` and `--as`).
 
-In hosted mode, add files on the Knowledge page (pick a space, then Add files), or with the JSON API:
+In hosted mode, add files on the Documents page (pick a space, then Add files), or with the JSON API:
 `PUT /api/v1/knowledge/documents?space=<path>&name=<file name>` with the file as the body, `GET /api/v1/knowledge`
 (`?space=`, `?q=`), `GET` and `DELETE /api/v1/knowledge/documents/<id>`.
 
@@ -292,7 +306,7 @@ In hosted mode, add files on the Knowledge page (pick a space, then Add files), 
 - Search is lexical (SQLite FTS5 with BM25 over the chunks you can read only, so hidden spaces never affect scores or
   counts), and hybrid when semantic search is on (below).
 - Importing the same file again does nothing if it is unchanged, and makes a new version if it changed.
-- Memories that cite a document from an AI tool wait on Review before they count.
+- Memories that cite a document from an AI tool wait under Needs you before they count.
 - Products gate or meter the library with the `beforeKnowledge` hook (read, add, update, delete with the size change).
 
 ### Sources: GitHub, Linear and Twenty CRM
@@ -312,7 +326,7 @@ ctxfed sources sync <src_id>
 ctxfed sources remove <src_id>                                                         # with its documents and credential
 ```
 
-In hosted mode, use Connect a source on the Knowledge page, or the JSON API: `GET /api/v1/knowledge/sources?space=`,
+In hosted mode, use Connect a source on the Documents page, or the JSON API: `GET /api/v1/knowledge/sources?space=`,
 `POST /api/v1/knowledge/sources` (`{ space, kind, config, secret?, every_minutes? }`), `PATCH`, `DELETE` and
 `POST .../sync` on `/api/v1/knowledge/sources/<id>`, `GET .../runs` for the last 20 run reports.
 
@@ -323,7 +337,7 @@ In hosted mode, use Connect a source on the Knowledge page, or the JSON API: `GE
   one, whoever asks. Only the person who entered it can make it read more; another owner enters their own. When that
   person stops being an owner of the space, or deletes their account (which deletes the credential), the source pauses
   until another owner takes it over: Resume for a public repository, or Enter your token (or API key) on the
-  Knowledge page. Replace token does the same for one that expired. The documents stay.
+  Documents page. Replace token does the same for one that expired. The documents stay.
 - **GitHub**: `repo`, `ref` (default branch), `include` and `exclude` globs (`**` matches any number of folders).
   By default: READMEs, `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` files, and Markdown under `docs/`, `adr/` and `rfc/`.
   Public repositories need no token; for a private one, make a fine-grained token for that repository only, with

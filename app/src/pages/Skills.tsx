@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type SkillDetail, type SkillListItem, type SkillReview } from "../api";
 import { Button, Confirm, LoadError, Notice, spaceName } from "../components/ui";
+import { Back } from "../components/Nav";
 import { useMessages } from "../components/Messages";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -25,20 +26,21 @@ export function Skills() {
   useEffect(load, []);
   return (
     <div>
+      <Back to="/context">Context</Back>
       <h1 className="text-[28px] font-semibold tracking-tight">Skills</h1>
-      <p className="mt-1 max-w-[60ch] text-graphite">Instructions your AI tools load when a task calls for them (SKILL.md folders). Only a version an owner of the space has confirmed is shared.</p>
+      <p className="mt-1 max-w-[60ch] text-graphite">Instructions your AI tools load when a task calls for them (SKILL.md folders). Nobody gets a version before an owner of its space accepted it.</p>
       {failed ? <div className="mt-4"><LoadError message={failed} retry={load} /></div> : null}
       {skills && !skills.length ? <div className="mt-8 border-y border-rule py-10 text-center">
         <p className="font-medium">No skills yet.</p>
-        <p className="mx-auto mt-1 max-w-[52ch] text-sm text-graphite">Ask an AI tool to share a skill with save_skill, or run <code className="font-mono text-[13px]">ctxfed skills push &lt;folder&gt; --space &lt;space&gt;</code>. Then <code className="font-mono text-[13px]">ctxfed skills sync</code> puts confirmed skills in every tool's skills folder.</p>
+        <p className="mx-auto mt-1 max-w-[52ch] text-sm text-graphite">Ask an AI tool to share a skill with save_skill, or run <code className="font-mono text-[13px]">ctxfed skills push &lt;folder&gt; --space &lt;space&gt;</code>. Then <code className="font-mono text-[13px]">ctxfed skills sync</code> puts accepted skills in every tool's skills folder.</p>
       </div> : null}
       {skills?.length ? <ul className="mt-6 divide-y divide-rule rounded-md border border-rule bg-sheet">{skills.map((s) => (
         <li key={s.id} className="px-5 py-4">
           <Link to={`/skills/${s.id}`} className="font-mono text-[15px] font-semibold text-ink hover:underline">{s.name}</Link>
           <p className="mt-1 text-[15px] leading-snug">{s.description}</p>
           <p className="mt-1 text-[13px] text-graphite">
-            {spaceName(s.space)} · {s.confirmed ? `v${s.confirmed.version}, confirmed by ${s.confirmed.by}` : "not confirmed yet"}
-            {s.pending.length ? <> · <Link className="font-medium text-iris hover:underline" to={`/skills/${s.id}/versions/${s.pending[s.pending.length - 1].version}`}>{s.pending.length} waiting for review</Link></> : null}
+            {spaceName(s.space)} · {s.confirmed ? `v${s.confirmed.version}, accepted by ${s.confirmed.by}` : "not accepted yet"}
+            {s.pending.length ? <> · <Link className="font-medium text-iris hover:underline" to={`/skills/${s.id}/versions/${s.pending[s.pending.length - 1].version}`}>{s.pending.length} waiting for an answer</Link></> : null}
           </p>
         </li>))}</ul> : null}
     </div>
@@ -65,14 +67,14 @@ export function SkillPage() {
       <h1 className="mt-1 font-mono text-[26px] font-semibold tracking-tight">{d.skill.name}</h1>
       <p className="mt-1 max-w-[65ch] text-graphite">{d.skill.description}</p>
       {pending.length ? <div className="mt-5 rounded-md border border-rule bg-sheet px-5 py-4">
-        <p className="font-medium">{pending.length === 1 ? "A new version is waiting for review" : `${pending.length} versions are waiting for review`}</p>
+        <p className="font-medium">{pending.length === 1 ? "A new version is waiting for an answer" : `${pending.length} versions are waiting for an answer`}</p>
         <ul className="mt-2 flex flex-col gap-2">{pending.map((v) => (
           <li key={v.version} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <Link to={`/skills/${d.skill.id}/versions/${v.version}`} className="inline-flex min-h-11 items-center rounded-md bg-iris px-4 font-medium text-white dark:text-paper sm:min-h-9">Review v{v.version}</Link>
+            <Link to={`/skills/${d.skill.id}/versions/${v.version}`} className="inline-flex min-h-11 items-center rounded-md bg-iris px-4 font-medium text-white dark:text-paper sm:min-h-9">See changes in v{v.version}</Link>
             <span className="text-graphite">from {v.by}, {day(v.at)}{v.warnings.length ? ` · ${[...new Set(v.warnings)].map(warningName).join(", ")}` : ""}</span>
           </li>))}</ul>
       </div> : null}
-      <h2 className="mt-8 text-[17px] font-semibold">{d.shown.state === "confirmed" ? `Version ${d.shown.version}, as shared` : `Version ${d.shown.version}, not confirmed yet`}</h2>
+      <h2 className="mt-8 text-[17px] font-semibold">{d.shown.state === "confirmed" ? `Version ${d.shown.version}, as shared` : `Version ${d.shown.version}, not accepted yet`}</h2>
       <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="Files">
         {d.files.map((f) => <button key={f.path} role="tab" aria-selected={f.path === file.path} onClick={() => setOpen(f.path)}
           className={`min-h-11 rounded-md border px-3 font-mono text-[13px] sm:min-h-8 ${f.path === file.path ? "border-iris bg-iris-soft text-ink" : "border-rule bg-sheet text-graphite hover:text-ink"}`}>{f.path}{f.executable ? " (script)" : ""}</button>)}
@@ -84,9 +86,9 @@ export function SkillPage() {
       <h2 className="mt-8 text-[17px] font-semibold">History</h2>
       <ul className="mt-2 divide-y divide-rule border-y border-rule text-sm">{d.versions.map((v) => (
         <li key={v.version} className="flex flex-wrap items-baseline justify-between gap-2 py-3">
-          <span><span className="font-medium">v{v.version}</span> <span className="text-graphite">{v.state === "confirmed" ? "shared now" : v.state === "proposed" ? "waiting for review" : v.state === "superseded" ? "replaced" : "rejected"} · from {v.by}, {day(v.at)}{v.confirmed_by ? ` · confirmed by ${v.confirmed_by.by}` : ""}</span>
+          <span><span className="font-medium">v{v.version}</span> <span className="text-graphite">{v.state === "confirmed" ? "shared now" : v.state === "proposed" ? "waiting for an answer" : v.state === "superseded" ? "replaced" : "dismissed"} · from {v.by}, {day(v.at)}{v.confirmed_by ? ` · accepted by ${v.confirmed_by.by}` : ""}</span>
             {v.note ? <span className="block text-graphite">{v.note}</span> : null}</span>
-          {v.state === "proposed" ? <Link to={`/skills/${d.skill.id}/versions/${v.version}`} className="inline-flex min-h-11 items-center text-iris hover:underline sm:min-h-0">Review</Link> : null}
+          {v.state === "proposed" ? <Link to={`/skills/${d.skill.id}/versions/${v.version}`} className="inline-flex min-h-11 items-center text-iris hover:underline sm:min-h-0">See changes</Link> : null}
         </li>))}</ul>
       {d.skill.writable ? <div className="mt-8 flex flex-wrap gap-2">
         <Confirm title={`Stop sharing ${d.skill.name}?`} action="Stop sharing" onConfirm={() => act(() => api.post(`/skills/${encodeURIComponent(d.skill.id)}/end`), `Stopped sharing ${d.skill.name}.`)}
@@ -108,7 +110,7 @@ export function SkillReviewPage({ onChange }: { onChange: () => void }) {
   useEffect(load, [id, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = async (action: "confirm" | "reject") => {
     setError("");
-    try { await api.post(`/skills/${encodeURIComponent(id)}/versions/${Number(version)}`, { action }); setNotice(action === "confirm" ? `Confirmed. Everyone in ${spaceName(r!.skill.space)} can use this version.` : "Rejected."); onChange(); nav(action === "confirm" ? `/skills/${id}` : "/review"); }
+    try { await api.post(`/skills/${encodeURIComponent(id)}/versions/${Number(version)}`, { action }); setNotice(action === "confirm" ? r!.skill.space.startsWith("~") ? "Accepted. Your AI tools can use it." : `Accepted. Everyone in ${spaceName(r!.skill.space)} can use this version.` : "Dismissed."); onChange(); nav(action === "confirm" ? `/skills/${id}` : "/"); }
     catch (e) { setError((e as Error).message); }
   };
   if (failed && !r) return <LoadError message={failed} retry={load} />;
@@ -119,12 +121,12 @@ export function SkillReviewPage({ onChange }: { onChange: () => void }) {
   return (
     <div>
       <p className="text-[13px] text-graphite"><Link to="/skills" className="hover:underline">Skills</Link> · <Link to={`/skills/${r.skill.id}`} className="hover:underline">{r.skill.name}</Link></p>
-      <h1 className="mt-1 text-[26px] font-semibold tracking-tight">Review <span className="font-mono">{r.skill.name}</span> v{r.version.version}</h1>
+      <h1 className="mt-1 text-[26px] font-semibold tracking-tight">Changes in <span className="font-mono">{r.skill.name}</span> v{r.version.version}</h1>
       <p className="mt-1 text-graphite">From {r.version.by}, {day(r.version.created_at)}, in {spaceName(r.skill.space)}. {r.against ? `Compared with v${r.against.version}, the version shared now.` : "A new skill: everything is new."}</p>
       {r.version.note ? <p className="mt-2 max-w-[65ch] font-serif text-[17px]">"{r.version.note}"</p> : null}
       <div className="mt-4 flex flex-col gap-2" aria-live="polite">
-        {r.stale_base ? <Notice>This was written against v{r.version.base_version}, but v{r.against!.version} was confirmed since. The diff is against v{r.against!.version}, so check nothing from it is lost.</Notice> : null}
-        {!waiting ? <Notice>This version isn't waiting for review: it is {r.version.state}.</Notice> : null}
+        {r.stale_base ? <Notice>This was written against v{r.version.base_version}, but v{r.against!.version} was accepted since. This compares with v{r.against!.version}, so check nothing from it is lost.</Notice> : null}
+        {!waiting ? <Notice>This version isn't waiting any more: it was {r.version.state === "confirmed" ? "accepted" : r.version.state === "superseded" ? "replaced" : "dismissed"}.</Notice> : null}
       </div>
 
       {perms.length ? <section className="mt-6 rounded-md border border-danger/40 bg-danger/5 px-5 py-4" aria-labelledby="perm-h">
@@ -163,10 +165,10 @@ export function SkillReviewPage({ onChange }: { onChange: () => void }) {
       </section>
 
       {waiting ? (r.can_confirm ? <div className="mt-8 flex flex-wrap gap-2 border-t border-rule pt-6">
-        <Button variant="primary" onClick={() => decide("confirm")}>Confirm v{r.version.version}</Button>
-        <Confirm title={`Reject v${r.version.version}?`} action="Reject version" onConfirm={() => decide("reject")}
-          body={<p>{r.against ? `v${r.against.version} stays the shared version.` : "The skill is deleted, since nothing else of it is shared or waiting."}</p>} trigger={<Button>Reject…</Button>} />
-      </div> : <p className="mt-8 border-t border-rule pt-6 text-sm text-graphite">Only an owner of {spaceName(r.skill.space)} can confirm or reject it.</p>) : null}
+        <Button variant="primary" onClick={() => decide("confirm")}>Accept</Button>
+        <Confirm title={`Dismiss v${r.version.version}?`} action="Dismiss" onConfirm={() => decide("reject")}
+          body={<p>{r.against ? `v${r.against.version} stays the shared version.` : "The skill is deleted, since nothing else of it is shared or waiting."}</p>} trigger={<Button>Dismiss</Button>} />
+      </div> : <p className="mt-8 border-t border-rule pt-6 text-sm text-graphite">Only an owner of {spaceName(r.skill.space)} can answer.</p>) : null}
     </div>
   );
 }

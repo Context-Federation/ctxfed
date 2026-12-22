@@ -75,7 +75,7 @@ function proposalContext(cf: CF, access: Access, m: Memory) {
   const near = cf.store.memories([m.space]).find((o) => o.id !== m.id && o.state === "confirmed" && !o.valid_to && o.kind === m.kind &&
     o.about[0] === m.about[0] && similarity(o.text, m.text) >= NEAR_DUPLICATE);
   out.possible_duplicate = near ? { id: near.id, text: near.text } : null;
-  out.about = access.label(m.about[0]);
+  out.about = m.about[0] === cf.store.user(access.conn.user)?.me ? null : access.label(m.about[0]);   // about the reader: nothing to say
   return out;
 }
 

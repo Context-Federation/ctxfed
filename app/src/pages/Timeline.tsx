@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, kindName, type Me } from "../api";
+import { sharing } from "../components/Layout";
+import { Back } from "../components/Nav";
 import { Button, inputCls, KindMark, LoadError, spaceName } from "../components/ui";
 
 interface Event {
@@ -40,21 +42,22 @@ export function Timeline({ me }: { me: Me }) {
 
   return (
     <div>
-      <h1 className="text-[28px] font-semibold tracking-tight">Timeline</h1>
-      <p className="mt-1 max-w-[65ch] text-graphite">What changed in your context, newest first: what your AI tools and you added, changed and ended. Nothing ended is lost; it stays in each item's history.</p>
-      <div className="mt-5 flex flex-wrap items-end gap-3">
+      <Back to="/context">Context</Back>
+      <h1 className="text-[28px] font-semibold tracking-tight">History</h1>
+      <p className="mt-1 max-w-[65ch] text-graphite">What you and your AI tools added, changed and ended.</p>
+      {sharing(me) ? <div className="mt-5 flex flex-wrap items-end gap-3">
         <label className="text-sm font-medium">Space<br />
           <select value={space} onChange={(e) => setSpace(e.target.value)} className={`${inputCls} mt-1 w-56`}>
             <option value="">All spaces</option>
             {me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}
           </select>
         </label>
-      </div>
+      </div> : null}
       <div className="mt-4" aria-live="polite">{error ? <LoadError message={error} retry={() => void load(events ? next ?? undefined : undefined)} /> : null}</div>
 
       {events === null ? error ? null : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : events.length === 0
-        ? <div className="mt-8 border-y border-rule py-10 text-center"><p className="font-medium">Nothing has happened here yet.</p>
-            <p className="mt-1 text-sm text-graphite">When your AI tools save something, it shows up here. <Link to="/connections" className="text-iris underline">Connect a tool</Link></p></div>
+        ? <div className="mt-8 border-y border-rule py-10 text-center"><p className="font-medium">Nothing here yet.</p>
+            <p className="mt-1 text-sm text-graphite">When your AI tools save something, it shows up here. <Link to="/connections" className="text-iris underline">Connect an AI tool</Link></p></div>
         : days.map(([d, es]) => (
           <section key={d} className="mt-8" aria-label={d}>
             <h2 className="text-[13px] font-semibold uppercase tracking-wide text-graphite">{d}</h2>
@@ -70,7 +73,7 @@ export function Timeline({ me }: { me: Me }) {
                     {e.record.text}
                   </p>
                   {e.replaces ? <p className="mt-1 text-[13px] text-graphite">Was: <span className="line-through decoration-rule">{e.replaces.text}</span></p> : null}
-                  <p className="mt-1 text-[12px] text-graphite">{[e.record.about ? `about ${e.record.about}` : "", spaceName(e.record.space), e.by ? `by ${e.by}` : ""].filter(Boolean).join(" · ")}</p>
+                  <p className="mt-1 text-[12px] text-graphite">{[e.record.about ? `about ${e.record.about}` : "", sharing(me) ? spaceName(e.record.space) : "", e.by ? `by ${e.by}` : ""].filter(Boolean).join(" · ")}</p>
                 </div>
               </li>))}</ol>
           </section>))}

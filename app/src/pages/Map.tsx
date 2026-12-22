@@ -1,5 +1,5 @@
 import cytoscape, { type Core } from "cytoscape";
-import { Maximize2, Minus, Plus, Search, X } from "lucide-react";
+import { ChevronLeft, Maximize2, Minus, Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, kindName, type GraphData } from "../api";
@@ -196,22 +196,24 @@ export function MapPage() {
   const btn = "inline-flex h-11 w-11 items-center justify-center text-graphite hover:bg-paper hover:text-ink sm:h-9 sm:w-9";
 
   return (
-    <div ref={wrap} className="relative h-[calc(100dvh_-_57px_-_4rem_-_env(safe-area-inset-bottom))] w-full overflow-hidden bg-paper lg:h-dvh">
+    <div ref={wrap} className="relative h-[calc(100dvh_-_4rem_-_env(safe-area-inset-bottom))] w-full overflow-hidden bg-paper lg:h-dvh">
       <div ref={box} hidden={view === "list"} role="img" aria-label="Map of your context. The Context page lists the same things." className="h-full w-full" />
       <h1 className="sr-only">Map</h1>
 
-      <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col gap-2 sm:inset-x-5 sm:top-5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-        <label className="pointer-events-auto relative w-full sm:max-w-[320px]">
+      <div className="pointer-events-none absolute inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-10 flex flex-col gap-2 sm:inset-x-5 sm:top-5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+        <div className="pointer-events-auto flex w-full gap-2 sm:max-w-[400px]">
+        <Link to="/context" className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-rule bg-sheet pl-2 pr-3 text-sm shadow-sm hover:border-graphite"><ChevronLeft size={16} aria-hidden />Context</Link>
+        <label className="relative min-w-0 flex-1">
           <span className="sr-only">Find on the map</span>
           <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-graphite" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }} placeholder="Find a person or project"
             className="min-h-11 w-full rounded-md border border-rule bg-sheet py-2 pl-9 pr-3 shadow-sm" />
-        </label>
+        </label></div>
         <div className="pointer-events-auto flex items-start gap-2 sm:flex-col sm:items-end">
         <div className="flex overflow-hidden rounded-md border border-rule bg-sheet text-sm shadow-sm" role="group" aria-label="View">
           {(["groups", "connections", "list"] as View[]).map((v) => (
             <button key={v} onClick={() => setView(v)} aria-pressed={view === v}
-              className={`min-h-11 min-w-11 px-2.5 sm:px-3 lg:min-h-9 ${view === v ? "bg-ink text-paper" : "text-graphite hover:text-ink"}`}>{v === "groups" ? "Groups" : v === "connections" ? "Connections" : "List"}</button>))}
+              className={`min-h-11 min-w-11 px-2.5 sm:px-3 lg:min-h-9 ${view === v ? "bg-ink text-paper" : "text-graphite hover:text-ink"}`}>{v === "groups" ? "Groups" : v === "connections" ? "Links" : "List"}</button>))}
         </div>
         {view !== "connections" ? <label className="flex items-center gap-2 rounded-md border border-rule bg-sheet text-sm text-graphite shadow-sm sm:pl-3"><span className="hidden sm:inline">Group by</span>
           <select aria-label="Group by" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)} className="min-h-11 border-0 bg-transparent py-1 pl-3 text-ink sm:pl-0 lg:min-h-9">
@@ -251,7 +253,7 @@ export function MapPage() {
         <div className="absolute inset-0 flex items-center justify-center p-6"><div className="max-w-sm rounded-md border border-rule bg-sheet p-6 text-center">
           <p className="font-medium">Nothing to map yet.</p>
           <p className="mt-1 text-sm text-graphite">People, projects and organisations appear here once your AI tools save them, so you can see how they connect.</p>
-          <Link to="/settings#import" className="mt-4 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Bring what your AI tools know</Link></div></div>) : null}
+          <Link to="/settings/import" className="mt-4 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Bring what your AI tools know</Link></div></div>) : null}
 
       {types.length && view !== "list" ? <ul className="pointer-events-none absolute bottom-3 left-3 hidden flex-wrap gap-x-4 gap-y-1 rounded-md bg-sheet/90 px-3 py-2 text-[12px] text-graphite shadow-sm sm:bottom-5 sm:left-5 sm:flex sm:max-w-[55%]">
         {types.map((t) => <li key={t} className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: `var(${(TYPES[t] ?? ["", "--color-graphite"])[1]})` }} />{(TYPES[t] ?? [t])[0]}</li>)}

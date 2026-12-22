@@ -42,7 +42,7 @@ function facts(s: MoveSpace, along: string[]): ReactNode[] {
 
   const { in_force, wait, owners, yours } = s.rules, some = (n: number) => (one ? "This is a rule" : n === s.memories ? "These are rules" : n === 1 ? "1 of these is a rule" : `${n} of these are rules`);
   if (in_force) out.push(`${some(in_force)}. You own ${s.path}, so ${s.sees.count || s.invited ? "everyone's AI tools" : "AI tools working in it"} will follow ${in_force === 1 ? "it" : "them"}.`);
-  if (wait && yours) out.push(`${in_force ? `Another ${wait === 1 ? "rule" : `${wait} rules`}` : one ? "This rule" : plural(wait, "rule")} still ${wait === 1 ? "waits" : "wait"} for you to confirm ${wait === 1 ? "it" : "them"} in Review.`);
+  if (wait && yours) out.push(`${in_force ? `Another ${wait === 1 ? "rule" : `${wait} rules`}` : one ? "This rule" : plural(wait, "rule")} still ${wait === 1 ? "waits" : "wait"} for you to accept ${wait === 1 ? "it" : "them"}.`);
   if (wait && !yours) out.push(`${some(wait)}. ${wait === 1 ? "It goes" : "They go"} to ${owners.length && owners.length <= 3 ? list(owners, "or") : "an owner"} to accept first. After that, only an owner of ${s.path} can take ${wait === 1 ? "it" : "them"} back. ${wait === 1 ? "If they say no, it is deleted" : "Any they turn down is deleted"}, for you too.`);
 
   if (s.writers.count) {
@@ -220,7 +220,7 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
 /** What happened, with the way back. */
 function result(r: Moved, s: MoveSpace, say: (m: Message) => void): Message {
   const one = r.moved === 1, all = things(r.memories, r.names), own = r.to.startsWith("~");
-  const waits = r.wait ? (r.yours ? `${one ? "It" : r.wait === 1 ? "1 rule" : `${r.wait} rules`} still ${r.wait === 1 ? "waits" : "wait"} for you in Review.`
+  const waits = r.wait ? (r.yours ? `${one ? "It" : r.wait === 1 ? "1 rule" : `${r.wait} rules`} still ${r.wait === 1 ? "waits" : "wait"} until you accept ${r.wait === 1 ? "it" : "them"}.`
     : `${one ? "It is a rule, so it waits" : r.wait === 1 ? "1 is a rule and waits" : `${r.wait} are rules and wait`} for ${r.owners.length && r.owners.length <= 3 ? list(r.owners, "or") : "an owner"} to accept ${r.wait === 1 ? "it" : "them"}.`) : "";
   const text = [own ? `Moved. Only you can see ${one ? "it" : "them"} now.` : `${all.charAt(0).toUpperCase()}${all.slice(1)} ${one ? "is" : "are"} now in ${r.to}.`, waits,
     r.stay ? `${staying(r.stay, r.stays)} stayed behind.` : "",

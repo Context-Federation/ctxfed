@@ -144,3 +144,28 @@ describe("Home's data", () => {
     expect((await api("sarah", "/me")).body.counts).toMatchObject({ decisions: 2, waiting: { rules: 1, moves: 2 } });
   });
 });
+
+describe("Context's list, for opening one line and for what is old", () => {
+  it("gives one memory by id, only to someone who can read it, and says whether it waits for them", async () => {
+    const { api, tool } = await world();
+    const mine = await tool("sarah", { kind: "rule", text: "Never book flights before nine." }), theirs = await tool("rob", { kind: "rule", text: "Two people review payments.", space: "novapay" });
+    expect((await api("sarah", `/context?id=${mine}`)).body.memories).toMatchObject([{ id: mine, state: "proposed", yours_to_accept: true }]);
+    expect((await api("rob", `/context?id=${mine}`)).body.memories).toEqual([]);                      // Sarah's own
+    expect((await api("rob", `/context?id=${theirs}`)).body.memories[0].yours_to_accept).toBe(false);   // an owner accepts it
+    expect((await api("sarah", `/context?id=${theirs}`)).body.memories[0].yours_to_accept).toBe(true);
+  });
+
+  it("?old=1 lists what stands still for a month, nothing else", async () => {
+    const { cf, api, tool, at } = await world();
+    const old = await tool("sarah", { kind: "status", key: "a", text: "Apollo is in testing.", about: ["me"] }), fact = await tool("sarah", { kind: "fact", text: "Lives in Oslo." });
+    for (const id of [old, fact]) cf.store.put("memory", { ...at(id)!, updated_at: new Date(Date.now() - 40 * 86_400_000).toISOString() });
+    expect((await api("sarah", "/context?old=1")).body.memories.map((m: { id: string }) => m.id)).toEqual([old]);
+  });
+
+  it("says where an AI tool wants to move a memory, to the person who decides", async () => {
+    const { cf, api, tool } = await world();
+    const id = await tool("sarah", { kind: "fact", text: "Payroll runs on the 25th." });
+    await cf.callTool({ user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" }, "remember", { bulk: [{ select: { ids: [id] }, max: 1, move_to: "novapay" }] });
+    expect((await api("sarah", `/context?id=${id}`)).body.memories[0]).toMatchObject({ space: "~", move_to: "novapay" });
+  });
+});

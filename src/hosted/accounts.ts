@@ -5,6 +5,7 @@ import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import type { Role, Space } from "../types.js";
 import { newId, nowIso } from "../util.js";
+import { verifiedEmails } from "./signin.js";
 
 
 /** Lets the person with this (verified) email sign in as `user` with an identity provider. Used once, on first sign-in. */
@@ -243,6 +244,8 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
   const tryRun = (sql: string, ...args: (string | number)[]) => { try { db.prepare(sql).run(...args); } catch { /* table not created on this server */ } };
 
   cf.store.tx(() => {
+    cf.hooks.onUserDeleting?.({ user, emails: verifiedEmails(cf, user) });     // while their identities still exist
+    cf.knowledge.forgetUser(user);
     const ids = [...doomed];
     if (ids.length) {
       const q = ids.map(() => "?").join(",");

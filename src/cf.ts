@@ -97,6 +97,13 @@ export interface CFHooks {
    */
   beforeStore?(w: StorageWrite): void;
   /**
+   * Runs when an account is deleted, whichever way, inside the same transaction and before anything of it is gone: the
+   * place to delete a product's own rows about this person, by id or by email (every one a provider verified, lower
+   * case). It must not wait for anything; an error thrown here cancels the deletion. For work outside the database,
+   * such as cancelling billing, use HostedOptions.onDeleteUser.
+   */
+  onUserDeleting?(person: { user: string; emails: string[] }): void;
+  /**
    * Runs before a knowledge source is added, changed, run or deleted (Knowledge Library §7.5), for plans (which
    * kinds, how many sources, how often). Throw a CFError to refuse; a refused scheduled run is recorded as a failed
    * run with the error's code and message, and the source keeps its schedule.

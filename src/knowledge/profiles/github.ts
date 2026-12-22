@@ -73,6 +73,7 @@ export const github: SourceProfile = {
   },
 
   needsCredential: (c) => cfgOf(c).private === true,
+  target: (c) => `github.com/${cfgOf(c).repo.toLowerCase()}`,
   summary: (c) => { const g = cfgOf(c); return `${g.repo}${g.ref ? ` at ${g.ref}` : ""}, ${g.include.length} pattern${g.include.length === 1 ? "" : "s"}`; },
   defaultName: (c) => cfgOf(c).repo,
 

@@ -30,6 +30,8 @@ export interface KnowledgeWrite {
 }
 export type KnowledgeWriteHook = (w: KnowledgeWrite) => void;
 
+export const OWNER_LEFT = "The person who connected this source is no longer an owner of the space. Another owner can take it over, with their own credential if it needs one.";
+
 /** Chunks kept per document (§4.4). A million characters of prose make about 300; a page of nothing but one-letter
  *  headings makes 160,000, and indexing them would hold up the server for seconds. */
 const MAX_CHUNKS = 10_000;
@@ -49,6 +51,8 @@ export class Knowledge {
   private running = new Set<string>();
   /** Called with the ids of sources deleted with their space, so their credentials go too (§3.4, §11.1). */
   onSourcesDeleted?: (sources: string[]) => void;
+  /** Called when an account is deleted, with the credentials its sources used: delete all it owned, stop its runs (§3.4). */
+  onUserForgotten?: (user: string, sources: string[], credentials: string[]) => void;
   /** Called after a sync run (a source's or an upload's) that added, changed or removed documents (§9.1). */
   onChanged?: (change: KnowledgeChange) => unknown;
 
@@ -192,6 +196,34 @@ export class Knowledge {
       for (const src of this.db.prepare("SELECT id FROM kn_sources WHERE space = ?").all(s) as { id: string }[]) this.db.prepare("DELETE FROM kn_runs WHERE source = ?").run(src.id);
       this.db.prepare("DELETE FROM kn_sources WHERE space = ?").run(s);
     }
+  }
+
+  /**
+   * A person's account is being deleted (§3.4): every credential they saved goes, and the sources that used one, or that
+   * they set up without one, pause with `credential_owner_left` until another owner takes over. Documents stay: they
+   * belong to the space. Call inside the transaction that deletes the account.
+   */
+  forgetUser(user: string) {
+    const mine = (this.db.prepare("SELECT json FROM kn_sources").all() as { json: string }[]).map((r) => JSON.parse(r.json) as KnowledgeSource)
+      .filter((s) => s.created_by === user || s.credential?.owner_user === user);
+    const orphaned = mine.filter((s) => s.kind !== "upload" && (s.credential ? s.credential.owner_user === user : true));
+    this.onUserForgotten?.(user, orphaned.map((s) => s.id), orphaned.flatMap((s) => (s.credential ? [s.credential.id] : [])));
+    this.db.prepare("DELETE FROM kn_credentials WHERE owner_user = ?").run(user);     // also when sources are off
+    for (const s of mine) {
+      this.putSource({ ...s, created_by: s.created_by === user ? "" : s.created_by });
+      if (orphaned.includes(s)) this.ownerLeft(s.id);
+    }
+  }
+
+  /** Pauses a source whose credential owner left, dropping the credential, with a report that says so (§3.4). */
+  ownerLeft(id: string) {
+    const s = this.source(id);
+    if (!s) return;
+    const now = nowIso();
+    const last = { source: id, started_at: now, finished_at: now, full_listing: false, outcome: "failed" as const,
+      counts: { added: 0, updated: 0, unchanged: 0, removed: 0, failed: 0, skipped: 0 }, errors: [{ code: "credential_owner_left", message: OWNER_LEFT, item_id: null }] };
+    this.db.prepare("INSERT INTO kn_runs (source, started_at, json) VALUES (?, ?, ?)").run(id, now, JSON.stringify({ ...last, documents: [] }));
+    this.putSource({ ...s, credential: null, state: "paused", next_run_at: null, last_run: last, updated_at: now });
   }
 
   // ---- rejected proposals (§9.4) ----------------------------------------------------------------------------------

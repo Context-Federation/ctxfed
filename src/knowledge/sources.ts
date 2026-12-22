@@ -7,6 +7,7 @@
 //   run and per request. The cursor moves only after a complete run, so an interrupted run repeats work (§7.2).
 // - Errors are kept in the run reports and on the source (last_run, state), for the space's editors and owners (§7.4).
 //   Logs carry ids, kinds, counts and error codes, never a credential or upstream text.
+import { isDeepStrictEqual } from "node:util";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { log } from "../log.js";
@@ -19,8 +20,8 @@ import { github } from "./profiles/github.js";
 import { linear } from "./profiles/linear.js";
 import { twenty } from "./profiles/twenty.js";
 import { guardedFetch } from "../hosted/netguard.js";
-import type { RunContext, SourceProfile } from "./profiles/profile.js";
-import { knowledgeId } from "./store.js";
+import { type RunContext, type SourceProfile, strings } from "./profiles/profile.js";
+import { knowledgeId, OWNER_LEFT } from "./store.js";
 import { type KnowledgeSource, type RunReport, SourceError, type UpstreamItem } from "./types.js";
 
 export interface SourcesOptions {
@@ -85,12 +86,20 @@ export class Sources {
   private queue: { id: string; by: string; manual: boolean }[] = [];
   private active = 0;
   private timer?: ReturnType<typeof setInterval>;
+  /** Runs in progress, to stop one whose credential must no longer be used. */
+  private readonly running = new Map<string, AbortController>();
   private waiters = new Map<string, ((r: RunReport | undefined) => void)[]>();
 
   constructor(private readonly cf: CF, readonly opts: SourcesOptions) {
     for (const p of opts.profiles ?? [github, linear, twenty]) this.profiles.set(p.kind, p);
     this.fetch = opts.fetch ?? globalThis.fetch;
     this.userFetch = opts.fetch ?? (opts.privateHosts ? globalThis.fetch : guardedFetch);
+    cf.knowledge.onUserForgotten = (user, sources, credentials) => {
+      this.queue = this.queue.filter((q) => !sources.includes(q.id));
+      for (const id of sources) this.running.get(id)?.abort(OWNER_LEFT);
+      const gone = opts.credentials.deleteForOwner ? [opts.credentials.deleteForOwner(user)] : credentials.map((c) => opts.credentials.delete(c));
+      for (const p of gone) void Promise.resolve(p).catch(() => log("ERROR", "credentials of a deleted account not removed", { event: "credentials_left" }));
+    };
     cf.knowledge.onSourcesDeleted = (ids) => { void Promise.resolve(opts.credentials.deleteForSources?.(ids)).catch(() => undefined); };
   }
 
@@ -184,13 +193,14 @@ export class Sources {
     if (secret && secret.length > 1000) throw new CFError("invalid_input", "That credential is too long.");
     if (p.credential?.required && !secret) throw new CFError("invalid_input", `A ${p.label} source needs a credential. ${p.credential.hint}`);
     const checked = await this.checkUpstream(p, config, secret);
+    this.spaceFor(user, input.space, "owner");                    // still: the check above took a while
     config = checked.config ? p.config(checked.config) : config;
     if (p.needsCredential(config) && !secret) throw new CFError("invalid_input", `This needs a credential. ${p.credential?.hint ?? ""}`.trim());
     const name = (typeof input.name === "string" && input.name.trim() ? input.name.trim() : p.defaultName(config)).slice(0, 120);
     if (findSecret(name)) throw new CFError("invalid_input", "The name looks like it contains a credential.");
     const id = knowledgeId("src");
     const now = nowIso();
-    const credential = secret ? { id: await this.opts.credentials.put({ source: id, owner_user: user, secret }), kind: p.credential?.kind ?? "api_key",
+    const credential = secret ? { id: await this.opts.credentials.put({ source: id, owner_user: user, secret, target: p.target(config) }), kind: p.credential?.kind ?? "api_key",
       account: checked.account.slice(0, 200), scopes: p.credential?.scopes ?? [], owner_user: user } : null;
     const src: KnowledgeSource = { id, space: space.id, kind: p.kind, name, config, credential, about: this.aboutFor(p.kind, config, space.id, user), schedule,
       propose: "manual", state: "active", last_run: null, last_ok_at: null, next_run_at: now, created_by: user, created_at: now, updated_at: now,
@@ -225,29 +235,62 @@ export class Sources {
       propose = input.propose;
     }
     if (!onlyState) {
-      if (input.config) { config = p.config({ ...input.config, exclude: input.config.exclude ?? src.config.exclude }); this.guard(config); }
+      if (input.config) {
+        const exclude = input.config.exclude ?? src.config.exclude;
+        config = p.config({ ...input.config, exclude });
+        if (exclude !== undefined && config.exclude === undefined) config.exclude = strings(exclude, "exclude", { max: 10_000 });   // documents deleted by hand stay out
+        this.guard(config);
+      }
       if (input.every_minutes !== undefined) schedule = this.schedule(input.every_minutes, null);
       this.cf.hooks.beforeSource?.({ action: "change", user, space: src.space, kind: src.kind, every_minutes: "every_minutes" in schedule ? schedule.every_minutes : null });
       if (typeof input.name === "string" && input.name.trim()) name = input.name.trim().slice(0, 120);
       const secret = typeof input.secret === "string" && input.secret.trim() ? input.secret.trim() : undefined;
+      if (secret && secret.length > 1000) throw new CFError("invalid_input", "That credential is too long.");
+      if (!secret && credential && input.config) this.mayReuse(user, p, src, config);
       if (secret || input.config) {
-        const current = secret ?? (credential ? await this.opts.credentials.get(credential.id) : undefined);
+        const current = secret ?? (credential ? await this.opts.credentials.get(credential.id, p.target(src.config)) : undefined);
         const checked = await this.checkUpstream(p, config, current);
-        if (checked.config) config = p.config(checked.config);
+        if (checked.config) config = { ...p.config(checked.config), ...(config.exclude !== undefined ? { exclude: config.exclude } : {}) };
+        // The check took a while: the source may be gone, or the person or the credential's owner may have left.
+        const now = this.sourceFor(user, id, "owner");
+        if (!secret && now.credential?.id !== credential?.id) throw new CFError("conflict", "The source's credential changed in the meantime. Try again.");
         if (secret) {
-          const cid = await this.opts.credentials.put({ source: id, owner_user: user, secret });
+          const cid = await this.opts.credentials.put({ source: id, owner_user: user, secret, target: p.target(config) });
+          credential = now.credential;
           if (credential) await this.opts.credentials.delete(credential.id);
           credential = { id: cid, kind: p.credential?.kind ?? "api_key", account: checked.account.slice(0, 200), scopes: p.credential?.scopes ?? [], owner_user: user };
         }
       }
     }
+    const resumed = input.state === "active" || (!onlyState && !!input.secret);
+    if (resumed && !credential && (p.credential?.required || p.needsCredential(config)))
+      throw new CFError("invalid_input", `This source has no credential any more: the person who connected it left. Reconnect it with your own. ${p.credential?.hint ?? ""}`.trim());
     src = this.cf.knowledge.source(id) ?? src;
+    // Someone who takes over a source of a deleted account answers for its runs from now on.
+    const created_by = resumed && !src.created_by ? user : src.created_by;
     const state = input.state === "paused" ? "paused" : input.state === "active" || (!onlyState && input.secret) ? "active" : src.state;
-    const next = { ...src, name, config, schedule, credential, state, propose, updated_at: now,
+    const next = { ...src, name, config, schedule, credential, created_by, state, propose, updated_at: now,
       next_run_at: state === "active" && "every_minutes" in schedule ? (src.state !== "active" ? now : src.next_run_at ?? now) : null } as KnowledgeSource;
     this.cf.knowledge.putSource(next);
     if (input.config || input.secret) this.enqueue(id, user, true);
     return this.view(next, user);
+  }
+
+  /**
+   * Whether a change of settings may go on using the saved credential (§3.4). Never for another host or repository, not
+   * even for its owner: it was given for the old one. And nobody makes someone else's credential read more; leaving
+   * things out is fine.
+   */
+  private mayReuse(user: string, p: SourceProfile, src: KnowledgeSource, config: Record<string, unknown>) {
+    const c = src.credential!;
+    const need = (why: string) => new CFError("invalid_input", `${why} ${p.credential?.hint ?? ""}`.trim(), { field: "secret", needs_credential: true });
+    if (p.target(config) !== p.target(src.config)) throw need("This points the source somewhere else, so it needs a new credential: the saved one is only used where it was given for.");
+    if (this.role(c.owner_user, src.space) !== "owner") throw need("The person whose credential this source uses is no longer an owner of the space. Enter your own credential to change it.");
+    if (c.owner_user === user) return;
+    const { exclude: a, ...before } = src.config, { exclude: b, ...after } = config;
+    const kept = new Set(Array.isArray(b) ? b : []);
+    if (!isDeepStrictEqual(before, after) || (Array.isArray(a) && a.some((x) => !kept.has(x))))
+      throw need("This source reads with someone else's credential. Enter your own credential to change what it reads.");
   }
 
   /** Deletes a source with its documents and credential (owners; §7.5, §11.1). */
@@ -337,7 +380,8 @@ export class Sources {
 
     // §3.4: the credential is used only while its owner may manage the source's space.
     if (src.credential && this.role(src.credential.owner_user, src.space) !== "owner")
-      return fail("credential_owner_left", "The person who connected this source is no longer an owner of the space. An owner can reconnect it with their own credential.", "paused");
+      return fail("credential_owner_left", OWNER_LEFT, "paused");
+    if (!owner || (!src.credential && (p.credential?.required || p.needsCredential(src.config)))) return fail("credential_owner_left", OWNER_LEFT, "paused");
     try {
       this.cf.hooks.beforeSource?.({ action: "run", user: owner, space: src.space, kind: src.kind, scheduled: !manual });
     } catch (e) {
@@ -346,13 +390,14 @@ export class Sources {
     }
     let secret: string | undefined;
     if (src.credential) {
-      secret = await this.opts.credentials.get(src.credential.id);
+      secret = await this.opts.credentials.get(src.credential.id, p.target(src.config));
       if (!secret) return fail("source_auth", "The saved credential can't be read any more (the server key changed, or it was removed). Reconnect the source.", "error");
     }
 
     const env = (k.cursor(id) ?? {}) as { p?: unknown; full_at?: string };
     const full = !env.full_at || p.fullEveryDays === 0 || Date.now() - Date.parse(env.full_at) >= p.fullEveryDays * 86_400_000;
     const abort = new AbortController();
+    this.running.set(id, abort);
     const timer = setTimeout(() => abort.abort(), (this.opts.maxRunMinutes ?? 20) * 60_000);
     timer.unref();
     let committed: unknown, didCommit = false, complete = false;
@@ -366,13 +411,18 @@ export class Sources {
       maxItemBytes: k.limits.max_original_bytes,
     };
     async function* items(): AsyncGenerator<UpstreamItem> {
-      for await (const item of p!.run(ctx)) if (!exclude.has(item.item_id)) yield item;
+      for await (const item of p!.run(ctx)) {
+        if (abort.signal.reason === OWNER_LEFT) throw new SourceError("credential_owner_left", OWNER_LEFT);
+        if (!exclude.has(item.item_id)) yield item;
+      }
       complete = true;
     }
     let report: RunReport;
     try {
       report = await k.sync(id, items(), { by: owner, fullListing: () => full && complete && !incomplete.length, errors: incomplete });
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); this.running.delete(id); }
+    // The account whose credential this run used was deleted meanwhile: the source stays paused, saying why.
+    if (abort.signal.reason === OWNER_LEFT) { k.ownerLeft(id); return report; }
     if (complete && didCommit) k.setCursor(id, { p: committed, full_at: full && !incomplete.length ? report.finished_at : env.full_at });
     this.afterRun(id, report);
     if (report.counts.added || report.counts.updated) this.cf.semantic?.kick();      // embed new passages soon, when semantic search is on
@@ -404,6 +454,7 @@ export class Sources {
     if (!src) return;
     let state = src.state;
     if (forced) state = forced;
+    else if (state === "paused") { /* a run by hand doesn't change that */ }
     else if (report.outcome === "failed") {
       const lastThree = k.runs(id).slice(0, 3);
       if (report.errors.some((e) => STOP_CODES.has(e.code)) || (lastThree.length === 3 && lastThree.every((r) => r.outcome === "failed"))) state = "error";

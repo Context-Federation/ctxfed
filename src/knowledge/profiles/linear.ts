@@ -139,6 +139,7 @@ export const linear: SourceProfile = {
   },
 
   needsCredential: () => true,
+  target: () => "api.linear.app",
   summary: (c) => { const l = cfgOf(c); return [l.teams.length ? `teams ${l.teams.join(", ")}` : "", l.projects.length ? `projects ${l.projects.join(", ")}` : "", l.include.join(", ")].filter(Boolean).join("; "); },
   defaultName: (c) => { const l = cfgOf(c); return `Linear ${[...l.teams, ...l.projects].join(", ")}`.slice(0, 120); },
 

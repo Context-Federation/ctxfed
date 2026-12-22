@@ -32,6 +32,8 @@ export function purge(db: DatabaseSync, opts: PurgeOptions = {}, now = Date.now(
     run("web_sessions", "DELETE FROM web_sessions WHERE expires < ?", s);
     run("signin_states", "DELETE FROM signin_states WHERE expires < ?", s);
     run("data_imports", "DELETE FROM data_imports WHERE expires < ?", s);
+    // Accounts deleted before their source credentials went with them (Knowledge Library §3.4).
+    run("source_credentials", "DELETE FROM kn_credentials WHERE owner_user NOT IN (SELECT id FROM users)");
     run("usage", "DELETE FROM usage WHERE at < ?", iso(opts.usageDays ?? 365));
     // A connection with no live tokens and no pending code is dead: consent given but never exchanged, or the client
     // stopped refreshing. Mark it revoked so it leaves the Connections page; delete long-revoked ones.

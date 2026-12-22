@@ -13,7 +13,7 @@ import { createOAuthMetadata, getOAuthProtectedResourceMetadataUrl, mcpAuthRoute
 import type { CF } from "../cf.js";
 import { buildServer } from "../mcp.js";
 import { addUser, checkPassword, takeInvite } from "./accounts.js";
-import { checkGrant, grantOptions } from "./grants.js";
+import { grantsFor } from "./grants.js";
 import { lockMessage, PasswordGuard, type PasswordGuardOptions } from "./password-guard.js";
 import { CFOAuthProvider, type PendingAuthorization, txnFromBrowser } from "./oauth.js";
 import { ClientAssertionVerifier, ClientAuthError, JWT_BEARER, type KeyedClient, peekJwt, SUPPORTED_ALGS } from "./clientauth.js";
@@ -202,12 +202,14 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     return consent(txn);
   };
   const consent = (txn: PendingAuthorization, again?: { error: string; spaces: string[]; saves_to: string }) =>
-    renderConsent(txn, { name: cf.store.user(txn.user!)?.label ?? txn.user!, email: primaryEmail(cf, txn.user!) }, grantOptions(cf, txn.user!), again);
+    renderConsent(txn, { name: cf.store.user(txn.user!)?.label ?? txn.user!, email: primaryEmail(cf, txn.user!) }, grantsFor(cf, txn.user!).options, again);
   /** A pending authorization, only for the browser that started it (stops one person approving another's sign-in). */
   const browserTxn = (req: express.Request, id: unknown) => {
     const txn = provider.getTxn(String(id ?? ""));
     return txn && txnFromBrowser(txn, req.headers.cookie) ? txn : undefined;
   };
+  /** Back to the sign-in page for the same authorization. */
+  const signInAgain = (txn: PendingAuthorization, why?: string) => { delete txn.user; delete txn.signed_in; provider.saveTxn(txn); return login(txn, why); };
   const expired = renderMessage("Link expired", "Start connecting again from your AI tool, in this browser.");
   /** Refuses cross-site form posts (login CSRF): a browser's Origin must be this server when present. */
   const sameOrigin: express.RequestHandler = (req, res, next) => {
@@ -237,7 +239,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     const user = String(req.body.user ?? "").trim().toLowerCase();
     const refused = tryPassword(res, user, String(req.body.password ?? ""));
     if (refused) { res.type("html").send(login(txn, refused)); return; }
-    txn.user = user;
+    txn.user = user; txn.signed_in = true;
     provider.saveTxn(txn);
     sessions.start(res, user);
     res.type("html").send(consent(txn));
@@ -246,9 +248,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   app.get("/consent/switch", frameGuard, (req, res) => {
     const txn = browserTxn(req, req.query.txn);
     if (!txn) { res.status(400).type("html").send(expired); return; }
-    delete txn.user;
-    provider.saveTxn(txn);
-    res.type("html").send(login(txn));
+    res.type("html").send(signInAgain(txn));
   });
 
   // … and for the web pages (review, account).
@@ -326,7 +326,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
       let user: string | undefined;
       try { user = await resolveUser(result.identity); } catch (e) { if (!(e instanceof SignupCapped)) throw e; res.status(429).type("html").send(login(txn, capped)); return; }
       if (!user) { res.status(403).type("html").send(login(txn, noAccount)); return; }
-      txn.user = user;
+      txn.user = user; txn.signed_in = true;
       provider.saveTxn(txn);
       sessions.start(res, user);
       res.type("html").send(consent(txn));
@@ -369,12 +369,16 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     // Same browser, and signed in there as the person the transaction belongs to.
     if (!txn?.user || sessions.get(req)?.user !== txn.user) { res.status(400).type("html").send(expired); return; }
     if (req.body.decision !== "allow") { res.redirect(302, provider.deny(txn, issuer.href)); return; }
+    // The page marks an Allow that was given while it had this person's attention (assets/allow.js). Without the mark, a
+    // session alone isn't enough: they sign in for this authorization, as they would without one.
+    if (!txn.signed_in && req.body.seen !== "1") { res.status(403).type("html").send(signInAgain(txn, "Sign in to go on. Then press Allow.")); return; }
     // An error comes back at the top of the page, with what they had ticked still ticked.
     const spaces = [req.body.grant ?? []].flat().map(String), saves_to = String(req.body.default ?? "~");
-    const picked = checkGrant(cf, txn.user, spaces, saves_to);
+    const picked = grantsFor(cf, txn.user).check(spaces, saves_to);
     if ("error" in picked) { res.status(400).type("html").send(consent(txn, { error: picked.error, spaces, saves_to })); return; }
     const refusal = await opts.beforeConnect?.(txn.user, txn.client_id);
     if (refusal) { res.status(403).type("html").send(consent(txn, { error: refusal, spaces, saves_to })); return; }
+    if (!provider.getTxn(txn.id)) { res.status(400).type("html").send(expired); return; }       // answered meanwhile, by another click
     res.redirect(302, provider.approve(txn, picked.granted, picked.saves_to, issuer.href));
   });
 
@@ -431,8 +435,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
   app.get("/icon.svg", icon("icon.svg", "image/svg+xml"));
   app.use("/assets/fonts", express.static(join(assetsDir, "fonts"), { immutable: true, maxAge: "365d", index: false, fallthrough: false }));
   app.get("/icon-512.png", icon("icon-512.png", "image/png"));
-
-  // Scrolls to the element named by data-target (e.g. a form error further down the page).
+  app.get("/assets/allow.js", icon("allow.js", "text/javascript"));
 
   app.get("/healthz", (_req, res) => { res.json({ ok: true }); });
 

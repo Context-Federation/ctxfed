@@ -34,7 +34,15 @@ All notable changes to this project are listed here. The format follows
   to them. Rules they don't own aren't ended or changed with it; one left without anything it applies to ends.
 - An owner who saves or rewords a rule that waits to replace another ends the one it replaces, as confirming it does.
 
+- Allow can't be pressed by a double click meant for another window: it works once its page has been visible and in focus
+  for a moment, and without scripts the person signs in again. The page names a website only when access goes to one, and
+  an app's name is one short line without hidden characters.
+- Someone who leaves a space, or whose space is deleted, loses it in all their connections and keys: joining again gives it
+  to no tool by itself, and a key that could use only that space never falls back to their Personal space.
+- A chat key belongs to a computer because they were set up together, not because the names match.
+
 ### Added
+- `POST /api/v1/claude-code/keys/:id/renew`: a new key for a set-up that wasn't finished; the old one stops working.
 - Owners can enter a new token or API key for a source on the Knowledge page: when it expired, or when the person who
   connected the source left. The source's documents stay.
 - `ctxfed --version`, `ctxfed help <command or topic>` and `ctxfed help all`. `ctxfed` on its own shows the everyday

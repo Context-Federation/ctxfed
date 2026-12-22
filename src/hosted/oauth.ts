@@ -11,6 +11,7 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { OAuthClientInformationFull, OAuthTokenRevocationRequest, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { CF } from "../cf.js";
 import type { Connection } from "../types.js";
+import { errorFields, log } from "../log.js";
 import { count } from "../metrics.js";
 import { LAST_USED_MIGRATION } from "../migrations.js";
 import { clock, nowIso } from "../util.js";
@@ -38,6 +39,12 @@ export function clientFamily(clientId: string, name = ""): ClientFamily {
   if (/chatgpt|openai/.test(s)) return "chatgpt";
   if (/\bcursor/.test(s)) return "cursor";
   return "other";
+}
+
+/** An app chooses its own name: one short line, without control or text-direction characters that could hide what follows. */
+export function cleanName(name: string | undefined): string {
+  const s = [...(name ?? "").replace(/[\p{C}\p{Z}]+/gu, " ").trim()];
+  return s.length > 60 ? `${s.slice(0, 59).join("")}…` : s.join("") || "An app without a name";
 }
 
 export interface StoredConnection {
@@ -68,6 +75,8 @@ export interface PendingAuthorization {
   client_name: string;
   params: { state?: string; scopes?: string[]; codeChallenge: string; redirectUri: string; resource?: string };
   user?: string;
+  /** They signed in for this very authorization, rather than having a session already. */
+  signed_in?: boolean;
   /** Hash of a secret kept in the starting browser's cookie: every later step must come from that browser. */
   browser?: string;
 }
@@ -105,7 +114,7 @@ export class CFOAuthProvider implements OAuthServerProvider {
     return {
       getClient: (id) => this.getClient(id),
       registerClient: (meta) => {
-        const client = { ...meta, client_id: `dcr_${token()}`, client_id_issued_at: nowS(), token_endpoint_auth_method: "none" } as OAuthClientInformationFull;
+        const client = { ...meta, client_name: cleanName(meta.client_name), client_id: `dcr_${token()}`, client_id_issued_at: nowS(), token_endpoint_auth_method: "none" } as OAuthClientInformationFull;
         delete (client as { client_secret?: string }).client_secret;
         this.cf.store.db.prepare("INSERT INTO oauth_clients (client_id, json, created_at) VALUES (?, ?, ?)").run(client.client_id, JSON.stringify(client), nowIso());
         return client;
@@ -169,7 +178,7 @@ export class CFOAuthProvider implements OAuthServerProvider {
       if (method === "private_key_jwt" && !jwksUri && !jwks) return fail("private_key_jwt without jwks_uri or jwks");
       if (method !== "none" && method !== "private_key_jwt") return fail(`token_endpoint_auth_method "${String(method)}" isn't supported (none or private_key_jwt)`);
       const client = {
-        client_id: id, client_name: typeof doc.client_name === "string" ? doc.client_name : new URL(id).host,
+        client_id: id, client_name: cleanName(typeof doc.client_name === "string" ? doc.client_name : new URL(id).host),
         redirect_uris: doc.redirect_uris, token_endpoint_auth_method: method,
         grant_types: ["authorization_code", "refresh_token"], response_types: ["code"],
         ...(method === "private_key_jwt" ? { jwks_uri: jwksUri, jwks } : {}),
@@ -185,7 +194,7 @@ export class CFOAuthProvider implements OAuthServerProvider {
   async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
     const secret = token();
     const txn: PendingAuthorization = {
-      id: token(), client_id: client.client_id, client_name: client.client_name ?? client.client_id,
+      id: token(), client_id: client.client_id, client_name: cleanName(client.client_name),
       params: { state: params.state, scopes: params.scopes, codeChallenge: params.codeChallenge, redirectUri: params.redirectUri, resource: params.resource?.href },
       browser: sha(secret),
     };
@@ -302,8 +311,14 @@ export class CFOAuthProvider implements OAuthServerProvider {
     return (this.cf.store.db.prepare("SELECT applied_at FROM schema_migrations WHERE namespace = 'core' AND name = ?").get(LAST_USED_MIGRATION) as { applied_at: string } | undefined)?.applied_at ?? "";
   }
 
-  /** Notes that a connection read or saved something, at most once a minute. The first read means its setup works. */
+  /**
+   * Notes that a connection read or saved something, at most once a minute. The first read means its setup works.
+   * It is only for show: when it can't be written (a full disk, say), the read or the save still counts.
+   */
   noteUse(id: string, kind: "read" | "save") {
+    try { this.writeUse(id, kind); } catch (e) { log("WARNING", "couldn't note when a tool was used", { event: "note_use_failed", ...errorFields(e) }); }
+  }
+  private writeUse(id: string, kind: "read" | "save") {
     const column = kind === "read" ? "last_read_at" : "last_save_at";
     const row = this.cf.store.db.prepare(`SELECT ${column} AS at FROM oauth_connections WHERE id = ? AND revoked_at IS NULL`).get(id) as { at: string | null } | undefined;
     if (!row || (row.at && clock.now().getTime() - Date.parse(row.at) < USE_EVERY_MS)) return;

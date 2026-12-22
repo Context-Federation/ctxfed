@@ -37,9 +37,12 @@ export interface GraphData { nodes: { id: string; label: string; type: string; s
 
 let csrf = "";
 export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
+const OFFLINE = "We couldn't reach Context Federation. Check your connection and try again.";
+/** fetch, with plain words when the server can't be reached (status 0). */
+const reach = (path: string, init: RequestInit) => fetch(`/api/v1${path}`, { credentials: "same-origin", ...init }).catch(() => { throw new ApiError(OFFLINE, 0); });
 
 async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const r = await fetch(`/api/v1${path}`, { method: init.method ?? "GET", credentials: "same-origin",
+  const r = await reach(path, { method: init.method ?? "GET",
     headers: { ...(init.body !== undefined ? { "content-type": "application/json" } : {}), ...(init.method && init.method !== "GET" ? { "x-csrf-token": csrf } : {}) },
     body: init.body === undefined ? undefined : JSON.stringify(init.body) });
   if (r.status === 401) { location.href = `/login?return=${encodeURIComponent(location.pathname + location.search)}`; throw new ApiError("Signed out", 401); }
@@ -50,7 +53,7 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
 
 /** Uploads a file as the request body (export imports). */
 async function upload<T>(path: string, file: Blob): Promise<T> {
-  const r = await fetch(`/api/v1${path}`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
+  const r = await reach(path, { method: "POST", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError((data as { message?: string }).message ?? "The upload didn't work. Try again.", r.status);
   return data as T;
@@ -58,7 +61,7 @@ async function upload<T>(path: string, file: Blob): Promise<T> {
 
 /** Sends a file as the request body with PUT (knowledge uploads: streamed by the server, never held whole). */
 async function putFile<T>(path: string, file: Blob): Promise<T> {
-  const r = await fetch(`/api/v1${path}`, { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
+  const r = await reach(path, { method: "PUT", headers: { "content-type": "application/octet-stream", "x-csrf-token": csrf }, body: file });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new ApiError((data as { message?: string }).message ?? "The upload didn't work. Try again.", r.status);
   return data as T;
@@ -86,7 +89,9 @@ export interface SessionInfo {
   resume?: { native: { command: string; cwd: string | null; restorable: boolean } | null; handoff: boolean };
 }
 export interface SessionEntry { id: string; at: string; role: string; parts: { type: string; text?: string; name?: string; arguments?: unknown; output?: unknown; is_error?: boolean; data?: { summary?: string } }[] }
-export interface LibDevice { id: string; label: string; os: string | null; spaces: string[]; created_at: string; last_seen: string | null }
+export interface LibDevice { id: string; label: string; os: string | null; spaces: string[]; created_at: string; last_seen: string | null;
+  /** The Claude Code key of the same computer, when they were set up together. */
+  computer: string | null }
 
 export const api = {
   upload,
@@ -142,7 +147,9 @@ export const kindName = (k: string) => KINDS.find((x) => x.id === k)?.one ?? k;
 export interface Connection { id: string; name: string; site: string; granted: string[]; saves_to: string | null; since: string; family: "claude" | "claude-code" | "chatgpt" | "codex" | "cursor" | "other";
   last_read: string | null; last_save: string | null; untracked: boolean }
 /** A space a tool can be given. `comes_with`: the spaces that bring it along; a restricted one is never brought along. */
-export interface ToolSpace { path: string; description: string; writable: boolean; restricted: boolean; comes_with: string[] }
+export interface ToolSpace { path: string; description: string; writable: boolean; restricted: boolean; comes_with: string[];
+  /** Someone else is in it: they see what is saved there, and may have written rules. */
+  others: boolean }
 export interface ConnectionsData { mcpUrl: string; useLine: string; spaces: ToolSpace[]; connections: Connection[] }
 export interface SpaceInfo { path: string; description: string; personal: boolean; restricted: boolean; writable: boolean; role: string; inherited: boolean;
   members?: { user: string; label: string; role: string; email: string | null; you: boolean; also_in: string[]; through?: string | null }[]; invites?: { email: string; role: string }[]; items?: number }

@@ -10,9 +10,9 @@ import { isDiskFull } from "../storage.js";
 import { CFError, type Role } from "../types.js";
 import { answerSpaceInvite, cancelSpaceInvite, createSharedSpace, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, membershipsInside, pendingSpaceInvites, removeFromSpace, setSpaceRole,
          sharedSpaceByPath, soleOwnerships, spaceMembers, spacesForUser } from "./accounts.js";
-import { createHookKey, listHookKeys, revokeHookKey, setHookKeySpaces } from "./hookkeys.js";
-import { canSaveTo, checkGrant, currentGrant, grantOptions, placeList } from "./grants.js";
-import { type CFOAuthProvider, clientFamily, type ListedConnection } from "./oauth.js";
+import { createHookKey, listHookKeys, renewHookKey, revokeHookKey, setHookKeySpaces } from "./hookkeys.js";
+import { type Grants, grantsFor, placeList } from "./grants.js";
+import { type CFOAuthProvider, cleanName, clientFamily, type ListedConnection } from "./oauth.js";
 import { CONNECTED_PROMPT, importPaste, PASTE_PROMPT, type PastedContext, PasteError, parsePaste } from "./paste.js";
 import { clientLabel } from "./review.js";
 import type { Sessions, WebSession } from "./sessions.js";
@@ -52,8 +52,8 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     handler: (_req, res) => { res.status(429).json({ error: "rate_limited", message: "Too many imports in a short time. Wait a few minutes." }); } });
 
   // ---- connected tools -------------------------------------------------------------------------
-  const connectionView = (c: ListedConnection) => ({ id: c.id, name: c.client_name, site: clientLabel(cf, c.client_id), granted: currentGrant(cf, c.user, c.granted),
-    saves_to: canSaveTo(cf, c.user, c.granted, c.default_write_space) ? c.default_write_space : null, since: c.created_at, family: clientFamily(c.client_id, c.client_name), last_read: c.last_read_at, last_save: c.last_save_at, untracked: c.untracked });
+  const connectionView = (c: ListedConnection, g: Grants) => ({ id: c.id, name: cleanName(c.client_name), site: cleanName(clientLabel(cf, c.client_id)), granted: g.current(c.granted),
+    saves_to: g.canSave(c.granted, c.default_write_space) ? c.default_write_space : null, since: c.created_at, family: clientFamily(c.client_id, c.client_name), last_read: c.last_read_at, last_save: c.last_save_at, untracked: c.untracked });
   /** The spaces a request asks for: the whole list, or what is there plus one. */
   const pickedSpaces = (req: Request, now: string[]): string[] | undefined => {
     const b = (req.body ?? {}) as { spaces?: unknown; add?: unknown };
@@ -61,10 +61,8 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     return Array.isArray(b.spaces) && b.spaces.length && b.spaces.length <= 500 && b.spaces.every((x) => typeof x === "string") ? b.spaces as string[] : undefined;
   };
   router.get("/connections", (_req, res) => {
-    res.json({
-      mcpUrl, useLine: USE_LINE,
-      spaces: grantOptions(cf, me(res)), connections: opts.provider.listConnections(me(res)).map(connectionView),
-    });
+    const g = grantsFor(cf, me(res));
+    res.json({ mcpUrl, useLine: USE_LINE, spaces: g.options, connections: opts.provider.listConnections(me(res)).map((c) => connectionView(c, g)) });
   });
   // Change what a connected tool can use. Only its signed-in owner, here in the app: a tool has no way to widen its own
   // access, and its token doesn't work on this API. It applies at once to the tokens the tool already has.
@@ -72,21 +70,21 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
   router.patch("/connections/:id", json, (req, res) => {
     const c = opts.provider.connection(String(req.params.id));
     if (!c || c.user !== me(res)) return fail(res, 404, "That tool isn't connected any more.");
-    const spaces = pickedSpaces(req, currentGrant(cf, c.user, c.granted));
+    const g = grantsFor(cf, c.user), spaces = pickedSpaces(req, g.current(c.granted));
     if (!spaces) return fail(res, 400, "Choose at least one space.");
     const wants = (req.body as { saves_to?: unknown }).saves_to;
-    let r = checkGrant(cf, c.user, spaces, typeof wants === "string" ? wants : c.default_write_space);
+    let r = g.check(spaces, typeof wants === "string" ? wants : c.default_write_space);
     // Adding a space to a tool whose old place to save is gone: it asks, rather than saving somewhere by itself.
-    if ("error" in r && wants === undefined && "add" in req.body) r = checkGrant(cf, c.user, spaces, "ask");
+    if ("error" in r && wants === undefined && "add" in req.body) r = g.check(spaces, "ask");
     if ("error" in r) return fail(res, 400, r.error);
     opts.provider.setGrant(c.id, r.granted, r.saves_to);
-    ok(res, `${c.client_name} can now use ${placeList(r.granted)}.`, { connection: connectionView(opts.provider.listConnections(c.user).find((x) => x.id === c.id)!) });
+    ok(res, `${cleanName(c.client_name)} can now use ${placeList(r.granted)}.`);
   });
   router.delete("/connections/:id", (req, res) => {
     const c = opts.provider.connection(String(req.params.id));
     if (!c || c.user !== me(res)) return fail(res, 404, "That connection was already gone.");
     opts.provider.revokeConnection(c.id);
-    ok(res, `Disconnected ${c.client_name}. It can no longer read or save your context.`);
+    ok(res, `Disconnected ${cleanName(c.client_name)}. It can no longer read or save your context.`);
   });
 
   // ---- spaces ----------------------------------------------------------------------------------
@@ -190,22 +188,28 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
   });
 
   // ---- Claude Code keys ------------------------------------------------------------------------
-  router.get("/claude-code/keys", (_req, res) => { res.json({ keys: listHookKeys(cf, me(res)).map((k) => ({ ...k, spaces: currentGrant(cf, me(res), k.spaces) })), origin: opts.baseUrl.origin }); });
+  const ccCommand = `npm install -g ctxfed\nctxfed connect claude-code --hosted ${opts.baseUrl.origin}`;   // asks for the key: kept out of shell history
+  router.get("/claude-code/keys", (_req, res) => { const g = grantsFor(cf, me(res)); res.json({ keys: listHookKeys(cf, me(res)).map((k) => ({ ...k, spaces: g.current(k.spaces) })), origin: opts.baseUrl.origin }); });
   router.post("/claude-code/keys", json, (req, res) => {
     const user = me(res);
-    const r = checkGrant(cf, user, Array.isArray(req.body?.spaces) && req.body.spaces.length ? req.body.spaces.map(String) : ["~"], "ask");
+    const r = grantsFor(cf, user).check(Array.isArray(req.body?.spaces) && req.body.spaces.length ? req.body.spaces.map(String) : ["~"], "ask");
     if ("error" in r) return fail(res, 400, r.error);
     const { id, key } = createHookKey(cf, user, String(req.body?.label ?? "").trim() || "Claude Code", r.granted);
-    const origin = opts.baseUrl.origin;
-    res.status(201).json({ id, key, command: `npm install -g ctxfed\nctxfed connect claude-code --hosted ${origin}` });   // asks for the key: kept out of shell history
+    res.status(201).json({ id, key, command: ccCommand });
+  });
+  // A set-up that wasn't finished: a new key for the same computer, with what it may use. The old one stops working.
+  router.post("/claude-code/keys/:id/renew", (req, res) => {
+    const key = renewHookKey(cf, me(res), String(req.params.id));
+    if (!key) return fail(res, 404, "That computer isn't connected any more.");
+    res.json({ id: String(req.params.id), key, command: ccCommand });
   });
   // What Claude Code on one computer can read: the same choices and checks as a connected tool, reading only.
   router.patch("/claude-code/keys/:id", json, (req, res) => {
     const user = me(res), k = listHookKeys(cf, user).find((x) => x.id === String(req.params.id));
     if (!k) return fail(res, 404, "That computer isn't connected any more.");
-    const spaces = pickedSpaces(req, currentGrant(cf, user, k.spaces));
+    const g = grantsFor(cf, user), spaces = pickedSpaces(req, g.current(k.spaces));
     if (!spaces) return fail(res, 400, "Choose at least one space.");
-    const r = checkGrant(cf, user, spaces, "ask");
+    const r = g.check(spaces, "ask");
     if ("error" in r) return fail(res, 400, r.error);
     setHookKeySpaces(cf, user, k.id, r.granted);
     ok(res, `Claude Code on ${k.label} can now read ${placeList(r.granted)}.`);

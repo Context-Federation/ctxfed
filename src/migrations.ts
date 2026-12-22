@@ -222,7 +222,11 @@ export const CORE_MIGRATIONS: Migration[] = [
   {
     // When each connection last read context and last saved, to the minute: the proof on the AI tools page that a tool works.
     id: 14, name: LAST_USED_MIGRATION,
-    up: (db) => { addColumn(db, "oauth_connections", "last_read_at", "TEXT"); addColumn(db, "oauth_connections", "last_save_at", "TEXT"); },
+    up: (db) => {
+      addColumn(db, "oauth_connections", "last_read_at", "TEXT"); addColumn(db, "oauth_connections", "last_save_at", "TEXT");
+      // The Claude Code key of the same computer, when a chat key was set up together with one.
+      addColumn(db, "lib_devices", "computer", "TEXT");
+    },
   },
 ];
 

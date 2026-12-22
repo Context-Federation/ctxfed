@@ -2,8 +2,8 @@ import { Laptop, Plug, Plus } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { api, type Connection, type ConnectionsData, type HookKey, type LibDevice, type Me } from "../api";
-import { AddTool, ChatSpace, ComputerSteps, Finish, NOTE_KEEP, type SetUp, setUpComputer, toolFor, TOOLS } from "../components/AddTool";
-import { isShared, placeList, placeName, saveChoices, SavePlace, SpacePicker } from "../components/SpacePicker";
+import { AddTool, ChatSpace, type Computer, Finish, isFresh, NOTE_KEEP, renewComputer, type SetUp, setUpComputer, toolFor, TOOLS } from "../components/AddTool";
+import { covers, isShared, More, placeList, placeName, saveChoices, SavePlace, SpacePicker, toolTimes } from "../components/SpacePicker";
 import { Button, Confirm, Notice, Section, Sheet } from "../components/ui";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
@@ -17,14 +17,10 @@ export function ago(iso: string, now = Date.now()): string {
   const days = Math.floor(h / 24);
   return days === 1 ? "yesterday" : days < 7 ? `${days} days ago` : `on ${day(iso)}`;
 }
-const HOUR = 3_600_000;
-
-/** One computer: its Claude Code key and its chats key belong together when they carry the same name. */
-interface Computer { label: string; key?: HookKey; device?: LibDevice }
-function computers(keys: HookKey[], devices: LibDevice[]): Computer[] {
-  const free = [...devices];
-  const rows: Computer[] = keys.map((key) => { const i = free.findIndex((d) => d.label === key.label); return { label: key.label, key, device: i < 0 ? undefined : free.splice(i, 1)[0] }; });
-  return [...rows, ...free.map((device) => ({ label: device.label, device }))];
+/** Keys that were set up together are one computer. The same name alone doesn't make them one: two computers can share it. */
+function pair(keys: HookKey[], devices: LibDevice[]): Computer[] {
+  const of = (k: HookKey) => devices.find((d) => d.computer === k.id), taken = new Set(keys.map((k) => of(k)?.id));
+  return [...keys.map((key) => ({ label: key.label, key, device: of(key) })), ...devices.filter((d) => !taken.has(d.id)).map((device) => ({ label: device.label, device }))];
 }
 
 // Which AI tools use this, and does it work? One card for each, and the steps to add another.
@@ -37,6 +33,8 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => void }) 
   const [gone, setGone] = useState("");
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState("");
+  const [shown, setShown] = useState("");                                                    // the connection whose steps the open row shows
+  const [made, setMade] = useState<SetUp | null>(null);
   const library = me.features.includes("library");
   const load = useCallback(() => Promise.all([
     api.get<ConnectionsData>("/connections"), api.get<{ keys: HookKey[] }>("/claude-code/keys"),
@@ -46,7 +44,7 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => void }) 
 
   // The page notices by itself when a tool connects or reads: often while a set-up is open, once a minute otherwise.
   const none = !!data && !data.connections.length && !keys.length && !devices.length;
-  const waiting = adding || none || !!data?.connections.some((c) => !c.last_read && Date.now() - Date.parse(c.since) < HOUR);
+  const waiting = adding || none || !!data?.connections.some(isFresh);
   useEffect(() => {
     const look = () => { if (document.visibilityState === "visible") void load(); };
     const t = setInterval(look, waiting ? 5000 : 60_000);
@@ -72,37 +70,46 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => void }) 
   const top = useRef<HTMLDivElement>(null);
   const remove = async (paths: string[]) => {
     setError(""); setGone("");
-    try { let m = ""; for (const p of paths) m = (await api.del<{ message: string }>(p)).message; await load(); setGone(m); onChange(); top.current?.focus(); } catch (e) { setError((e as Error).message); await load(); }
+    try { let m = ""; for (const p of paths) m = (await api.del<{ message: string }>(p)).message; if (made && paths.some((p) => p.endsWith(`/${made.id ?? made.device}`))) setMade(null); await load(); setGone(m); onChange(); top.current?.focus(); } catch (e) { setError((e as Error).message); await load(); }
   };
-  const twice = (n: string) => (data?.connections.filter((c) => c.name === n).length ?? 0) > 1;
+  const times = toolTimes(data?.connections ?? []), computers = pair(keys, devices);
+  const setTimesOf = toolTimes(computers.map((c) => ({ id: computerId(c), name: computerName(c), since: (c.key ?? c.device!).created_at })), "set up");
+  const unread = data?.connections.find((c) => !c.last_read && !c.untracked)?.id;             // the newest one: only its steps are open
+  /** The commands for a computer show in its row, whichever button made them. */
+  const showMade = (m: SetUp) => { setMade(m); setAdding(true); setOpen("claude-code"); };
 
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[28px] font-semibold tracking-tight">Connections</h1>
-        {data && !none ? <Button variant="primary" onClick={add}><Plus size={16} aria-hidden />Add an AI tool</Button> : null}
+        {data && !none && !adding ? <Button variant="primary" onClick={add}><Plus size={16} aria-hidden />Add an AI tool</Button> : null}
       </div>
       <div ref={top} tabIndex={-1} className="mt-4 outline-none empty:mt-0" aria-live="polite">{gone ? <Notice>{gone}</Notice> : null}</div>
-      {error ? <div className="mt-4"><Notice tone="error">{error} <button type="button" onClick={() => load()} className="inline-flex min-h-11 items-center font-medium underline sm:min-h-0">Try again</button></Notice></div> : null}
+      {error ? <div className="mt-4"><Notice tone="error">{error.replace(/ and try again\.$/i, ".").replace(/\s*Try again\.$/, "")} <button type="button" onClick={() => load()} className="inline-flex min-h-11 items-center font-medium underline sm:min-h-0">Try again</button></Notice></div> : null}
 
       <Section id="tools" title="Your AI tools">
         {!data ? (error ? null : <div aria-busy className="h-28 rounded-lg bg-sheet" />) : none
           ? <p className="text-sm text-graphite">None yet. Pick one below. This page tells you when it works.</p>
           : <ul className="space-y-3">
-            {data.connections.map((c) => <ToolCard key={c.id} c={c} data={data} since={twice(c.name)} quiet={adding} reload={load} remove={remove} />)}
-            {computers(keys, devices).map((c) => <ComputerCard key={c.key?.id ?? c.device!.id} c={c} me={me} data={data} reload={load} remove={remove} />)}</ul>}
+            {data.connections.map((c) => <ToolCard key={c.id} c={c} data={data} when={times.get(c.id)} replaced={data.connections.some((x) => x.name === c.name && x.since > c.since)} steps={c.id !== shown} first={c.id === unread} reload={load} remove={remove} />)}
+            {computers.map((c) => <ComputerCard key={computerId(c)} c={c} when={setTimesOf.get(computerId(c))} me={me} data={data} open={!!made && computerId(c) === (made.id ?? made.device)}
+              elsewhere={devices.some((d) => d.id !== c.device?.id && d.label === c.label)} onMade={showMade} reload={load} remove={remove} />)}</ul>}
       </Section>
 
       {data && (adding || none) ? (
         <Section id="add" title="Add an AI tool">
-          <AddTool data={data} keys={keys} me={me} open={open} setOpen={(id) => { setOpen(id); setAdding(true); }} reload={load} />
+          <AddTool data={data} computers={computers} me={me} open={open} setOpen={(id) => { setOpen(id); setAdding(true); }} reload={load} made={made} setMade={setMade} onShow={setShown} />
         </Section>) : null}
     </div>
   );
 }
 
-const Card = ({ icon, name, small, status, children, actions }: { icon: ReactNode; name: string; small?: string; status: ReactNode; children?: ReactNode; actions: ReactNode }) => (
-  <li className="rounded-lg border border-rule bg-sheet p-4" aria-label={name}>
+const computerId = (c: Computer) => (c.key ?? c.device!).id;
+const computerName = (c: Computer) => (c.key ? `Claude Code on ${c.label}` : `Chats from ${c.label}`);
+
+/** `label`: the name with what tells it from another one, for buttons and screen readers. */
+const Card = ({ icon, name, label, small, status, children, actions }: { icon: ReactNode; name: string; label: string; small?: string; status: ReactNode; children?: ReactNode; actions: ReactNode }) => (
+  <li className="rounded-lg border border-rule bg-sheet p-4" aria-label={label}>
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="flex min-w-0 gap-3"><span aria-hidden className="mt-0.5 shrink-0 text-graphite">{icon}</span>
         <div className="min-w-0 space-y-1 text-sm"><h3 className="break-words text-[15px] font-medium">{name}{small ? <span className="ml-2 text-[13px] font-normal text-graphite">{small}</span> : null}</h3>{status}</div></div>
@@ -112,57 +119,71 @@ const Card = ({ icon, name, small, status, children, actions }: { icon: ReactNod
 const Seen = ({ ok, children }: { ok: boolean; children: ReactNode }) => (
   <p data-dynamic className="flex items-start gap-2"><span aria-hidden className={`mt-[7px] h-2 w-2 shrink-0 rounded-full ${ok ? "bg-k-status" : "bg-rule"}`} /><span>{children}</span></p>);
 
-function ToolCard({ c, data, since, quiet, reload, remove }: { c: Connection; data: ConnectionsData; since: boolean; quiet: boolean; reload: () => Promise<void>; remove: (p: string[]) => Promise<void> }) {
+/** `when`: only for a name used more than once. `steps`: false while the open row shows them. `first`: its steps are open. */
+function ToolCard({ c, data, when, replaced, steps, first, reload, remove }: { c: Connection; data: ConnectionsData; when?: string; replaced: boolean; steps: boolean; first: boolean; reload: () => Promise<void>; remove: (p: string[]) => Promise<void> }) {
   const [change, setChange] = useState(false);
   const [said, setSaid] = useState("");
   const path = `/connections/${encodeURIComponent(c.id)}`;
-  const fresh = Date.now() - Date.parse(c.since) < HOUR;
-  const small = [c.site && c.site !== c.name ? c.site : "", since ? `since ${day(c.since)}` : ""].filter(Boolean).join(", ");
+  const label = when ? `${c.name}, ${when}` : c.name, never = !c.last_read && !c.untracked, stale = never && replaced;
+  const small = [c.site && c.site !== c.name ? c.site : "", when ?? ""].filter(Boolean).join(", ");
   return (
-    <Card icon={<Plug size={18} />} name={c.name} small={small} status={<>
-      <Seen ok={!!c.last_read}>{c.last_read ? `Read your context ${ago(c.last_read)}` : c.untracked ? "Connected. The next time it reads your context, you see it here." : "Connected, but hasn't read your context yet"}</Seen>
+    <Card icon={<Plug size={18} />} name={c.name} label={label} small={small} status={<>
+      <Seen ok={!!c.last_read}>{c.last_read ? `Read your context ${ago(c.last_read)}` : c.untracked ? "Connected. The next time it reads your context, you see it here." : stale ? "Never read your context. Probably replaced by the newer one." : "Connected, but hasn't read your context yet"}</Seen>
       <p className="text-graphite">{c.granted.length ? `Uses ${placeList(c.granted)}` : "Can't use anything any more. Press Change to choose."}</p>
       {c.granted.length && !c.saves_to ? <p className="text-danger">Has nowhere to save new things. Press Change to choose.</p>
         : c.saves_to && c.saves_to !== "ask" && isShared(c.saves_to) ? <p className="text-graphite">Saves new things in {placeName(c.saves_to)}, where its members see them</p> : null}
       <p role="status" className="font-medium empty:hidden">{said}</p>
     </>} actions={<>
-      <Button onClick={() => setChange(true)} aria-label={`Change what ${c.name} can use`}>Change</Button>
-      <Confirm title={`Disconnect ${c.name}?`} action="Disconnect" onConfirm={() => remove([path])}
+      <Button onClick={() => setChange(true)} aria-label={`Change what ${label} can use`}>Change</Button>
+      <Confirm title={`Disconnect ${label}?`} action="Disconnect" onConfirm={() => remove([path])}
         body={<p>{c.name} can't read or save your context any more. What it saved stays. You can connect it again later.</p>}
-        trigger={<Button aria-label={`Disconnect ${c.name}`}>Disconnect</Button>} /></>}>
-      {/* The steps under "Add an AI tool" already show what's left: not twice on one page. */}
-      {c.last_read || c.untracked || quiet ? null : (
-        <details open={fresh || undefined} className="mt-3 border-t border-rule pt-1">
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-iris">Two steps to make it work</summary>
-          <div className="pt-2"><Finish tool={toolFor(c.family)} name={c.name} c={c} useLine={data.useLine} /></div>
-        </details>)}
-      {change ? <ChangeSheet name={c.name} data={data} spaces={c.granted} saves={c.saves_to} onClose={() => setChange(false)}
-        save={async (spaces, saves_to) => { await api.patch(path, { spaces, saves_to }); await reload(); setSaid("Saved. It counts right away."); }} /> : null}
+        trigger={<Button aria-label={`Disconnect ${label}`}>Disconnect</Button>} /></>}>
+      {never && !stale && steps ? (
+        <details open={(first && isFresh(c)) || undefined} className="mt-3 border-t border-rule pt-1">
+          <More className="text-sm font-medium">Two steps to make it work</More>
+          <div className="pt-2"><Finish tool={toolFor(c.family)} name={c.name} c={c} useLine={data.useLine} url={data.mcpUrl} /></div>
+        </details>) : null}
+      {change ? <ChangeSheet name={label} data={data} spaces={c.granted} saves={c.saves_to} onClose={() => setChange(false)}
+        save={async (spaces, saves_to) => { await api.patch(path, { spaces, saves_to }); await reload(); setSaid(saved(c.name, c.granted, spaces, data)); }} /> : null}
     </Card>
   );
 }
 
-function ComputerCard({ c, me, data, reload, remove }: { c: Computer; me: Me; data: ConnectionsData; reload: () => Promise<void>; remove: (p: string[]) => Promise<void> }) {
+/** True for what was added and for what was taken away. */
+function saved(name: string, before: string[], now: string[], data: ConnectionsData) {
+  const more = data.spaces.filter((s) => now.includes(s.path) && !covers(before, s)).map((s) => s.path);
+  return more.length ? `Saved. ${name} can use ${placeList(more)} now.` : "Saved.";
+}
+
+/** `open`: its commands are on the page. `elsewhere`: another card already keeps chats under this name. */
+function ComputerCard({ c, when, me, data, open, elsewhere, onMade, reload, remove }: { c: Computer; when?: string; me: Me; data: ConnectionsData; open: boolean; elsewhere: boolean; onMade: (m: SetUp) => void;
+  reload: () => Promise<void>; remove: (p: string[]) => Promise<void> }) {
   const [change, setChange] = useState(false), [chats, setChats] = useState(false);
   const [said, setSaid] = useState("");
-  const { key, device } = c, name = key ? `Claude Code on ${c.label}` : c.label;
+  const [error, setError] = useState("");
+  const { key, device } = c, name = computerName(c), label = when ? `${name}, ${when}` : name;
+  const homeless = !!device && !device.spaces.length, unfinished = !open && !homeless && ((key && !key.last_used) || (device && !device.last_seen));
+  const renew = async () => { setError(""); try { const m = await renewComputer(c); await reload(); onMade(m); } catch (e) { setError((e as Error).message); } };
   const paths = [...(key ? [`/claude-code/keys/${encodeURIComponent(key.id)}`] : []), ...(device ? [`/devices/${encodeURIComponent(device.id)}`] : [])];
   return (
-    <Card icon={<Laptop size={18} />} name={name} status={<>
+    <Card icon={<Laptop size={18} />} name={name} label={label} small={when} status={<>
       {key ? <><Seen ok={!!key.last_used}>{key.last_used ? `Read your context ${ago(key.last_used)}` : "Hasn't read your context yet"}</Seen>
         <p className="text-graphite">{key.spaces.length ? `Uses ${placeList(key.spaces)}` : "Can't use anything any more. Press Change to choose."}</p></> : null}
-      {device ? <p data-dynamic className="text-graphite">Keeps your chats in {placeList(device.spaces)}. {device.last_seen ? `Last sent ${ago(device.last_seen)}.` : "Nothing sent yet."}</p>
-        : me.features.includes("library") ? <p className="text-graphite">Doesn't keep your chats. <button type="button" onClick={() => setChats(true)} className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">Keep them</button></p> : null}
+      {homeless ? <p className="text-danger">Can't keep your chats any more: their space is gone. <button type="button" onClick={() => setChats(true)} className="inline-flex min-h-11 items-center underline sm:min-h-0">Choose another</button></p>
+        : device ? <p data-dynamic className="text-graphite">Keeps your chats in {placeList(device.spaces)}. {device.last_seen ? `Last sent ${ago(device.last_seen)}.` : "Nothing sent yet."}</p>
+        : me.features.includes("library") && !elsewhere ? <p className="text-graphite">Doesn't keep your chats. <button type="button" onClick={() => setChats(true)} className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">Keep them</button></p> : null}
+      {unfinished ? <p>Not finished? <button type="button" onClick={renew} aria-label={`Get a new command for ${label}`} className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">Get a new command</button></p> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
       <p role="status" className="font-medium empty:hidden">{said}</p>
     </>} actions={<>
-      {key ? <Button onClick={() => setChange(true)} aria-label={`Change what ${name} can use`}>Change</Button> : null}
-      <Confirm title={`Remove ${c.label}?`} action="Remove" onConfirm={() => remove(paths)}
+      {key ? <Button onClick={() => setChange(true)} aria-label={`Change what ${label} can use`}>Change</Button> : null}
+      <Confirm title={`Remove ${label}?`} action="Remove" onConfirm={() => remove(paths)}
         body={<ul className="list-disc space-y-1 pl-5">{key ? <li>Claude Code there no longer starts with your context.</li> : null}{device ? <li>It stops sending chats. The ones you have stay.</li> : null}
           <li>To use it again, set it up again.</li></ul>}
-        trigger={<Button aria-label={`Remove ${c.label}`}>Remove</Button>} /></>}>
-      {change && key ? <ChangeSheet name={name} data={data} spaces={key.spaces} onClose={() => setChange(false)}
+        trigger={<Button aria-label={`Remove ${label}`}>Remove</Button>} /></>}>
+      {change && key ? <ChangeSheet name={label} data={data} spaces={key.spaces} onClose={() => setChange(false)}
         save={async (spaces) => { await api.patch(paths[0], { spaces }); await reload(); setSaid("Saved. It counts from the next session."); }} /> : null}
-      {chats ? <ChatsSheet label={c.label} data={data} onClose={() => setChats(false)} reload={reload} /> : null}
+      {chats ? <ChatsSheet c={c} data={data} onClose={() => setChats(false)} onMade={async (m) => { await reload(); setChats(false); onMade(m); }} /> : null}
     </Card>
   );
 }
@@ -185,7 +206,7 @@ function ChangeSheet({ name, data, spaces, saves, onClose, save }: { name: strin
   return (
     <Sheet open onOpenChange={(o) => { if (!o) onClose(); }} title={`What ${name} can use`}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); void go(); }} className="space-y-5">
-        <SpacePicker spaces={data.spaces} value={ticked} onChange={(v) => { setTicked(v); setError(""); }} tool={name} legend="Tick what it can use" />
+        <SpacePicker spaces={data.spaces} value={ticked} onChange={(v) => { setTicked(v); setError(""); }} tool={name} legend="Tick what it can use" saves={saves !== undefined} />
         {saves === undefined || !ticked.length ? null : <SavePlace choices={choices} value={value} onChange={(v) => { setPlace(v); setError(""); }} invalid={!!error && !value} />}
         {error ? <Notice tone="error">{error}</Notice> : null}
         <div className="flex gap-2"><Button variant="primary" type="submit" disabled={busy}>Save</Button><Button type="button" onClick={onClose}>Cancel</Button></div>
@@ -194,19 +215,24 @@ function ChangeSheet({ name, data, spaces, saves, onClose, save }: { name: strin
   );
 }
 
-function ChatsSheet({ label, data, onClose, reload }: { label: string; data: ConnectionsData; onClose: () => void; reload: () => Promise<void> }) {
+function ChatsSheet({ c, data, onClose, onMade }: { c: Computer; data: ConnectionsData; onClose: () => void; onMade: (m: SetUp) => Promise<void> }) {
   const [space, setSpace] = useState("~");
-  const [made, setMade] = useState<SetUp | null>(null);
   const [error, setError] = useState("");
   const places = data.spaces.filter((s) => s.writable).map((s) => s.path);
-  const go = async () => { setError(""); try { setMade(await setUpComputer(label, { chats: space })); await reload(); } catch (e) { setError((e as Error).message); } };
+  const go = async () => {
+    setError("");
+    try {
+      const m = await setUpComputer(c.label, { chats: space, computer: c.key?.id });
+      if (c.device) await api.del(`/devices/${encodeURIComponent(c.device.id)}`);                    // it had lost its space
+      await onMade(m);
+    } catch (e) { setError((e as Error).message); }
+  };
   return (
-    <Sheet open onOpenChange={(o) => { if (!o) onClose(); }} title={`Keep the chats from ${label}`}>
-      {made ? <><ComputerSteps made={made} /><Button className="mt-5" onClick={onClose}>Done</Button></> : (
+    <Sheet open onOpenChange={(o) => { if (!o) onClose(); }} title={`Keep the chats from ${c.label}`}>
         <div className="space-y-4 text-sm"><p>{NOTE_KEEP}</p>
           {places.length > 1 ? <ChatSpace value={space} onChange={setSpace} spaces={places} /> : null}
           {error ? <Notice tone="error">{error}</Notice> : null}
-          <Button variant="primary" onClick={go}>Keep my chats</Button></div>)}
+          <Button variant="primary" onClick={go}>Keep my chats</Button></div>
     </Sheet>
   );
 }

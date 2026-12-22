@@ -87,8 +87,8 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   });
   const me = (res: Response) => (res.locals.session as WebSession).user;
   const fail = (res: Response, status: number, message: string, error = "invalid_input") => res.status(status).json({ error, message });
-  const tool = async (res: Response, name: string, args: Record<string, unknown>) => {
-    const r = await cf.callTool(conn(cf, me(res)), name, args);
+  const tool = async (res: Response, name: string, args: Record<string, unknown>, as: Partial<Connection> = {}) => {
+    const r = await cf.callTool({ ...conn(cf, me(res)), ...as }, name, args);
     return r as { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { text?: string }[] };
   };
 
@@ -118,6 +118,14 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   });
 
   router.get("/brief", async (req, res) => {
+    // ?paste=1: to copy by hand where a tool can't be connected. Only from their own space, so that nothing shared or
+    // restricted leaves unnoticed; without the lines that only a connected tool can act on. "" when nothing is saved yet.
+    if (req.query.paste === "1") {
+      const b = (await tool(res, "get_context_brief", {}, { granted: ["~"], default_write_space: "~" })).structuredContent as { markdown: string; sections: { name: string }[] };
+      const says = b.sections.some((s) => !["owner", "spaces", "skills"].includes(s.name));
+      res.json({ markdown: says ? b.markdown.split("\n").filter((l) => !/^(Spaces you can save to: |Skills you can load with get_skill|_.*Use search for more; )/.test(l)).join("\n").trim() : "" });
+      return;
+    }
     const focus = typeof req.query.focus === "string" && req.query.focus.trim() ? req.query.focus.trim().slice(0, 200) : undefined;
     const r = await tool(res, "get_context_brief", focus ? { focus } : {});
     res.json({ markdown: String((r.structuredContent as { markdown?: string } | undefined)?.markdown ?? r.content?.[0]?.text ?? "") });

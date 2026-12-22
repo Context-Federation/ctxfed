@@ -44,7 +44,7 @@ CREATE TABLE kn_rejected (space TEXT NOT NULL, doc TEXT NOT NULL, text_hash TEXT
 CREATE TABLE kn_runs (source TEXT NOT NULL, started_at TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE kn_sources (id TEXT PRIMARY KEY, space TEXT NOT NULL, kind TEXT NOT NULL, json TEXT NOT NULL, cursor TEXT, created_at TEXT NOT NULL);
 CREATE TABLE lib_archives (session TEXT PRIMARY KEY, bytes INTEGER NOT NULL, sha256 TEXT NOT NULL, media_type TEXT NOT NULL, file_name TEXT NOT NULL, uploaded_at TEXT NOT NULL);
-CREATE TABLE lib_devices (id TEXT PRIMARY KEY, user TEXT NOT NULL, label TEXT NOT NULL, os TEXT, key_hash TEXT NOT NULL UNIQUE, spaces TEXT NOT NULL, created_at TEXT NOT NULL, last_seen TEXT);
+CREATE TABLE lib_devices (id TEXT PRIMARY KEY, user TEXT NOT NULL, label TEXT NOT NULL, os TEXT, key_hash TEXT NOT NULL UNIQUE, spaces TEXT NOT NULL, created_at TEXT NOT NULL, last_seen TEXT, computer TEXT);
 CREATE TABLE lib_entries (session TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, data BLOB, PRIMARY KEY (session, id));
 CREATE TABLE lib_sessions (id TEXT PRIMARY KEY, user TEXT NOT NULL, tool TEXT NOT NULL, native_id TEXT NOT NULL, space TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, title TEXT, repo TEXT, cwd TEXT, bytes INTEGER NOT NULL DEFAULT 0, json TEXT NOT NULL, UNIQUE (user, tool, native_id));
 CREATE TABLE members (space TEXT NOT NULL, user TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY (space, user));

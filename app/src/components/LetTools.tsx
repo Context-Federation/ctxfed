@@ -1,53 +1,77 @@
-import { Check } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { api, type ConnectionsData, type HookKey } from "../api";
-import { covers, placeName } from "./SpacePicker";
+import { Check, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { api, type ConnectionsData, type HookKey, type ToolSpace } from "../api";
+import { covers, placeName, toolTimes } from "./SpacePicker";
 import { Button, Notice } from "./ui";
 
-interface Tool { key: string; name: string; path: string; canUse: boolean }
+interface Tool { key: string; name: string; path: string; canUse: boolean; before: { spaces: string[]; saves_to?: string } }
 
 /**
  * "Let Claude use novapay": one tap for each connected AI tool (and each computer with Claude Code) that can't use this
- * space yet. For the moments a person has just made, joined or filled a space. Nothing is given without that tap.
- * `quiet`: only when no tool at all can use it, for a page that is opened every day.
+ * space yet. Nothing is given without that tap, and Undo takes it back.
+ * `show`: "offer" right after a person made, joined or filled a space. On a page that is opened every day "line": one
+ * quiet line, only when no tool uses it, until they put it away; or "asked", when the page already says so elsewhere.
+ * A link to its id opens the offer in every case. `focus`: it takes over from a button that is gone.
  */
-export function LetTools({ space, onDone, id, quiet = false }: { space: string; onDone?: () => void; id?: string; quiet?: boolean }) {
-  const [tools, setTools] = useState<Tool[] | null>(null);
+export function LetTools({ space, onDone, id, show = "offer", focus = false }: { space: string; onDone?: () => void; id?: string; show?: "offer" | "line" | "asked"; focus?: boolean }) {
+  const off = `cf.space.lettools.hidden:${space}`, linked = !!id && useLocation().hash === `#${id}`;
+  const [data, setData] = useState<{ space: ToolSpace; inside: number; tools: Tool[] } | null>(null);
   const [done, setDone] = useState<string[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [chosen, setChosen] = useState(false);
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(off) === "1"; } catch { return false; } });
+  const box = useRef<HTMLElement>(null);
+  /** The next thing to press, or what was just said: the button that was pressed is gone. */
+  const [next, go] = useState<string[]>([]);
+  useEffect(() => { if (next.length) (next.map((w) => box.current?.querySelector<HTMLElement>(w)).find(Boolean) ?? box.current)?.focus(); }, [next]);
   useEffect(() => {
     let live = true;
-    setTools(null); setDone([]); setError("");
+    setData(null); setDone([]); setError("");
     Promise.all([api.get<ConnectionsData>("/connections"), api.get<{ keys: HookKey[] }>("/claude-code/keys")]).then(([c, k]) => {
       const s = c.spaces.find((x) => x.path === space);
       if (!live || !s) return;
-      const same = (n: string) => c.connections.filter((x) => x.name === n).length > 1;
-      setTools([
-        ...c.connections.map((x) => ({ key: x.id, name: same(x.name) ? `${x.name} (since ${new Date(x.since).toLocaleDateString(undefined, { day: "numeric", month: "short" })})` : x.name, path: `/connections/${encodeURIComponent(x.id)}`, canUse: covers(x.granted, s) })),
-        ...k.keys.map((x) => ({ key: x.id, name: `Claude Code on ${x.label}`, path: `/claude-code/keys/${encodeURIComponent(x.id)}`, canUse: covers(x.spaces, s) })),
-      ]);
+      const computers = k.keys.map((x) => ({ ...x, name: `Claude Code on ${x.label}`, since: x.created_at }));
+      const times = new Map([...toolTimes(c.connections), ...toolTimes(computers, "set up")]);
+      const name = (x: { id: string; name: string }) => (times.has(x.id) ? `${x.name} (${times.get(x.id)})` : x.name);
+      setData({ space: s, inside: c.spaces.filter((x) => x.comes_with.includes(space)).length, tools: [
+        ...c.connections.map((x) => ({ key: x.id, name: name(x), path: `/connections/${encodeURIComponent(x.id)}`, canUse: covers(x.granted, s), before: { spaces: x.granted, saves_to: x.saves_to ?? "ask" } })),
+        ...computers.map((x) => ({ key: x.id, name: name(x), path: `/claude-code/keys/${encodeURIComponent(x.id)}`, canUse: covers(x.spaces, s), before: { spaces: x.spaces } })),
+      ] });
     }, () => { /* an offer, not the page's own content: without an answer there is nothing to offer */ });
     return () => { live = false; };
   }, [space]);
-  const give = async (t: Tool) => {
+  const ready = !!data;
+  useEffect(() => { if (ready && linked) { box.current?.scrollIntoView(); go(["[data-give]"]); } else if (ready && focus) go(["[data-give]"]); }, [ready, linked, focus]);
+
+  const change = async (t: Tool, body: object, then: () => void, to: string[]) => {
     setBusy(t.key); setError("");
-    try { await api.patch(t.path, { add: space }); setDone((d) => [...d, t.key]); onDone?.(); } catch (e) { setError((e as Error).message); } finally { setBusy(""); }
+    try { await api.patch(t.path, body); then(); setBusy(""); onDone?.(); go(to); } catch (e) { setError((e as Error).message); setBusy(""); }
   };
-  if (!tools) return null;
-  const name = placeName(space), missing = tools.filter((t) => !t.canUse);
-  if (tools.length && (!missing.length || (quiet && tools.some((t) => t.canUse)))) return null;
+  const give = (t: Tool) => change(t, { add: space }, () => setDone((d) => [...d, t.key]), ["[data-give]", `[data-done="${t.key}"]`]);
+  const undo = (t: Tool) => change(t, t.before, () => setDone((d) => d.filter((x) => x !== t.key)), [`[data-give="${t.key}"]`]);
+  if (!data) return null;
+  const { tools, inside } = data, name = placeName(space), missing = tools.filter((t) => !t.canUse);
+  const full = show === "offer" || linked || chosen;
+  if (tools.length ? !missing.length : !full) return null;
+  if (!full) return show === "asked" || hidden || tools.some((t) => t.canUse) ? null : (
+    <p id={id} className="mt-3 flex items-center gap-2 text-sm text-graphite">None of your AI tools use this space.
+      <button type="button" onClick={() => { setChosen(true); go(["[data-give]"]); }} className="inline-flex min-h-11 items-center px-1 text-iris underline">Choose</button>
+      <button type="button" onClick={() => { setHidden(true); try { localStorage.setItem(off, "1"); } catch { /* storage off */ } }} aria-label="Don't show this again" title="Don't show this again"
+        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md hover:text-ink"><X size={16} aria-hidden /></button></p>);
   const left = missing.filter((t) => !done.includes(t.key));
+  const notes = [data.space.restricted ? "Only some members see this space." : "", inside ? inside === 1 ? "The space inside it is included." : `The ${inside} spaces inside it are included.` : "", data.space.others ? "Rules other people write there come along." : ""].filter(Boolean).join(" ");
   return (
-    <section id={id} aria-label={`AI tools and ${name}`} className="mt-4 scroll-mt-6 rounded-lg border border-rule bg-sheet p-4 text-sm">
-      {!tools.length ? <div className="flex flex-wrap items-center justify-between gap-3"><p>No AI tool can use {name} yet.</p>
-        <Link to="/connections#add" className="inline-flex min-h-11 items-center rounded-md border border-rule px-4 font-medium hover:border-graphite sm:min-h-9">Add an AI tool</Link></div> : null}
+    <section ref={box} tabIndex={-1} id={id} aria-label={`AI tools and ${name}`} className="mt-4 scroll-mt-6 rounded-lg border border-rule bg-sheet p-4 text-sm">
+      {!tools.length ? <div className="flex flex-wrap items-center justify-between gap-3"><p>You haven't connected an AI tool yet.</p>
+        <Link to="/connections#add" data-give className="inline-flex min-h-11 items-center rounded-md border border-rule px-4 font-medium hover:border-graphite sm:min-h-9">Add an AI tool</Link></div> : null}
       {left.length ? <>
-        <p>{left.length === 1 ? `${left[0].name} can't use ${name} yet.` : `These can't use ${name} yet.`} <span className="text-graphite">The rules other people write there come along.</span></p>
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">{left.map((t) => <Button key={t.key} variant={left.length === 1 ? "primary" : "quiet"} disabled={!!busy} onClick={() => give(t)} className="max-w-full">Let {t.name} use {name}</Button>)}</div></> : null}
-      <div role="status" className={left.length && done.length ? "mt-3 space-y-2" : "space-y-2"}>{missing.filter((t) => done.includes(t.key)).map((t) => (
-        <p key={t.key} className="flex items-start gap-2"><Check size={18} aria-hidden className="mt-px shrink-0 text-k-status" />{t.name} can use {name} now.</p>))}</div>
+        <p>{left.length === 1 ? `${left[0].name} can't use ${name} yet.` : `These can't use ${name} yet.`} <span className="text-graphite">{notes}</span></p>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">{left.map((t) => <Button key={t.key} data-give={t.key} variant={left.length === 1 ? "primary" : "quiet"} disabled={!!busy} onClick={() => give(t)} className="max-w-full">Let {t.name} use {name}</Button>)}</div></> : null}
+      <div role="status" className={left.length && done.length ? "mt-3" : ""}>{missing.filter((t) => done.includes(t.key)).map((t) => (
+        <p key={t.key} data-done={t.key} tabIndex={-1} className="flex min-h-11 items-center gap-2"><Check size={18} aria-hidden className="shrink-0 text-k-status" /><span>{t.name} can use {name} now.</span>
+          {t.before.spaces.length ? <button type="button" disabled={!!busy} onClick={() => undo(t)} aria-label={`Undo: ${t.name} can't use ${name}`} className="inline-flex min-h-11 items-center px-2 text-iris underline">Undo</button> : null}</p>))}</div>
       {error ? <div className="mt-3"><Notice tone="error">{error}</Notice></div> : null}
     </section>
   );

@@ -95,7 +95,7 @@ export function SpaceOverviewPage({ me }: { me: Me }) {
         <Link to={`/?focus=${enc(`space:${d.space.path}`)}`} className={`${btnLink} bg-iris text-white dark:text-paper`}>Ask about this space</Link>
       </div>
       <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error.message}</Notice> : null}</div>
-      {d.space.personal ? null : <LetTools id="let-tools" space={d.space.path} quiet={!arrived} onDone={() => void load()} />}
+      {d.space.personal ? null : <LetTools id="let-tools" space={d.space.path} show={arrived ? "offer" : d.checklist?.find((s) => s.available && !s.done)?.id === "tools" ? "asked" : "line"} onDone={() => void load()} />}
 
       {d.checklist ? <Checklist d={d} me={me} onDescribe={() => { setDescribing(true); window.scrollTo({ top: 0 }); }} /> : null}
       {d.you.can_edit && !d.space.personal ? <MoveYourItems path={d.space.path} onMoved={(m) => { setNotice(m); void load(); }} /> : null}

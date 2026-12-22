@@ -23,7 +23,9 @@ export function hookKeyGrant(cf: CF, key: string, used = true): { user: string; 
   const row = cf.store.db.prepare("SELECT id, user, spaces, last_used FROM hook_keys WHERE hash = ?").get(sha(key)) as { id: string; user: string; spaces: string; last_used: string | null } | undefined;
   if (!row || !cf.store.user(row.user)) return undefined;
   // To about a minute: hooks call with every message, and one write a minute says as much.
-  if (used && (!row.last_used || clock.now().getTime() - Date.parse(row.last_used) >= 60_000)) cf.store.db.prepare("UPDATE hook_keys SET last_used = ? WHERE id = ?").run(nowIso(), row.id);
+  if (used && (!row.last_used || clock.now().getTime() - Date.parse(row.last_used) >= 60_000)) {
+    try { cf.store.db.prepare("UPDATE hook_keys SET last_used = ? WHERE id = ?").run(nowIso(), row.id); } catch { /* only for show: the session still gets its context */ }
+  }
   let spaces: string[] = ["~"];
   try { const v = JSON.parse(row.spaces); if (Array.isArray(v)) spaces = v.filter((x) => typeof x === "string"); } catch { /* keep ~ */ }
   return { user: row.user, spaces };
@@ -36,6 +38,12 @@ export function hookKeyUser(cf: CF, key: string): string | undefined {
 export function listHookKeys(cf: CF, user: string): { id: string; label: string; created_at: string; last_used: string | null; spaces: string[] }[] {
   return (cf.store.db.prepare("SELECT id, label, created_at, last_used, spaces FROM hook_keys WHERE user = ? ORDER BY created_at DESC").all(user) as { spaces: string }[])
     .map((r) => { let sp: string[] = ["~"]; try { sp = JSON.parse(r.spaces); } catch { /* keep */ } return { ...r, spaces: sp }; }) as never;
+}
+
+/** A new key in place of one whose set-up wasn't finished: the same computer and spaces, never used yet. */
+export function renewHookKey(cf: CF, user: string, id: string): string | undefined {
+  const key = `cfk_${randomBytes(24).toString("base64url")}`;
+  return cf.store.db.prepare("UPDATE hook_keys SET hash = ?, last_used = NULL WHERE id = ? AND user = ?").run(sha(key), id, user).changes ? key : undefined;
 }
 
 /** Changes what a key can read. The caller checked the spaces (grants.ts). */

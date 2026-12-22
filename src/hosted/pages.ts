@@ -1,4 +1,4 @@
-// Server-rendered login and consent pages. No scripts; everything escaped.
+// Server-rendered login and consent pages. Everything escaped; the only script is the Allow page's guard (assets/allow.js).
 import { type GrantOption, placeList, placeName } from "./grants.js";
 import type { PendingAuthorization } from "./oauth.js";
 
@@ -48,9 +48,9 @@ function page(title: string, body: string, opts: { wide?: boolean } = {}) {
   .space { display:flex; gap:12px; align-items:flex-start; min-height:44px; margin:0; padding:11px 14px; font-weight:400; cursor:pointer; overflow-wrap:anywhere; }
   .space input { width:20px; height:20px; flex:none; margin:1px 0 0; } .space small { display:block; color:var(--graphite); font-size:13px; }
   details .space { padding-left:46px; } summary { display:flex; align-items:center; min-height:44px; padding:0 14px 0 46px; font-size:13px; color:var(--iris); cursor:pointer; }
+  summary { list-style:none; } summary::-webkit-details-marker { display:none; } summary::before { content:""; width:6px; height:6px; margin:0 10px 0 2px; border:solid; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); } details[open] > summary::before { transform:rotate(135deg); }
   .group:has(> .space input:checked) details { display:none; }
-  /* The page can open under a click meant for another one: its buttons take a moment to work. */
-  .arm { animation:arm .7s step-end; } @keyframes arm { from { pointer-events:none; } }
+  button.wait { opacity:.55; cursor:default; }
   .who { font-size:14px; background:var(--iris-soft); border-radius:6px; padding:10px 12px; margin:0 0 16px; color:var(--ink); }
   code { font-size:13px; } .serif { font-family:"Newsreader", ui-serif, Georgia, serif; }
 </style></head><body><main${opts.wide ? ' class="wide"' : ""}><a class="brand" href="/"><img src="/icon.svg?v=2" alt="">Context Federation</a><div class="card">${body}</div></main></body></html>`;
@@ -122,9 +122,10 @@ export function renderPage(title: string, bodyHtml: string, opts: { wide?: boole
 function clientIdentity(txn: PendingAuthorization) {
   const url = (u: string) => { try { return new URL(u); } catch { return undefined; } };
   const from = /^https:\/\//.test(txn.client_id) ? url(txn.client_id)?.host ?? "" : "";
-  const to = url(txn.params.redirectUri);
-  const local = to && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(to.hostname);
-  const goes = `Access goes to ${local ? "an app on this computer" : `<strong>${escapeHtml(to?.host || to?.protocol.replace(":", "") || txn.params.redirectUri)}</strong>`}.`;
+  const to = url(txn.params.redirectUri), web = !!to && /^https?:$/.test(to.protocol);
+  const local = web && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(to!.hostname);
+  // Any other scheme opens whichever app on this computer took it: what looks like a host in there was checked by nobody.
+  const goes = `Access goes to ${local ? "an app on this computer" : web ? `<strong>${escapeHtml(to!.host)}</strong>` : `an app on this computer (<strong>${escapeHtml((to?.protocol ?? "").replace(":", "").slice(0, 40) || "unknown")}</strong>)`}.`;
   return `<p class="who">${from ? (from === to?.host ? "" : `Asked for by <strong>${escapeHtml(from)}</strong>. `) : "<strong>We can't check this app's name.</strong> "}${goes} Only continue if you just started connecting it.</p>`;
 }
 
@@ -145,31 +146,34 @@ export function renderConsent(txn: PendingAuthorization, me: { name: string; ema
     <details${inside.some((x) => picked.has(x.path)) && !picked.has(s.path) ? " open" : ""}><summary>Only some of the spaces inside</summary>${inside.map((x) => row(x)).join("")}</details></div>`;
   };
   const top = spaces.filter((s) => !s.restricted && !s.comes_with.length), apart = spaces.filter((s) => s.restricted);
-  const writable = spaces.filter((s) => s.writable);
+  // After an error the places to save are the ticked ones, and the one they chose: ticking its box makes it right.
+  const places = spaces.filter((s) => s.writable && (!again || !picked.size || s.path === savesTo || [s.path, ...s.comes_with].some((p) => picked.has(p))));
+  const outer = [...new Set(apart.map((s) => s.path.slice(0, s.path.lastIndexOf("/"))))].filter((p) => spaces.some((s) => s.path === p));
   const only = spaces.length === 1 && spaces[0].path === "~";
-  const options = writable.map((s) => `<option value="${e(s.path)}" ${s.path === savesTo ? "selected" : ""}>${e(placeName(s.path))}</option>`).join("");
+  const options = (savesTo === "ask" || places.some((s) => s.path === savesTo) ? "" : `<option value="" selected>Choose…</option>`)
+    + places.map((s) => `<option value="${e(s.path)}" ${s.path === savesTo ? "selected" : ""}>${e(placeName(s.path))}</option>`).join("");
   const choices = only ? `<input type="hidden" name="grant" value="~"><input type="hidden" name="default" value="~">
   <p class="what">It will read and save in your <b>Personal</b> space. Only you can see that space.</p>` : `
   <fieldset><legend>What it can use</legend>
     <div class="spaces">${top.map(group).join("")}</div>
-    <p class="hint">Shared spaces hold rules other people wrote. They will reach ${tool} too.</p></fieldset>
+    ${spaces.some((s) => s.others) ? `<p class="hint">Shared spaces can hold rules other people wrote. They will reach ${tool} too.</p>` : ""}</fieldset>
   ${apart.length ? `<fieldset><legend>Only some members see these</legend>
     <div class="spaces">${apart.map(group).join("")}</div>
-    <p class="hint">Never included with another space.</p></fieldset>` : ""}
+    ${outer.length ? `<p class="hint">Ticking ${e(placeList(outer, "or"))} doesn't include ${apart.length === 1 ? "it" : "these"}.</p>` : ""}</fieldset>` : ""}
   <label for="default">New things are saved to</label>
   <select id="default" name="default">${options}<option value="ask" ${savesTo === "ask" ? "selected" : ""}>Ask me each time</option></select>
-  ${writable.some((s) => !s.path.startsWith("~")) ? `<p class="hint">In a shared space, its members see them.</p>` : ""}`;
+  ${places.some((s) => !s.path.startsWith("~")) ? `<p class="hint">In a shared space, its members see them.</p>` : ""}`;
   return page("Allow access", `
 <h1>Let ${tool} use your context?</h1>
 ${again ? `<p class="err top" role="alert" tabindex="-1" autofocus>${e(again.error)}</p>` : ""}
 <p>Signed in as <b>${e(me.name)}</b>${me.email && me.email !== me.name ? ` (${e(me.email)})` : ""}. <a class="tap" href="/consent/switch?txn=${encodeURIComponent(txn.id)}">Not you? Switch account</a></p>
 ${clientIdentity(txn)}
-<form method="post" action="/consent/approve">
-  <input type="hidden" name="txn" value="${e(txn.id)}">
+<form method="post" action="/consent/approve" data-allow>
+  <input type="hidden" name="txn" value="${e(txn.id)}"><input type="hidden" name="seen" value="" autocomplete="off">
   ${only ? "" : `<p class="what">It will read what you tick, and save new things you tell it.</p>`}${choices}
   <p class="hint end">You can change this or disconnect it any time in the app, under Connections.</p>
-  <div class="row arm"><button type="submit" name="decision" value="deny">Cancel</button><button class="primary" type="submit" name="decision" value="allow">Allow</button></div>
-</form>`);
+  <div class="row"><button type="submit" name="decision" value="deny">Cancel</button><button class="primary" type="submit" name="decision" value="allow">Allow</button></div>
+</form><script src="/assets/allow.js?v=1"></script>`);
 }
 
 export function renderMessage(title: string, message: string) {

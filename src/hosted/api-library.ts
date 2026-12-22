@@ -9,6 +9,7 @@ import { importExportFile, receiveUpload } from "../library/import-stream.js";
 import { ImportError } from "../library/imports.js";
 import { type Device, Library, LibraryError, MAX_ARCHIVE_BYTES, MAX_SYNC_BYTES } from "../library/store.js";
 import { count } from "../metrics.js";
+import { listHookKeys } from "./hookkeys.js";
 
 const fail = (res: Response, e: unknown) => {
   const status = e instanceof LibraryError ? e.status : e instanceof ImportError ? 400 : 500;
@@ -50,10 +51,12 @@ export function mountLibraryApi(router: Router, cf: CF, lib: Library, me: (res: 
   });
   router.get("/devices", (_req, res) => { res.json({ devices: lib.devices(me(res)), archives: lib.archivesEnabled }); });
   router.post("/devices", json, (req, res) => {
-    const b = (req.body ?? {}) as { label?: unknown; spaces?: unknown };
+    const b = (req.body ?? {}) as { label?: unknown; spaces?: unknown; computer?: unknown };
     const spaces = Array.isArray(b.spaces) ? b.spaces.filter((x): x is string => typeof x === "string").slice(0, 20) : ["~"];
     try {
-      const { id, key } = lib.createDevice(me(res), String(b.label ?? ""), spaces.length ? spaces : ["~"]);
+      // `computer`: the person's own Claude Code key for the same computer, so that removing the computer ends both.
+      const computer = typeof b.computer === "string" && listHookKeys(cf, me(res)).some((k) => k.id === b.computer) ? b.computer : null;
+      const { id, key } = lib.createDevice(me(res), String(b.label ?? ""), spaces.length ? spaces : ["~"], null, computer);
       res.json({ id, key, command: `npx -y ctxfed sessions login --url ${baseUrl.origin}` });   // asks for the key: kept out of shell history
     } catch (e) { fail(res, e); }
   });

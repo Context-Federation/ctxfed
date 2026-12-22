@@ -138,6 +138,7 @@ const ROWS: Row[] = [
   ...([["GET", ""], ["GET", "/handoff"], ["GET", "/archive"], ["DELETE", ""]] as const).map(([method, rest]): Row => ({ method, route: `/sessions/:id${rest}`, min: "owner", where: ["personal"],
     make: async () => "ses_01JZZZZZZZZZZZZZZZZZZZZZZZ", skipAllowed: "covered in library.test.ts" })),
   { method: "PATCH", route: "/claude-code/keys/:id", min: "owner", where: ["personal"], make: async () => { createHookKey(cf, "sarah", `k${++n}`); return listHookKeys(cf, "sarah").find((k) => k.label === `k${n}`)!.id; }, body: () => ({ spaces: ["~", "novapay"] }) },
+  { method: "POST", route: "/claude-code/keys/:id/renew", min: "owner", where: ["personal"], make: async () => { createHookKey(cf, "sarah", `k${++n}`); return listHookKeys(cf, "sarah").find((k) => k.label === `k${n}`)!.id; }, body: () => ({}) },
   // Sarah's connected tools: only she says what they may use (spaces she isn't in: see connections.test.ts).
   { method: "PATCH", route: "/connections/:id", min: "owner", where: ["personal"], make: async () => connected(), body: () => ({ spaces: ["~", "novapay"], saves_to: "novapay" }) },
   { method: "PATCH", route: "/connections/:id", what: "one more space", min: "owner", where: ["personal"], make: async () => connected(), body: () => ({ add: "novapay/board" }) },

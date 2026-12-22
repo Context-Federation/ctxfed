@@ -18,11 +18,13 @@ export function Button({ variant = "quiet", className = "", ...p }: ButtonHTMLAt
 
 /** A panel from the right (bottom on phones) for editing one thing without leaving the list. */
 export function Sheet({ open, onOpenChange, title, description, children }: { open: boolean; onOpenChange: (v: boolean) => void; title: string; description?: string; children: ReactNode }) {
+  const from = useRef<HTMLElement | null>(null);                                             // what opened it: the focus goes back there
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/25" />
-        <Dialog.Content onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus(); }} tabIndex={-1}
+        <Dialog.Content onCloseAutoFocus={(e) => { e.preventDefault(); if (!document.activeElement || document.activeElement === document.body) from.current?.focus(); }}
+            onOpenAutoFocus={(e) => { e.preventDefault(); from.current = document.activeElement as HTMLElement | null; (e.currentTarget as HTMLElement | null)?.focus(); }} tabIndex={-1}
             className="fixed z-50 bg-sheet shadow-xl outline-none flex flex-col
             inset-x-0 bottom-0 max-h-[88dvh] rounded-t-2xl pb-[env(safe-area-inset-bottom)]
             sm:inset-y-0 sm:right-0 sm:left-auto sm:bottom-auto sm:h-full sm:max-h-none sm:w-[440px] sm:rounded-none sm:border-l sm:border-rule">

@@ -7,7 +7,6 @@ import { rateLimit } from "express-rate-limit";
 import type { CF } from "../cf.js";
 import { sessionStart, userPrompt } from "../hooks.js";
 import type { Connection } from "../types.js";
-import { spacesForUser } from "./accounts.js";
 import { hookKeyGrant } from "./hookkeys.js";
 
 export function mountClaudeCodeHooks(app: Express, cf: CF) {
@@ -22,10 +21,9 @@ export function mountClaudeCodeHooks(app: Express, cf: CF) {
     const grant = hookKeyGrant(cf, key, typeof body.source === "string" || typeof body.prompt === "string");
     if (!grant) { res.status(401).type("text").send("Unknown or revoked key"); return; }
     const user = grant.user;
-    // Only the spaces chosen for this key, and only while the user can still read them.
-    const readable = new Set(spacesForUser(cf, user).map((x) => x.path));
-    const conn: Connection = { user, granted: grant.spaces.filter((p) => readable.has(p) || readable.has(p.split("/")[0])), default_write_space: "~",
-                               elicitation: false, trusted_for_rules: false, client: "claude-code-hook" };
+    // Only the spaces chosen for this key, and only while the user can still read them (Access checks that).
+    if (!grant.spaces.length) { res.type("text").send(""); return; }
+    const conn: Connection = { user, granted: grant.spaces, default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "claude-code-hook" };
     // Never pass cwd: it's a path on the user's machine, and the server must not run git on paths it's sent.
     const input = { prompt: typeof body.prompt === "string" ? body.prompt.slice(0, 20_000) : undefined,
                     source: typeof body.source === "string" ? body.source : undefined,

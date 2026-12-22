@@ -139,6 +139,11 @@ waits for your review, documents), each linking to that part of the overview.
 - **What a tool may use:** chosen on the Allow page, changed later under Connections (`PATCH /api/v1/connections/:id`), only by
   the signed-in person it belongs to, never by the tool. It applies at once to tokens already issued. A space includes the
   ones inside it, except restricted ones, which are ticked on their own.
+- **Losing a space:** when someone leaves a space or it is deleted, their tools lose it for good. Joining again gives it to
+  no tool by itself, and no other space takes its place. A lost place to save becomes "ask".
+- **Allow only counts when it was meant:** the button works once the page has been visible and in focus for 0.7 seconds
+  (`assets/allow.js`). Without scripts, the person signs in again for that authorization.
+- **Without a connection:** `GET /api/v1/brief?paste=1` is what the steps offer to copy: only the Personal space.
 - **Proof that it works:** Connections shows when each tool last read your context, noted at most once a minute.
 - **Claude Code against a hosted server:** Connections creates a read-only key, then
   `ctxfed connect claude-code --hosted https://cf.example.com` (it asks for the `cfk_…` key) installs hooks that fetch the brief from

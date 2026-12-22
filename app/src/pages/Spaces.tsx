@@ -35,7 +35,7 @@ export function Spaces({ onChange }: { onChange: () => void }) {
       </div>
       <p className="mt-1 max-w-[65ch] text-graphite">Your personal space is only yours. Shared spaces, like a family or a team, have members: readers see, editors also save, owners also confirm rules and manage members.</p>
       <div className="mt-4" aria-live="polite">{notice ? <Notice>{notice}</Notice> : null}{error ? <Notice tone="error">{error}</Notice> : null}</div>
-      {joined && data?.spaces.some((s) => s.path === joined) ? <LetTools space={joined} /> : null}
+      {joined && data?.spaces.some((s) => s.path === joined) ? <LetTools space={joined} focus /> : null}
 
       {data?.invitations.length ? (
         <Section id="invitations" title="Invitations" description="Joining lets that space's context, and its rules, reach the AI tools you grant it to. Only join spaces from people you know.">

@@ -7,6 +7,7 @@ import { log } from "../log.js";
 import { CFError, type Role, type Space } from "../types.js";
 import { newId, nowIso } from "../util.js";
 import { withoutScope } from "../write.js";
+import { grantees, settleGrants } from "./grants.js";
 import { verifiedEmails } from "./signin.js";
 
 
@@ -93,7 +94,13 @@ export function addMember(cf: CF, path: string, user: string, role: Role) {
   if (!s) throw new Error(`No shared space "${path}"`);
   if (!cf.store.user(user)) throw new Error(`No user "${user}"`);
   if (!["reader", "editor", "owner"].includes(role)) throw new Error("Role is reader, editor or owner");
-  cf.store.setMember(s.id, user, role);
+  join(cf, s.id, user, role);
+}
+
+/** A new member. Grants from an earlier time in this space end first: their tools get it when they say so. */
+function join(cf: CF, space: string, user: string, role: Role) {
+  settleGrants(cf, user);
+  cf.store.setMember(space, user, role);
 }
 
 function findShared(cf: CF, path: string): Space | undefined {
@@ -176,7 +183,7 @@ export function answerSpaceInvite(cf: CF, user: string, path: string, accept: bo
   const inv = invitesForUser(cf, user).find((i) => i.space === path);
   const s = findShared(cf, path);
   if (!inv || !s) return false;
-  if (accept) cf.store.setMember(s.id, user, inv.role);
+  if (accept) join(cf, s.id, user, inv.role);
   const emails = (cf.store.db.prepare("SELECT DISTINCT email FROM identities WHERE user = ? AND verified = 1 AND email IS NOT NULL").all(user) as { email: string }[]).map((r) => r.email.toLowerCase());
   for (const e of emails) cf.store.db.prepare("DELETE FROM space_invites WHERE email = ? AND space = ?").run(e, s.id);
   return true;
@@ -187,7 +194,7 @@ export function setSpaceRole(cf: CF, path: string, user: string, role: Role | nu
   const s = findShared(cf, path);
   if (!s) throw new Error(`No shared space "${path}"`);
   if (role !== "owner" && !otherOwner(cf, s.id, user)) throw new Error("A space needs at least one owner. Make someone else owner first.");
-  if (role === null) cf.store.removeMember(s.id, user);
+  if (role === null) { cf.store.removeMember(s.id, user); settleGrants(cf, user); }
   else cf.store.setMember(s.id, user, role);
 }
 
@@ -226,6 +233,7 @@ export function removeFromSpace(cf: CF, by: string, path: string, user: string, 
     setSpaceRole(cf, path, user, null);
     removed.push(path);
     for (const m of inner) if (otherOwner(cf, m.space, user)) { cf.store.removeMember(m.space, user); removed.push(before.path(m.space)); }
+    if (inner.length) settleGrants(cf, user);
     for (const p of removed) for (const e of emails) cancelSpaceInvite(cf, p, e);
   });
   const after = access();
@@ -364,25 +372,8 @@ export function deleteSharedSpace(cf: CF, user: string, path: string): { spaces:
     db.prepare(`DELETE FROM pending_moves WHERE to_space IN (${q})`).run(...ids);
     tryRun(`DELETE FROM space_invites WHERE space IN (${q})`, ...ids);
     db.prepare(`DELETE FROM spaces WHERE id IN (${q})`).run(...ids);
-    // Grants by path: connections and hook keys forget the deleted paths.
-    const keep = (p: string) => !paths.some((d) => p === d || p.startsWith(`${d}/`));
-    try {
-      for (const row of db.prepare("SELECT id, json FROM oauth_connections").all() as { id: string; json: string }[]) {
-        const c = JSON.parse(row.json) as { granted?: string[]; default_write_space?: string };
-        if (!c.granted?.some((p) => !keep(p)) && keep(c.default_write_space ?? "~")) continue;
-        c.granted = (c.granted ?? []).filter(keep);
-        if (!keep(c.default_write_space ?? "~")) c.default_write_space = "~";
-        db.prepare("UPDATE oauth_connections SET json = ? WHERE id = ?").run(JSON.stringify(c), row.id);
-      }
-    } catch { /* no OAuth on this server */ }
-    try {
-      for (const row of db.prepare("SELECT id, spaces FROM hook_keys").all() as { id: string; spaces: string }[]) {
-        const list = JSON.parse(row.spaces) as string[];
-        if (list.every(keep)) continue;
-        const next = list.filter(keep);
-        db.prepare("UPDATE hook_keys SET spaces = ? WHERE id = ?").run(JSON.stringify(next.length ? next : ["~"]), row.id);
-      }
-    } catch { /* no hook keys yet */ }
+    // Whatever was granted the space forgets it. With nothing left it reads nothing, until the person says otherwise.
+    for (const u of grantees(cf, paths)) settleGrants(cf, u);
   });
   return { spaces: seen.map((id) => access.path(id)), records };
 }

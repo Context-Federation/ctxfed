@@ -72,7 +72,7 @@ export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
     const cls = "group flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper/60";
     const body = <><span className="min-w-0 flex-1">
       <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-graphite"><span className={over ? "" : "font-medium text-ink"}>{e.unaccepted ? "Taken back" : VERB[e.type]}</span>
-        {r.kind === "memory" ? <KindMark kind={r.type} label={kindName(r.type)} /> : <span>{r.kind === "entity" ? TYPE[r.type] ?? r.type : "Link"}</span>}<span className="ml-auto tabular-nums">{time(e.at)}</span></span>
+        {r.kind === "memory" ? <KindMark kind={r.type} label={kindName(r.type)} /> : <span>{r.kind === "entity" ? TYPE[r.type] ?? r.type : "Link"}</span>}<span data-dynamic className="ml-auto tabular-nums">{time(e.at)}</span></span>
       <span className={`mt-0.5 font-serif text-[17px] leading-snug ${clamp} ${over ? "text-graphite" : ""} ${arrow ? "group-hover:text-iris" : ""}`}>{r.text}</span>
       {e.replaces ? <span className={`mt-1 text-[13px] text-graphite ${clamp}`}>{e.type === "suggested" ? "Would replace:" : "Was:"} {e.replaces.text}</span> : null}
       {e.waits ? <span className="mt-1 block text-[13px] font-medium">Waiting for {e.waits.you ? "you" : e.waits.owners.length ? list(e.waits.owners, "or") : `an owner of ${spaceName(r.space)}`}</span> : null}
@@ -96,7 +96,7 @@ export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
             <p className="mt-1 text-sm text-graphite">What you and your AI tools save, change and end shows up here. <Link to="/connections" className="text-iris underline">Connect an AI tool</Link></p></div>
         : days.map(([d, es]) => (
           <section key={d} className="mt-6" aria-label={d}>
-            <h2 className="text-[15px] font-semibold">{d}</h2>
+            <h2 data-dynamic className="text-[15px] font-semibold">{d}</h2>
             <ol className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">{es.map((e) => (
               <li key={`${e.type}${e.record.id}${e.at}`}>{line(e)}
                 {e.back ? <div className="-mt-1 px-4 pb-3"><Button aria-label={`${e.back.suggest ? "Suggest it again" : "Bring it back"}: ${e.record.text}`} aria-busy={busy === e.record.id} onClick={() => { if (e.back!.ask) panel.open(e.record.id); else void again(e.record.id, e.back!.seen); }}>{e.back.suggest ? "Suggest it again" : "Bring it back"}</Button></div>

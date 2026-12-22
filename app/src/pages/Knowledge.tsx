@@ -80,7 +80,7 @@ export function Knowledge({ me, onChange }: { me: Me; onChange: () => void }) {
           <li key={d.id}><button onClick={() => open(d.id)} className={row}>
             <span className="min-w-0">
               <span className="block font-medium [overflow-wrap:anywhere] group-hover:text-iris">{d.title}</span>
-              <span className="mt-0.5 block text-[13px] text-graphite [overflow-wrap:anywhere]">{d.source_kind && d.source_kind !== "upload" ? `${SOURCE[d.source_kind] ?? d.source_kind}, ${d.source_kind === "github" ? d.item_id : day(d.updated_at)}` : d.author ? `${d.author}, ${day(d.updated_at)}` : day(d.updated_at)}</span>
+              <span data-dynamic className="mt-0.5 block text-[13px] text-graphite [overflow-wrap:anywhere]">{d.source_kind && d.source_kind !== "upload" ? `${SOURCE[d.source_kind] ?? d.source_kind}, ${d.source_kind === "github" ? d.item_id : day(d.updated_at)}` : d.author ? `${d.author}, ${day(d.updated_at)}` : day(d.updated_at)}</span>
               {d.redactions ? <span className="mt-0.5 block text-[13px] text-danger">{plural(d.redactions, "password or key", "passwords or keys")} taken out</span> : null}
             </span>{arrow}
           </button></li>))}</ul>{data.usage.documents > data.documents.length ? <p className="mt-3 text-sm text-graphite">These are the newest {data.documents.length} of {data.usage.documents}. Search to find the others.</p> : null}</>

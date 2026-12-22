@@ -47,7 +47,7 @@ function computer(name) {
 /** Runs a line in a shell, the way people do. `npx -y ctxfed` means the installed package here. */
 function sh(pc, line, input = "", timeout = 60_000) {
   const r = spawnSync("sh", ["-c", line.replaceAll("npx -y ctxfed", "ctxfed")], { cwd: pc.cwd, env: pc.env, input, encoding: "utf8", timeout });
-  return { code: r.status, out: `${r.stdout}${r.stderr}`, timedOut: r.error?.code === "ETIMEDOUT" };
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
 function check(line, r, ok) {
   console.log(`${ok ? "PASS" : "FAIL"}  ${line}`);
@@ -63,7 +63,13 @@ async function main() {
 
   let spec = from;
   if (!spec) {
-    const p = spawnSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", dir], { cwd: root, encoding: "utf8" });
+    // From a copy of what package.json's "files" names, without its scripts: npm pack runs "prepare" even with
+    // --ignore-scripts, and rebuilding dist/ here would pull it from under the tests that run at the same time.
+    const stage = join(dir, "package"), pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    mkdirSync(stage);
+    for (const f of pkg.files) cpSync(join(root, f), join(stage, f), { recursive: true });
+    writeFileSync(join(stage, "package.json"), JSON.stringify({ ...pkg, scripts: {} }, null, 2));
+    const p = spawnSync("npm", ["pack", "--json", "--pack-destination", dir], { cwd: stage, encoding: "utf8" });
     if (p.status !== 0) throw new Error(`npm pack failed:\n${p.stderr}`);
     spec = join(dir, readdirSync(dir).find((f) => f.endsWith(".tgz")));
   }
@@ -110,8 +116,13 @@ async function main() {
     "sessions watch": async (cmd) => {
       const at = join(pc.home, ".claude/projects/-work-app"); mkdirSync(at, { recursive: true });
       cpSync(join(root, "test/fixtures/library/claude-session.jsonl"), join(at, "11111111-2222-3333-4444-555555555555.jsonl"));
-      const r = sh(pc, cmd, "", 5000);                            // it runs until stopped
-      check(cmd, r, r.timedOut && /Sent 1 session\b/.test(r.out));
+      // It runs until stopped: wait for the first session to arrive, however slow the machine, then stop it.
+      const p = spawn("sh", ["-c", `exec ${cmd.replaceAll("npx -y ctxfed", "ctxfed")}`], { cwd: pc.cwd, env: pc.env });
+      const r = { code: null, out: "" };
+      p.stdout.on("data", (d) => { r.out += d; }); p.stderr.on("data", (d) => { r.out += d; }); p.on("close", (code) => { r.code = code; });
+      for (let i = 0; i < 600 && r.code === null && !/Sent 1 session\b/.test(r.out); i++) await new Promise((done) => setTimeout(done, 100));
+      check(cmd, r, r.code === null && /Sent 1 session\b/.test(r.out));
+      p.kill();
     },
     "sessions resume": async (cmd) => {
       const id = (await get("/sessions")).sessions?.[0]?.id ?? "none";

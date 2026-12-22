@@ -5,6 +5,7 @@
 // original) and only up to a bounded amount of normalised text is kept, so a large file never sits in memory whole.
 import { createHash } from "node:crypto";
 import { redactText } from "../library/redact.js";
+import type { Asker } from "./convert.js";
 
 // Zero-width characters, bidirectional marks and overrides, the word joiner, the BOM, and Unicode tag characters.
 const INVISIBLE = /[​-‏‪-‮⁠-⁤⁦-⁩﻿؜᠎]|\uDB40[\uDC00-\uDC7F]/g;
@@ -49,7 +50,7 @@ export function unsupportedMessage(name: string): string {
 }
 
 export class ReadError extends Error {
-  constructor(readonly code: "limit_exceeded" | "conversion_failed", message: string) { super(message); }
+  constructor(readonly code: "limit_exceeded" | "conversion_failed" | "too_slow", message: string) { super(message); }
 }
 
 export interface ReadText {
@@ -120,7 +121,7 @@ export interface ReadOriginal extends ReadText {
  * its text layer page by page. PDF and HTML are converted in a process of their own (convert.ts). Throws ReadError with a
  * message for people, or a CFError (rate_limited) when too many files are waiting.
  */
-export async function readOriginal(mime: MediaType, stream: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>, opts: { maxBytes: number; keepChars: number }): Promise<ReadOriginal> {
+export async function readOriginal(mime: MediaType, stream: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>, opts: { maxBytes: number; keepChars: number } & Asker): Promise<ReadOriginal> {
   if (mime === "application/pdf") {
     const { readPdf } = await import("./pdf.js");
     const p = await readPdf(stream, opts);
@@ -130,7 +131,7 @@ export async function readOriginal(mime: MediaType, stream: AsyncIterable<Uint8A
     // The page's source is kept up to 4 times the text limit: markup is mostly tags.
     const r = await readText(stream, { maxBytes: opts.maxBytes, keepChars: opts.keepChars * 4 });
     const { convert } = await import("./convert.js");
-    const c = await convert({ kind: "html", text: r.text, keepChars: opts.keepChars });
+    const c = await convert({ kind: "html", text: r.text, keepChars: opts.keepChars }, opts);
     return { ...r, text: c.text, cut: r.cut || c.cut, invisible_removed: r.invisible_removed + c.invisible_removed };
   }
   return readText(stream, opts);

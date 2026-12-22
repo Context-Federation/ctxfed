@@ -105,6 +105,8 @@ export function routeName(path: string): string {
     .join("/").replace(/^\/app\/assets\/.*/, "/app/assets/*").replace(/^\/assets\/fonts\/.*/, "/assets/fonts/*").slice(0, 120) || "/";
 }
 
+const notFound = () => renderError(404, "Page not found", "There's nothing at this address. It may have moved when the web app replaced the old pages.");
+
 export function createHostedApp(cf: CF, opts: HostedOptions) {
   enableLogs();
   const issuer = new URL(opts.baseUrl.origin);
@@ -287,6 +289,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
     const readCookie = (h: string | undefined) => h?.split(/;\s*/).find((c) => c.startsWith("cf_signin="))?.slice("cf_signin=".length);
 
     app.get("/signin/:provider", frameGuard, loginLimit, async (req, res) => {
+      if (!signin.providers.has(String(req.params.provider))) { res.status(404).type("html").send(notFound()); return; }
       let target: SignInTarget;
       let onError: (msg: string) => string;
       if (req.query.txn !== undefined) {
@@ -464,7 +467,7 @@ export function createHostedApp(cf: CF, opts: HostedOptions) {
       !(req.headers.accept ?? "").includes("text/html");
     app.use((req, res) => {
       if (wantsJson(req)) { res.status(404).json({ error: "not_found", message: "Nothing here." }); return; }
-      res.status(404).type("html").send(renderError(404, "Page not found", "There's nothing at this address. It may have moved when the web app replaced the old pages."));
+      res.status(404).type("html").send(notFound());
     });
     app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
       const status = typeof (err as { status?: unknown })?.status === "number" ? (err as { status: number }).status : 500;

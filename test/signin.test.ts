@@ -171,6 +171,16 @@ describe("sign-in with an OpenID Connect provider", () => {
 });
 
 describe("web sign-in with a provider", () => {
+  it("a provider this server doesn't have is a page that doesn't exist", async () => {
+    const h = await hosted({ signup: "open" });
+    for (const path of ["/signin/nobody", "/signin/nobody?return=/app/", "/signin/__proto__"]) {
+      const r = await fetch(h.base + path, { redirect: "manual", headers: { accept: "text/html" } });
+      expect(r.status, path).toBe(404);
+      expect(await r.text()).toContain("Page not found");
+    }
+    h.close();
+  });
+
   it("signs in to the web pages and returns to the requested page with a session", async () => {
     const h = await hosted({ signup: "open" });
     const start = await fetch(`${h.base}/signin/acme?return=${encodeURIComponent("/review")}`, { redirect: "manual" });

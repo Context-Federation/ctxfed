@@ -67,16 +67,36 @@ one) and Settings.
   first, in plain groups; tap a line to change it.
 - **Needs you** (`/app/review`, from Home) lists everything that waits: rules, moves AI tools asked for, suggestions from
   documents, changed skills, the oldest first. Each says who asks, what it would replace, and who starts or stops seeing it.
+  A move that would take a space past its owner's plan is refused in plain words, and keeps waiting.
   Rules are accepted one by one, in the version you saw; if one changed meanwhile, you are asked again. Accepting can be
   undone. A waiting memory opened in Context asks the same. **Tidy up**, folded at the end, holds likely duplicates and memories whose document changed.
 - **Context** is everything saved: search, one Filter, Add, and More (Select several, Map, History, Bring things in,
-  Skills). Documents and Chats are tabs there once you have any. Documents opens in the first space that has some.
+  Skills). Documents and Chats are tabs there once you have any. Documents opens in the first space that has some, with
+  the list and the search first; **Add documents** opens a panel, and **Sources** its own page, for the people who can use them.
 - **AI tools** connects tools and says when each last read your context.
 - **Settings** holds the rest: sharing with other people, bringing things in, downloading everything, deleting the
   account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health).
 
 Someone who shares nothing sees no roles, members or space pickers. Addresses from before (`/app/review`,
 `/app/connections#claude-code`, `/app/settings#import`, …) keep working.
+
+### Nothing is lost
+
+Ending or changing a memory can always be taken back, by anyone who may write it where it is:
+
+- **Undo** is in the message right after **End it** and after **Save changes**.
+- **Use this version**, under Earlier versions in a memory's panel (More), makes an earlier text count again. It is saved
+  as a new version in place of the current one, which joins the history: no version is ever rewritten or removed.
+- **Bring it back** is on everything that ended in **History** (Context, More), whose rows open the memory itself.
+
+It is done at once when nothing else happens. When something does, the panel says it before the button: which newer memory
+ends for it, who will see words they can't see now, or that an owner has to accept it. A rule in a shared space brought
+back by someone who isn't an owner is a suggestion that waits under Needs you, as any other. If something changed since
+the page was loaded, nothing is done and the page shows what is there now. AI tools can't bring anything back: they can
+only suggest it as something new. **Delete for good** is the exception: it says that it is final, and it is.
+
+`GET /api/v1/memories/<id>/history` returns the versions, each with `back` (what bringing it back would do, and `seen`)
+when you may; `POST /api/v1/memories/<id>/reopen` with that `seen`, and `over` (the memory it takes the place of), does it.
 
 ### A space's page
 
@@ -279,7 +299,7 @@ ctxfed knowledge delete <doc_id>
 
 These work on the store on this computer (or a server's own store, on the server, with `--db` and `--as`).
 
-In hosted mode, add files on the Documents page (pick a space, then Add files), or with the JSON API:
+In hosted mode, add files on the Documents page (pick a space, then Add documents), or with the JSON API:
 `PUT /api/v1/knowledge/documents?space=<path>&name=<file name>` with the file as the body, `GET /api/v1/knowledge`
 (`?space=`, `?q=`), `GET` and `DELETE /api/v1/knowledge/documents/<id>`.
 
@@ -295,8 +315,9 @@ In hosted mode, add files on the Documents page (pick a space, then Add files), 
 - Files are read as a stream, up to 25 MB each and 1,000,000 characters of text (longer text is cut at a chunk
   boundary and marked as truncated); at most 10,000 documents per source.
 - PDF, HTML and skill ZIPs are read by a **separate process** with limits (memory 300 MB, a minute for a PDF, 15 seconds
-  for the others, 64 MB unpacked per PDF page), one file at a time with up to four waiting; past that, uploads are
-  refused for a moment (`rate_limited`). That process can't read the database, the server's environment or anything
+  for the others, 64 MB unpacked per PDF page), one file at a time with up to four waiting, one per person and 15 seconds
+  at most; past that, uploads are refused for a moment (`rate_limited`). An upload has two minutes to arrive, and closing
+  the page gives its place to the next. That process can't read the database, the server's environment or anything
   but the file. A file that breaks a limit is refused with the reason and the server carries on.
 - Role, plan (`beforeKnowledge` with `delta_bytes: 0`) and room on the server are checked before a file is read.
 - Secrets are replaced with `[REDACTED:kind:hash]` before anything is stored. Rotate any secret you find in a file.
@@ -325,18 +346,19 @@ ctxfed sources sync <src_id>
 ctxfed sources remove <src_id>                                                         # with its documents and credential
 ```
 
-In hosted mode, use Connect a source on the Documents page, or the JSON API: `GET /api/v1/knowledge/sources?space=`,
+In hosted mode, use Documents, Sources, Connect a source, or the JSON API: `GET /api/v1/knowledge/sources?space=`,
 `POST /api/v1/knowledge/sources` (`{ space, kind, config, secret?, every_minutes? }`), `PATCH`, `DELETE` and
 `POST .../sync` on `/api/v1/knowledge/sources/<id>`, `GET .../runs` for the last 20 run reports.
 
 - **Credentials** (a token or API key) are stored encrypted with AES-256-GCM under the server key `CF_SOURCES_KEY`
-  (or a file named by `CF_SOURCES_KEY_FILE`), which is not in the database. Without a key, sources are off. Tokens are
+  (or a file named by `CF_SOURCES_KEY_FILE`), which is not in the database. Without a key, sources are off, which only admins are told. Tokens are
   never shown again, logged, exported or returned. Products can plug in their own `CredentialStore`.
 - A saved credential is only used where it was given for: pointing a source at another host or repository needs a new
   one, whoever asks. Only the person who entered it can make it read more; another owner enters their own. When that
   person stops being an owner of the space, or deletes their account (which deletes the credential), the source pauses
   until another owner takes it over: Resume for a public repository, or Enter your token (or API key) on the
-  Documents page. Replace token does the same for one that expired. The documents stay.
+  Sources page. Replace token does the same for one that expired. The documents stay. A source that failed is named
+  at the top of the Documents page.
 - **GitHub**: `repo`, `ref` (default branch), `include` and `exclude` globs (`**` matches any number of folders).
   By default: READMEs, `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` files, and Markdown under `docs/`, `adr/` and `rfc/`.
   Public repositories need no token; for a private one, make a fine-grained token for that repository only, with

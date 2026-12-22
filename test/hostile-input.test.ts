@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CF } from "../src/cf.js";
 import { addUser } from "../src/hosted/accounts.js";
 import { chunkText, headingOf } from "../src/knowledge/chunk.js";
-import { convert, CONVERT_LIMITS, workerArgs } from "../src/knowledge/convert.js";
+import { convert, CONVERT_LIMITS, inTime, workerArgs } from "../src/knowledge/convert.js";
 import { htmlToMarkdown } from "../src/knowledge/html.js";
 import { normalise, readOriginal, redact } from "../src/knowledge/normalise.js";
 import { findSecret } from "../src/secrets.js";
@@ -127,6 +127,31 @@ describe("files are read by a process with limits", { timeout: 60_000 }, () => {
     await expect(second).rejects.toMatchObject({ code: "rate_limited" });    // it waited longer than allowed
     await expect(first).rejects.toThrow(/took too long/);
     expect((await convert({ kind: "html", text: "<p>x", keepChars: 10 })).text).toBe("x\n");
+  });
+
+  it("nobody holds a place for long: one file each, a place is free when its person left, and an upload has to arrive", async () => {
+    expect(CONVERT_LIMITS.waitMs).toBeLessThanOrEqual(15_000);
+    CONVERT_LIMITS.runMs.pdf = 4000; CONVERT_LIMITS.waiting = 2;
+    const html = (who: string, signal?: AbortSignal) => convert({ kind: "html", text: "<p>x", keepChars: 10 }, { who, signal });
+    const big = packedPdf("q\n".repeat(5_000_000)), quit = new AbortController(), left = new AbortController();
+    const first = readOriginal("application/pdf", [big], { ...LIMITS, who: "ann", signal: quit.signal }), stopped = expect(first).rejects.toMatchObject({ code: "rate_limited" });
+    await new Promise((r) => setTimeout(r, 100));
+    await expect(html("ann")).rejects.toThrow(/Your last file is still being read/);
+    const bob = html("bob", left.signal), gone = expect(bob).rejects.toMatchObject({ code: "rate_limited" }), eve = html("eve");
+    await expect(html("dan")).rejects.toThrow(/reading other files/);      // the queue is full
+    left.abort(); await gone;
+    const dan = html("dan");                                             // bob's place
+    const t = performance.now();
+    quit.abort(); await stopped;                                         // ann closed the page: the next ones are read now
+    expect((await eve).text).toBe("x\n"); expect((await dan).text).toBe("x\n");
+    expect(performance.now() - t).toBeLessThan(3000);
+    expect((await html("ann")).text).toBe("x\n");
+
+    CONVERT_LIMITS.bodyMs = 200;
+    const drip = async function* () { for (;;) { yield "a"; await new Promise((r) => setTimeout(r, 20)); } };
+    await expect(readOriginal("text/markdown", inTime(drip()), LIMITS)).rejects.toMatchObject({ code: "too_slow" });
+    const never = async function* () { yield "a"; await new Promise(() => {}); };
+    await expect(readOriginal("application/pdf", inTime(never()), LIMITS)).rejects.toMatchObject({ code: "too_slow" });
   });
 
   it("asks to try again when the process can't start, instead of blaming the file", async () => {

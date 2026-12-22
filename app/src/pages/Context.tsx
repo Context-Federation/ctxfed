@@ -49,13 +49,13 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
     next.delete("add");
     if (next.toString() !== now.toString()) setParams(next, { replace: true });
   }
-  // Saving makes a new version: the focus goes to its row, once the list shows it.
+  // Saving makes a new version: the focus goes to its row, once the list shows it. With Undo it goes to the message first.
   const saved = useRef("");
   useLayoutEffect(() => { const row = saved.current && document.getElementById(`m-${saved.current}`); if (row) { saved.current = ""; row.focus({ preventScroll: true }); } }, [data]);
   const tell = useUndo();
   const done = (msg: string, id?: string, where = "~", undo?: Undo) => {
     if (!into.startsWith("~") && editing === "new") { back(); say({ text: msg, link: { to: `/context?space=${encodeURIComponent(where)}`, label: "See it" } }); onChange(); return; }
-    saved.current = id ?? ""; tell({ text: msg }, undo); setEditing(null); load(); onChange();
+    saved.current = undo ? "" : id ?? ""; tell({ text: msg, back: id && `m-${id}` }, undo); setEditing(null); load(); onChange();
   };
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const n = new Set(cur); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; });
   // The button that was pressed is gone: the focus goes to the one that took its place.

@@ -1,6 +1,10 @@
 // Nothing is lost: ending and editing can be undone, what ended can be brought back, and an earlier version can count
 // again, by one tap where nothing else happens and with it said first where something does.
+import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { sourcesFromEnv } from "../dist/knowledge/sources.js";
+import { CFError } from "../dist/types.js";
+import { fakeUpstreams } from "../test/fixtures/sources/fake.js";
 import { expect, signIn, test, type World } from "./fixtures";
 
 const GO = "Prefers Go for backend services.", RUST = "Prefers Rust for backend services.";
@@ -145,4 +149,44 @@ test("deleting for good says it is final, and offers no way back", async ({ app,
   await visit(app, world, "timeline");
   await expect(app.getByRole("heading", { name: "History" })).toBeVisible();
   await expect(app.getByText(GO)).toHaveCount(0);
+});
+
+test("a move an AI tool asked for, into a full plan: the reason in plain words, and it keeps waiting", async ({ app, world }) => {
+  const why = "Your Free plan holds 200 memories. Upgrade to keep more.";
+  await world.cf.callTool({ user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" }, "remember", { bulk: [{ select: { ids: [world.ids.go] }, move_to: "novapay" }] });
+  let full = true;
+  (world.cf.hooks as { beforeTool?: unknown }).beforeTool = (_c: unknown, name: string) => { if (full && name === "remember") throw new CFError("limit_exceeded", why); };
+  await visit(app, world, "review");
+  const ask = app.getByRole("listitem").filter({ hasText: GO });
+  await ask.getByRole("button", { name: /^Move/ }).click();
+  await expect(app.getByRole("alert")).toContainText(why);
+  await expect(ask).toBeVisible();
+  full = false;
+  await ask.getByRole("button", { name: /^Move/ }).click();
+  await expect(ask).toHaveCount(0);
+});
+
+test("the new panels and pages pass the accessibility check, light and dark, and fit the screen", async ({ app, world }) => {
+  const check = async (what: string, part = "[role=dialog]") => {                     // what is behind a panel is dimmed
+    for (const colorScheme of ["light", "dark"] as const) {
+      await app.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      const found = (await new AxeBuilder({ page: app }).include(part).disableRules(["region"]).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(found.map((v) => `${what}: ${v.id} ${v.nodes[0].html}`)).toEqual([]);
+    }
+    expect(await app.evaluate(() => document.documentElement.scrollWidth - innerWidth), what).toBeLessThanOrEqual(0);
+  };
+  sourcesFromEnv(world.cf, { fetch: fakeUpstreams().fetch }, { CF_SOURCES_KEY: Buffer.alloc(32, 7).toString("base64") });
+  await world.cf.sources!.add("sarah", { space: "novapay", kind: "github", config: { repo: "novapay/expense-api" } });
+  await world.cf.sources!.idle();
+  await visit(app, world, "timeline");
+  await app.getByRole("button", { name: /^Ended.*Northwind/ }).click();
+  await expect(app.getByRole("dialog").getByRole("button", { name: "Bring it back" })).toBeVisible();
+  await check("a memory that ended");
+  await visit(app, world, "knowledge?space=novapay&add=1");
+  await app.getByText("More about files").click();
+  await check("Add documents");
+  await visit(app, world, "knowledge/sources?space=novapay");
+  await app.getByRole("button", { name: "Connect a source" }).click();
+  await app.getByText("More choices").click();
+  await check("Sources", "main");
 });

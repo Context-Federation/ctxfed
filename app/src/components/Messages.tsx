@@ -16,6 +16,8 @@ export interface Message {
   short?: string;
   /** Takes the keyboard, because the button that led here is gone. One with an action always does. */
   focus?: boolean;
+  /** Where the keyboard goes when the message is closed: the id of what it is about. */
+  back?: string;
 }
 type Shown = Message & { id: number; at: number };
 interface Messages {
@@ -80,7 +82,7 @@ export function Dock() {
                   {message.action ? <button className={act} aria-busy={busy} onClick={() => { if (busy) return; setBusy(true); void Promise.resolve(message.action!.run()).finally(() => setBusy(false)); }}>{message.action.label}</button> : null}
                 </span> : null}
               </div>
-              <button onClick={() => { dismiss(); setTimeout(() => focusPage({ lost: true })); }} aria-label="Close message" title="Close message" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded opacity-80 hover:opacity-100 lg:h-9 lg:w-9"><X size={18} /></button>
+              <button onClick={() => { const to = message.back && document.getElementById(message.back); dismiss(); setTimeout(() => (to ? to.focus({ preventScroll: true }) : focusPage({ lost: true }))); }} aria-label="Close message" title="Close message" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded opacity-80 hover:opacity-100 lg:h-9 lg:w-9"><X size={18} /></button>
             </div>) : null}
         </div>
         <div id={BAR} />

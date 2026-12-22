@@ -360,14 +360,25 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     // A review group (one bulk move, spec §5.4.4.1): confirmed or rejected as a whole; `except` lists the moves the
     // person deselected, which stay where they are.
     if (id.startsWith("rvg_") || id.startsWith("mov_")) {
-      const ask = asksOf(user, waitingMoves(cf, reviewer(cf, user)).filter((m) => m.group === id || m.id === id))[0];
+      const waiting = () => asksOf(user, waitingMoves(cf, reviewer(cf, user)).filter((m) => m.group === id || m.id === id))[0], ask = waiting();
       if (!ask) return fail(res, 404, GONE, "not_found");
       if (action !== "confirm" && action !== "reject") return fail(res, 400, "action is confirm or reject");
       if (changed(ask.seen)) return;
       if (action === "reject") { for (const x of ask.items) cf.store.deletePendingMove(x.move); res.json({ ok: true }); return; }
       const ex = Array.isArray(body.except) ? body.except.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
-      const moved = confirmMoves(cf, user, id, ask.items, ex, ask.to);
-      res.json(moved ? { ok: true, moved } : { ok: false }); return;
+      const going = ask.items.filter((x) => !ex.includes(x.move) && !ex.includes(x.id));
+      try {
+        // The product's own check first, as for a move by hand: what comes into somebody's space counts there.
+        const moved = await cf.decideNow(conn(cf, user), { moves: going.map((x) => ({ ref: x.id, space: ask.to })) }, () => {
+          // Again, now that nothing can happen in between: it may have been answered, or changed, while that ran.
+          const now = waiting();
+          return !now ? "gone" as const : now.seen !== ask.seen ? "changed" as const : confirmMoves(cf, user, id, ask.items, ex, ask.to);
+        });
+        if (moved === "gone") return fail(res, 404, GONE, "not_found");
+        if (moved === "changed") return void changed("");
+        res.json(moved ? { ok: true, moved } : { ok: false });
+      } catch (e) { if (e instanceof CFError) return fail(res, 400, e.message, e.code); throw e; }
+      return;
     }
     const rule = pendingFor(cf, user, id).proposed[0];
     if (!rule) return fail(res, 404, GONE, "not_found");

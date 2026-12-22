@@ -7,15 +7,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { convert, refuseWhenBusy } from "./convert.js";
+import { type Asker, convert, refuseWhenBusy } from "./convert.js";
 import { ReadError } from "./normalise.js";
 import type { PdfPages } from "./pdf-text.js";
 
 export interface PdfText extends PdfPages { bytes: number; sha256: string }
 
 /** Reads a PDF from a byte stream: at most `maxBytes`, at most `keepChars` of text. */
-export async function readPdf(stream: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>, opts: { maxBytes: number; keepChars: number }): Promise<PdfText> {
-  refuseWhenBusy();                                              // before the upload is taken in, not after
+export async function readPdf(stream: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>, opts: { maxBytes: number; keepChars: number } & Asker): Promise<PdfText> {
+  refuseWhenBusy(opts.who);                                              // before the upload is taken in, not after
   const dir = mkdtempSync(join(tmpdir(), "cf-pdf-"));
   try {
     const path = join(dir, "upload.pdf");
@@ -28,6 +28,6 @@ export async function readPdf(stream: AsyncIterable<Uint8Array | string> | Itera
       done(null, chunk);
     } });
     await pipeline(Readable.from(stream, { objectMode: false }), meter, createWriteStream(path, { mode: 0o600 }));
-    return { ...await convert({ kind: "pdf", path, keepChars: opts.keepChars }), bytes, sha256: `sha256:${hash.digest("hex")}` };
+    return { ...await convert({ kind: "pdf", path, keepChars: opts.keepChars }, opts), bytes, sha256: `sha256:${hash.digest("hex")}` };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }

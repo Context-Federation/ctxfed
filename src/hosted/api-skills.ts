@@ -26,9 +26,9 @@ const fail = (res: Response, e: unknown) => {
 };
 
 /** The files of a ZIP upload, unpacked with the limits of a skill in a process of its own (skills/zip.ts). */
-export async function filesFromZip(data: Buffer): Promise<SaveSkillIn["files"]> {
+export async function filesFromZip(data: Buffer, who?: string): Promise<SaveSkillIn["files"]> {
   try {
-    const files = await convert({ kind: "zip", data: new Uint8Array(data), limits: { files: SKILL_LIMITS.max_files, fileBytes: SKILL_LIMITS.max_file_bytes, totalBytes: SKILL_LIMITS.max_version_bytes } });
+    const files = await convert({ kind: "zip", data: new Uint8Array(data), limits: { files: SKILL_LIMITS.max_files, fileBytes: SKILL_LIMITS.max_file_bytes, totalBytes: SKILL_LIMITS.max_version_bytes } }, { who });
     return files.map((f) => ({ path: f.path, base64: Buffer.from(f.data).toString("base64") }));
   } catch (e) {
     throw e instanceof ReadError ? new CFError(e.code === "limit_exceeded" ? "limit_exceeded" : "invalid_input", e.message) : e;
@@ -58,10 +58,10 @@ export function mountSkillsDeviceApi(app: Express, cf: CF, lib: Library, baseUrl
     res.set("Content-Type", "application/octet-stream").set("X-Content-Type", f.media_type).send(f.data);
   });
   const upload = rateLimit({ windowMs: 10 * 60_000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false });
-  const body = async (req: Request): Promise<SaveSkillIn> => {
+  const body = async (req: Request, res: Response): Promise<SaveSkillIn> => {
     if (Buffer.isBuffer(req.body)) {
       const q = req.query as Record<string, string | undefined>;
-      return { space: q.space, files: await filesFromZip(req.body), ...(q.base_version ? { base_version: Number(q.base_version) } : {}), ...(q.note ? { note: q.note } : {}) };
+      return { space: q.space, files: await filesFromZip(req.body, conn(res).user), ...(q.base_version ? { base_version: Number(q.base_version) } : {}), ...(q.note ? { note: q.note } : {}) };
     }
     const b = (req.body ?? {}) as Record<string, unknown>;
     return { space: typeof b.space === "string" ? b.space : undefined, files: b.files as never,
@@ -84,7 +84,7 @@ export function mountSkillsDeviceApi(app: Express, cf: CF, lib: Library, baseUrl
       try {
         const d = conn(res);
         // A device key never confirms: what it uploads waits for the space owner (§7.5).
-        const r = await cf.saveSkill(d, await body(req), { actor: { kind: "human", client: d.client } });
+        const r = await cf.saveSkill(d, await body(req, res), { actor: { kind: "human", client: d.client } });
         count(cf.store.db, "saving", "skill_upload");
         res.status(r.merged ? 200 : 201).json(r);
       } catch (e) { fail(res, e); }

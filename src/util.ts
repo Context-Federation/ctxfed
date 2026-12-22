@@ -36,3 +36,13 @@ export function cutAtSentence(s: string, max: number): string {
   const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("; "));
   return (end > max / 3 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, "")) + "…";
 }
+
+/** The address of a server that is about to be sent a key: https, or plain http on this computer only. */
+export function serverUrl(address: string): URL {
+  let url: URL;
+  try { url = new URL(address); } catch { throw new Error(`${address} isn't a full address. It looks like https://app.example.com.`); }
+  const here = /^(localhost|127(\.\d+){3}|\[::1\])$/.test(url.hostname);
+  if (url.protocol === "https:" || (url.protocol === "http:" && here)) return url;
+  if (url.protocol === "http:") throw new Error(`${url.origin} isn't encrypted: anyone on the way could read your key and what you send. Use https://${url.host}. Plain http works only for a server on this computer (localhost).`);
+  throw new Error(`${address} isn't a web address. It starts with https://.`);
+}

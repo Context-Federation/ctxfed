@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { COMMANDS, parseArgs, usageError } from "../src/help.js";
 import { CORE_MIGRATIONS, migrate } from "../src/migrations.js";
 import { hooksCheck, isTemporaryInstall, serverCheck } from "../src/setup.js";
+import { serverUrl } from "../src/util.js";
 
 const root = join(import.meta.dirname, "..");
 const CLI = join(root, "dist", "cli.js");
@@ -66,6 +67,20 @@ describe("help never runs anything", () => {
 
 describe("mistakes are named, and nothing done is not a success", () => {
   const wrong = (line: string) => { const { pos, flags } = parseArgs(line.split(" ")); return usageError(pos, flags); };
+  it("never sends a key over plain http, except to this computer, and says so before asking for one", () => {
+    const m = machine();
+    for (const args of [["connect", "claude-code", "--hosted"], ["sessions", "login", "--url"], ["skills", "login", "--url"]]) {
+      const r = m.run([...args, "http://cf.example.com:8080"]);
+      expect(r).toMatchObject({ code: 1, out: "" });
+      expect(r.err).toContain("http://cf.example.com:8080 isn't encrypted");
+      expect(r.err).toContain("Use https://cf.example.com:8080.");
+      expect(m.run([...args, "cf.example.com"]).err).toContain("isn't a full address");
+    }
+    expect(readdirSync(m.home)).toEqual([]);
+    for (const ok of ["https://cf.example.com", "http://localhost:8787", "http://127.0.0.1:8787", "http://[::1]:8787"]) expect(serverUrl(ok).href).toContain(new URL(ok).host);
+    for (const no of ["http://localhost.example.com", "http://app.localhost", "http://127.0.0.1.example.com", "http://192.168.1.4", "ftp://localhost", "file:///etc/passwd"]) expect(() => serverUrl(no)).toThrow();
+  });
+
   it("says what's wrong with a command line before running it", () => {
     expect(wrong("conect claude-code")).toBe('Unknown command "conect". Did you mean ctxfed connect?');
     expect(wrong("status")).toContain("ctxfed doctor");

@@ -7,6 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { repoKey } from "../resolve.js";
+import { serverUrl } from "../util.js";
 import { badPath, isUtf8, SKILL_LIMITS, validName } from "./format.js";
 import type { SaveSkillIn } from "./store.js";
 
@@ -293,13 +294,9 @@ async function atMost(r: Response, max: number): Promise<Buffer> {
   return Buffer.concat(parts);
 }
 
-const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/;
-
 /** A hosted server, with a device key (§7.5). The key is only sent over https, or to this computer, and never along a redirect. */
 export function hostedSource(url: string, key: string): SkillSource {
-  const u = new URL(url), origin = u.origin;
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.test(u.hostname)))
-    throw new Error(`${origin === "null" ? url : origin} isn't an https address. Your key would travel unprotected, so skills only sync over https (http is fine for localhost).`);
+  const { origin } = serverUrl(url);
   const call = async (path: string, init: RequestInit = {}) => {
     const r = await fetch(new URL(`/skills/v1${path}`, origin), { ...init, headers: { authorization: `Bearer ${key}`, ...(init.headers ?? {}) }, redirect: "manual", signal: AbortSignal.timeout(20_000) });
     if (r.status >= 300 && r.status < 400) throw new Error(`${origin} answers with a redirect, which isn't followed because the key would go with it. Log in again with the address the app opens at`);

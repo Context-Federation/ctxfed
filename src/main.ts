@@ -8,7 +8,7 @@ import { checkConnect, connectClaudeCode, doctor, remoteHook, setName } from "./
 import type { Memory, Role } from "./types.js";
 import { CF } from "./cf.js";
 import { Store } from "./store.js";
-import { isCurrent } from "./util.js";
+import { isCurrent, serverUrl } from "./util.js";
 
 /** The version in package.json: what npm installed. */
 const version = () => (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
@@ -73,6 +73,7 @@ async function main() {
       if (rest[0] !== "claude-code") throw new Error("Only `ctxfed connect claude-code` sets a tool up for you so far. In other AI tools, add an MCP server: the command `ctxfed serve`, or your server's /mcp address.");
       checkConnect({ hooks: !flags["no-hooks"], hosted: typeof flags.hosted === "string" });   // before asking for a key or changing anything
       if (typeof flags.hosted === "string") {
+        serverUrl(flags.hosted);                         // before asking for a key
         const key = await keyFrom(flags, "cfk_", "Claude Code key", "The app makes one: AI tools, Claude Code, Set up this computer.");
         const probe = await remoteHook("session-start", {}, { url: flags.hosted, key }, 10_000);
         const check = await fetch(new URL("/hooks/session-start", flags.hosted), { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: "{}" })
@@ -352,6 +353,7 @@ async function main() {
       const sub = rest[0];
       if (sub === "login") {
         if (typeof flags.url !== "string") throw new Error("Usage: ctxfed sessions login --url <server> (then paste the key from the app)");
+        serverUrl(flags.url);
         const key = await keyFrom(flags, "cfd_", "device key", "The app makes one: AI tools, Claude Code, with \"Keep my chats\" ticked.");
         await lib.login(flags.url, key, typeof flags.label === "string" ? flags.label : undefined); return;
       }
@@ -367,6 +369,7 @@ async function main() {
     case "skills": {
       const { skillsCommand } = await import("./skills/cli.js");
       if (!rest.length) rest.push("list");             // on its own it only looks, like the other groups
+      if (rest[0] === "login" && typeof flags.url === "string") serverUrl(flags.url);
       if (rest[0] === "login") flags.key = await keyFrom(flags, "cfd_", "device key", "The app makes one: AI tools, Claude Code, with \"Keep my chats\" ticked.");
       await skillsCommand(rest, flags, () => openLocal(db));
       return;

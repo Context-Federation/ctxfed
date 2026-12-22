@@ -10,6 +10,7 @@ import { readCodex } from "./readers/codex.js";
 import { readGeminiCli } from "./readers/gemini-cli.js";
 import { redactEntries, redactValue } from "./redact.js";
 import type { ReadSession } from "./types.js";
+import { serverUrl } from "../util.js";
 
 export const SOURCES = ["claude-code", "codex", "gemini-cli"] as const;
 export type Source = (typeof SOURCES)[number];
@@ -67,6 +68,7 @@ async function api(c: Pick<Config, "url" | "key">, path: string, init: RequestIn
 }
 
 export async function login(url: string, key: string, label?: string) {
+  serverUrl(url);
   if (!key.startsWith("cfd_")) throw new Error("That's not a device key (they start with cfd_). Create one in the app: Settings, Chat library.");
   const who = await (await api({ url, key }, "/whoami")).json() as { device: { label: string; spaces: string[] }; archives: boolean };
   const prev = loadConfig();

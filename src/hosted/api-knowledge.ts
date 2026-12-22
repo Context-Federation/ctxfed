@@ -12,6 +12,7 @@
 import express, { type NextFunction, type Request, type Response, type Router } from "express";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
+import { inTime } from "../knowledge/convert.js";
 import { mediaType, ReadError, readOriginal, unsupportedMessage } from "../knowledge/normalise.js";
 import { searchKnowledge } from "../knowledge/tools.js";
 import { pageOf, type RunReport } from "../knowledge/types.js";
@@ -26,7 +27,7 @@ const STATUS: Record<string, number> = { not_found: 404, invalid_input: 400, for
 function send(res: Response, e: unknown) {
   if (isDiskFull(e)) { res.status(507).json({ error: e.code, message: e.message, details: e.details }); return; }
   if (e instanceof CFError) { res.status(STATUS[e.code] ?? 400).json({ error: e.code, message: e.message, ...(e.details ? { details: e.details } : {}) }); return; }
-  if (e instanceof ReadError) { res.status(e.code === "limit_exceeded" ? 413 : 400).json({ error: e.code, message: e.message }); return; }
+  if (e instanceof ReadError) { res.status(e.code === "limit_exceeded" ? 413 : e.code === "too_slow" ? 408 : 400).json({ error: e.code, message: e.message }); return; }
   res.status(500).json({ error: "internal_error", message: "Something went wrong. Try again." });
 }
 
@@ -100,18 +101,21 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
   const upload = async (res: Response, user: string, spacePath: unknown, name: unknown, declared: string | undefined, body: AsyncIterable<Uint8Array | string> | Iterable<string>, title?: string) => {
     if (busy.has(user)) throw new CFError("rate_limited", "Another upload is still being read. Try again in a moment.");
     busy.add(user);
+    // Somebody who left waits for nothing: their place in the queue is free again.
+    const gone = new AbortController(), left = () => { if (!res.writableFinished) gone.abort(); };
+    res.on("close", left);
     try {
       const space = mayAdd(user, spacePath);
       const itemId = itemIdFromName(String(name ?? ""));
       const mime = mediaType(itemId, declared);
       if (!mime) throw new CFError("unsupported", unsupportedMessage(itemId));
-      const read = await readOriginal(mime, body, { maxBytes: k.limits.max_original_bytes, keepChars: k.limits.max_document_chars + 1 });
+      const read = await readOriginal(mime, body, { maxBytes: k.limits.max_original_bytes, keepChars: k.limits.max_document_chars + 1, who: user, signal: gone.signal });
       const src = k.uploadSource(space.id, user);
       const report = await k.sync(src.id, [{ item_id: itemId, title: title?.trim() || titleFromName(itemId), mime, version: read.sha256, text: read.text,
         ...(read.pages ? { pages: read.pages } : {}), bytes: read.bytes, cut: read.cut, invisible_removed: read.invisible_removed }], { by: user });
       count(cf.store.db, "saving", "knowledge_upload");
       return summary(report);
-    } finally { busy.delete(user); }
+    } finally { busy.delete(user); res.off("close", left); }
   };
 
   router.put("/knowledge/documents", async (req: Request, res) => {
@@ -120,7 +124,7 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
       if (Number.isFinite(declared) && declared > k.limits.max_original_bytes)
         throw new CFError("limit_exceeded", `The file is larger than ${Math.round(k.limits.max_original_bytes / 1048576)} MB.`);
       const ct = String(req.headers["content-type"] ?? "");
-      reply(res, await upload(res, me(res), req.query.space, req.query.name, ct === "application/octet-stream" ? undefined : ct, req,
+      reply(res, await upload(res, me(res), req.query.space, req.query.name, ct === "application/octet-stream" ? undefined : ct, inTime(req),
         typeof req.query.title === "string" ? req.query.title : undefined));
     } catch (e) {
       if (!req.complete) res.set("Connection", "close");                  // don't read the rest of a refused upload

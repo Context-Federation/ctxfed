@@ -275,6 +275,32 @@ describe("moving at once", () => {
     expect(cf.store.pendingMoves()).toEqual([]);
   });
 
+  it("a product's limits apply too when an AI tool asked for the move, and only to what goes", async () => {
+    let full = false, during = () => {};
+    const asked: unknown[] = [];
+    const w = await world({ beforeTool: async (_ctx, name, args) => {
+      if (!full || name !== "remember") return;
+      asked.push(args.moves); await new Promise((r) => setTimeout(r, 5)); during();
+      if ((args.moves as unknown[]).length > 1) throw new CFError("limit_exceeded", "Your Free plan holds 200 memories. Upgrade to keep more.");
+    } } as CFHooks);
+    const a = await w.write("sarah", "The launch is in March."), b = await w.write("sarah", "The rollout is by country.");
+    await w.cf.callTool(agent("sarah"), "remember", { bulk: [{ select: { ids: [a, b] }, move_to: "novapay" }] });
+    const group = w.cf.store.pendingMoves()[0].review_group!, seen = async () => (await w.api("sarah", "/review")).body.moves[0].seen as string;
+    const answer = async (more: Sc = {}) => w.api("sarah", `/review/${group}`, { action: "confirm", seen: await seen(), ...more });
+    full = true;
+    expect(await answer()).toMatchObject({ status: 400, body: { error: "limit_exceeded", message: "Your Free plan holds 200 memories. Upgrade to keep more." } });
+    expect([w.at(a).space, w.at(b).space, w.cf.store.pendingMoves().length]).toEqual(["~", "~", 2]);
+    // Changed while the product was asked: nothing moves, and the page is asked again.
+    during = () => { during = () => {}; w.cf.store.put("memory", { ...w.cf.store.get(b) as Memory, text: "Not what the page showed." }); };
+    expect((await answer({ except: [a] })).status).toBe(409);
+    expect(w.at(b).space).toBe("~");
+    // Two taps at once: one moves it, the other hears that it was answered.
+    const s = await seen(), both = await Promise.all([1, 2].map(() => w.api("sarah", `/review/${group}`, { action: "confirm", seen: s, except: [a] })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 404]);
+    expect([w.at(a).space, w.at(b).space]).toEqual(["~", "novapay"]);
+    expect(asked.at(-1)).toEqual([{ ref: b, space: "novapay" }]);
+  });
+
   it("moves what may move and names what stays; an editor may not be able to take a colleague's old item back", async () => {
     const { cf, write, look, move, at } = await world();
     const old = await write("bob", "An old note."), mine = await write("bob", "A new note.");

@@ -32,10 +32,12 @@ export type ConvertReply = { ok: true; value: unknown } | { ok: false; code: str
 export const CONVERT_LIMITS = {
   /** Files that may wait for their turn, besides the one being read. */
   waiting: 4,
-  /** How long one waits before the person is asked to try again. */
-  waitMs: 60_000,
+  /** How long one waits before the person is asked to try again. Short: a request held open is a place nobody else has. */
+  waitMs: 15_000,
   /** A file is given up after this long. */
   runMs: { pdf: 60_000, html: 15_000, zip: 15_000 },
+  /** How long an upload may take to arrive. A slow line sends 25 MB in it; one that trickles in is let go. */
+  bodyMs: 120_000,
   /** JavaScript heap, and all memory, of the process that reads it (about 50 MB is Node.js itself). */
   heapMb: 160,
   maxMb: 300,
@@ -44,23 +46,49 @@ export const CONVERT_LIMITS = {
 const WHAT = { pdf: "PDF", html: "page", zip: "ZIP" };
 const queue: { start: () => void }[] = [];
 let running = false;
+/** Who has a file being read or waiting: one each, so that nobody fills the queue. */
+const has = new Set<string>();
+/** Whose file it is, and `signal` for when they stopped waiting for the answer. */
+export interface Asker { who?: string; signal?: AbortSignal }
 
 const busy = () => new CFError("rate_limited", "The server is reading other files right now. Try again in a minute.");
 
 /** Refuses when a new file would have to wait too long, before its bytes are taken in. */
-export function refuseWhenBusy() { if (running && queue.length >= CONVERT_LIMITS.waiting) throw busy(); }
+export function refuseWhenBusy(who?: string) {
+  if (who && has.has(who)) throw new CFError("rate_limited", "Your last file is still being read. Try again in a moment.");
+  if (running && queue.length >= CONVERT_LIMITS.waiting) throw busy();
+}
 
 /** Converts one file, after the ones before it. Throws a ReadError with a message for people, or a CFError when busy. */
-export async function convert<J extends ConvertJob>(job: J): Promise<ConvertResults[J["kind"]]> {
-  refuseWhenBusy();
-  if (running) await new Promise<void>((resolve, reject) => {
-    const place = { start: () => { clearTimeout(timer); resolve(); } };
-    const timer = setTimeout(() => { queue.splice(queue.indexOf(place), 1); reject(busy()); }, CONVERT_LIMITS.waitMs);
-    queue.push(place);
-  });
-  running = true;                                               // a place handed over keeps it true: nobody gets in between
-  try { return await run(job) as ConvertResults[J["kind"]]; }
-  finally { const next = queue.shift(); if (next) next.start(); else running = false; }
+export async function convert<J extends ConvertJob>(job: J, { who, signal }: Asker = {}): Promise<ConvertResults[J["kind"]]> {
+  refuseWhenBusy(who);
+  if (signal?.aborted) throw gone();
+  if (who) has.add(who);
+  try {
+    if (running) await new Promise<void>((resolve, reject) => {
+      const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", left); };
+      const leave = (e: CFError) => { done(); queue.splice(queue.indexOf(place), 1); reject(e); };
+      const place = { start: () => { done(); resolve(); } }, left = () => leave(gone());
+      const timer = setTimeout(() => leave(busy()), CONVERT_LIMITS.waitMs);
+      signal?.addEventListener("abort", left);
+      queue.push(place);
+    });
+    running = true;                                             // a place handed over keeps it true: nobody gets in between
+    try { return await run(job, signal) as ConvertResults[J["kind"]]; }
+    finally { const next = queue.shift(); if (next) next.start(); else running = false; }
+  } finally { if (who) has.delete(who); }
+}
+const gone = () => new CFError("rate_limited", "The upload stopped before the file was read. Try again.");
+
+/** An upload's bytes, as long as they arrive in time: at most `CONVERT_LIMITS.bodyMs` for all of it. */
+export async function* inTime(body: AsyncIterable<Uint8Array | string>): AsyncGenerator<Uint8Array | string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ReadError("too_slow", "The file took too long to arrive. Try again on a faster connection.")), CONVERT_LIMITS.bodyMs); });
+  late.catch(() => undefined);
+  const it = body[Symbol.asyncIterator]();
+  try {
+    for (;;) { const n = await Promise.race([it.next(), late]); if (n.done) return; yield n.value; }
+  } finally { clearTimeout(timer); }
 }
 
 /** The compiled worker beside this file, or in dist/ when this runs from the sources (a child can't run TypeScript). */
@@ -89,7 +117,7 @@ function memoryMb(pid: number | undefined): number {
   try { return Number(/VmRSS:\s+(\d+) kB/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? 0) / 1024; } catch { return 0; }
 }
 
-function run(job: ConvertJob): Promise<unknown> {
+function run(job: ConvertJob, signal?: AbortSignal): Promise<unknown> {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const path = workerPath();
@@ -98,12 +126,15 @@ function run(job: ConvertJob): Promise<unknown> {
     const finish = (outcome: string, settle: () => void) => {
       if (done) return;
       done = true;
-      clearInterval(watch); clearTimeout(limit);
+      clearInterval(watch); clearTimeout(limit); signal?.removeEventListener("abort", left);
       child?.kill("SIGKILL");
       // Counts and sizes only: never a file name or its text.
       if (outcome !== "ok") log("WARNING", "file not converted", { event: "convert", kind: job.kind, outcome, ms: Date.now() - started, peak_mb: Math.round(peak) });
       settle();
     };
+    // Nobody waits for the answer any more: the next one's turn.
+    const left = () => finish("left", () => reject(gone()));
+    signal?.addEventListener("abort", left);
     const refuse = (outcome: string, why: string) => finish(outcome, () => reject(new ReadError("conversion_failed", why)));
     const split = job.kind === "zip" ? "" : " Try splitting it into smaller files.";
     const tooMuch = () => refuse("memory", `This ${WHAT[job.kind]} needs more memory to read than the server allows.${split}`);

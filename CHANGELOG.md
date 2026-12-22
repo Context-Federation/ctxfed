@@ -47,8 +47,20 @@ All notable changes to this project are listed here. The format follows
 - Someone who leaves a space, or whose space is deleted, loses it in all their connections and keys: joining again gives it
   to no tool by itself, and a key that could use only that space never falls back to their Personal space.
 - A chat key belongs to a computer because they were set up together, not because the names match.
+- `ctxfed sessions login` and `ctxfed connect claude-code --hosted` refuse plain http too, except to this computer, before
+  they ask for a key.
+- Accepting a move that an AI tool asked for goes through the product's own check (`beforeTool`), as a move by hand does:
+  it can no longer take a space past its owner's plan. The page shows the reason.
+- One person can't fill the queue of files to be read: one file each, 15 seconds of waiting instead of 60, two minutes for
+  an upload to arrive (408), and a place is free as soon as its person has left.
 
 ### Added
+- **Nothing is lost**: Undo after ending or changing a memory, **Use this version** on earlier versions, and **Bring it back**
+  in History, whose rows now open the memory. Only for signed-in people who may write there, bound to what the page showed;
+  a shared rule brought back by someone who isn't an owner waits for one, and what it would replace or show to others is said
+  first (spec §7.5 and §8.1, fixture F34). `POST /api/v1/memories/:id/reopen`; `undo` in the answers of `PATCH /memories/:id`
+  and `POST /items/:id/end`; `GET /memories/:id/history` returns `space`, `in_force`, `back`, `why` and `newer`.
+- The edit panel shows and saves a memory's longer note (`detail`), which used to be dropped by an edit.
 - **Share with other people** (`/app/share`): one screen with a name, email addresses and Create, for a family, a team or a
   company. The space keeps the name as typed (Apollo Labs) beside its short name (`apollo-labs`). `POST /api/v1/spaces` takes
   `slug`, `areas` and `invite`, and makes all of it or nothing; a taken name comes with a free `suggestion`. It replaces the
@@ -66,7 +78,7 @@ All notable changes to this project are listed here. The format follows
   signed-in person (spec §4.7.4 and §8.1, fixture F33: no tool argument confirms a move).
 - One message area on every page of the web app, in view above the bottom bar, that stays for moves and errors.
 - `POST /api/v1/claude-code/keys/:id/renew`: a new key for a set-up that wasn't finished; the old one stops working.
-- Owners can enter a new token or API key for a source on the Documents page: when it expired, or when the person who
+- Owners can enter a new token or API key for a source on its page: when it expired, or when the person who
   connected the source left. The source's documents stay.
 - `ctxfed --version`, `ctxfed help <command or topic>` and `ctxfed help all`. `ctxfed` on its own shows the everyday
   commands. Unknown commands and options are named, with the closest one suggested.
@@ -79,6 +91,11 @@ All notable changes to this project are listed here. The format follows
 - AI tools shows when each tool last read your context, so you can see that it works.
 
 ### Changed
+- **Documents** starts with the list and the search. The space picker is there only with more than one space, adding files is
+  in a panel with one line about formats, and sources have their own page (`/app/knowledge/sources`). One that failed is named
+  above the list. How to turn sources on is told to the server's admins and nobody else. A search result opens at its passage.
+- Chats starts with its list too.
+- Ending a memory no longer asks twice: it can be undone.
 - The web app has five entries, the same on a phone and a computer: Home, Context, AI tools, Spaces (once you share one)
   and Settings. The phone's Menu is gone. Map, History, Skills and selecting are under More in Context; Documents and
   Chats are tabs there; Team, Billing, Admin and signing out are in Settings. Every old address keeps working.
@@ -120,6 +137,7 @@ All notable changes to this project are listed here. The format follows
   words with Try again.
 
 ### Fixed
+- `/signin/<a provider this server doesn't have>` is a page that doesn't exist (404), not an error (502).
 - `--help` and `-h` never run a command. `connect claude-code --help` used to edit Claude Code's settings, and
   `rules-file --help` wrote `~/.claude/CLAUDE.md`.
 - `ctxfed connect` reads `settings.json` before changing anything or asking for a key, and names the file and line it

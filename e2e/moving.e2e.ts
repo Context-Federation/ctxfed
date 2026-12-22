@@ -293,9 +293,10 @@ test("saving something far down the page: the message is in view, above the bott
   const bottom = app.getByRole("navigation").filter({ visible: true }).last();
   const box = (await message(app).boundingBox())!, bar = (await bottom.boundingBox())!;
   if (bar.y > 400) expect(box.y + box.height).toBeLessThanOrEqual(bar.y);       // the phone's bottom bar
-  // The keyboard is still where the person was, and the message doesn't follow them to another page.
+  // The keyboard is at Undo; closing the message brings it to what was saved.
+  await expect(message(app).locator(":focus")).toHaveCount(1);
+  await message(app).getByRole("button", { name: "Close message" }).click();
   await expect(app.getByRole("button", { name: /Kitchen: done/ })).toBeFocused();
-  await app.waitForTimeout(2100);
   await app.getByRole("link", { name: /^AI tools/ }).filter({ visible: true }).first().click();
   await expect(message(app)).toHaveText("");
 });

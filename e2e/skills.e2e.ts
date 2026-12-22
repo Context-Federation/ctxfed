@@ -12,7 +12,9 @@ test.describe("skills", () => {
     const id = (r.structuredContent as { skill: { id: string } }).skill.id;
     await app.goto(`${world.base}/app/review`);
     await expect(app.getByRole("heading", { name: "Skills" })).toBeVisible();
-    await app.getByRole("link", { name: "See changes" }).click();
+    // It says whose tool it was, and that it is a new one.
+    await expect(app.getByText(/suggests? a new skill release-checklist/)).toBeVisible();
+    await app.getByRole("link", { name: "Read it" }).click();
     await expect(app.getByRole("heading", { name: /Changes in release-checklist v1/ })).toBeVisible();
     await expect(app.getByText("A new skill: everything is new.")).toBeVisible();
     await app.getByRole("button", { name: "Accept" }).click();
@@ -21,6 +23,8 @@ test.describe("skills", () => {
     await world.cf.callTool(agent, "save_skill", { space: "novapay", note: "Check staging first",
       files: [{ path: "SKILL.md", text: md("1. Run the tests.\n2. Check staging.\n3. Tag the release.\n", "allowed-tools: Bash(git:*)\n") },
               { path: "scripts/check.sh", text: "#!/bin/sh\ngit status --short\n", executable: true }] });
+    await app.goto(`${world.base}/app/review`);
+    await expect(app.getByText(/changed the skill release-checklist/)).toBeVisible();
     await app.goto(`${world.base}/app/skills/${id}/versions/2`);
     await expect(app.getByRole("heading", { name: "Permission changes" })).toBeVisible();
     await expect(app.getByText("Bash(git:*)").first()).toBeVisible();

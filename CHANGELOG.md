@@ -127,7 +127,8 @@ All notable changes to this project are listed here. The format follows
   that can't be read, or can't be saved in full, says why; choosing is a step the browser's Back and Forward know.
 - For products: `appPlanFor` (a line on the "Plan and people" row in Settings), and `peopleOf`, `inviteToSpaces` and
   `takeOutOfSpaces` for the people in the spaces somebody owns, by the same rules as a space's own page. The page reads
-  `notice_link` from `GET /plan`, `ends` from `POST /plan/cancel` and the error codes `card`, when another card may help, and `approve`, with the `url` where the person approves the payment.
+  `notice_link` from `GET /plan`, `ends` from `POST /plan/cancel` and the error codes `card`, when another card may help, and `approve`, with the `url` where the person approves the payment, and `earlier` from
+  `GET /plan/quote`: the part of the amount that is for changes made before and never charged.
 
 ### Changed
 - **Documents** starts with the list and the search. The space picker is there only with more than one space, adding files is

@@ -11,14 +11,14 @@ const plans = (buy: boolean, now = "free") => [["free", "Free"], ["personal", "P
 
 /** kind: whose page. `free`: seats nobody has. */
 async function shop(kind: "team" | "free" | "free-nothing-sold" | "member" | "failed", seats = 3) {
-  const state = { seats, charged: 0, fail: "" as "" | "card" | "price" | "bank", approved: false, wait: 0, spaces: true, ends: null as string | null, calls: [] as { what: string; body: any }[],
+  const state = { seats, charged: 0, fail: "" as "" | "card" | "price" | "bank", approved: false, wait: 0, earlier: 0, spaces: true, ends: null as string | null, calls: [] as { what: string; body: any }[],
     people: [{ label: "Rob Diaz", email: "rob@example.com", seat: null, spaces: [{ path: "novapay", name: "NovaPay", waiting: false }] }, { label: null, email: "ana@example.com", seat: "yes", spaces: [] }] as Person[] };
   const used = () => 1 + state.people.filter((p) => p.seat).length;
   const quote = (n: number) => ({ at: 1, now: (n - state.seats) * 467, monthly: n * 1000, currency: "usd", tax_included: false, next: AT, seats: n, plan: "team" });
   const w = await startWorld({ appFeatures: ["plan", "team"], appPlanFor: () => `Team, ${used()} of ${state.seats} seats used`, appApi: (r: Router) => {
     const body = async (q: any) => { let s = ""; for await (const c of q) s += c; return s ? JSON.parse(s) : {}; };
     r.get("/plan/invoices", (_q, s) => { s.json({ invoices: [] }); });
-    r.get("/plan/quote", (q, s) => { s.json({ ...quote(Number(q.query.seats)), ...(state.approved ? { now: 0 } : {}) }); });
+    r.get("/plan/quote", (q, s) => { s.json({ ...quote(Number(q.query.seats)), ...(state.approved ? { now: 0 } : {}), ...(state.earlier ? { earlier: state.earlier } : {}) }); });
     r.get("/plan", (_q, s) => { if (kind === "failed") { s.json({ plan: { id: "free", label: "Free", commercialUse: false }, status: "past_due", usage: [], plans: plans(true), subscription: sub(3, 1000, "Team"), billing: { upgrades: [], canManage: true }, admin: null, covered_by: null }); return; }
       s.json({ plan: { id: kind === "team" ? "team" : "free", label: kind === "team" ? "Team" : "Free", commercialUse: true }, status: "active",
       usage: kind === "member" ? [] : [{ label: "Memories, people and projects", used: 950, max: 1000 }, { label: "Shared spaces you own", used: 0, max: 5 }, { label: "AI tools", used: 2, max: null }],
@@ -87,6 +87,7 @@ test("add someone: a paid seat costs nothing, one more says its price first and 
     await expect(seat).not.toBeChecked();
     await sheet(page).getByLabel("Their email address").fill("kim@example.com");
     await seat.check();
+    await expect(sheet(page)).not.toContainText("changes made earlier");
     await expect(sheet(page)).toContainText("You pay $4.67 now."); await expect(sheet(page)).toContainText(/From .*5.* it is \$40 a month for 4 seats plus VAT\./);
     expect(state.charged).toBe(0); await usable();
     state.wait = 300;
@@ -249,4 +250,16 @@ test("nobody sees parts that aren't for them", async ({ page, errors }, info) =>
   // A server without plans has no such page and no row.
   const w = await startWorld();
   try { await signIn(page, w.base); await page.goto(`${w.base}/app/settings`); await expect(main.getByRole("link", { name: /Bring things in/ })).toBeVisible(); await expect(main.getByText(/Plan and people|seats/)).toHaveCount(0); } finally { w.server.close(); }
+});
+
+test("an amount that holds earlier changes says which part of it is for them", async ({ page, errors }) => {
+  void errors;
+  const { w, state } = await open(page, "team");
+  try {
+    state.earlier = 200;
+    await page.getByRole("button", { name: "Change", exact: true }).click();
+    await sheet(page).getByRole("button", { name: "One seat more" }).click();
+    await expect(sheet(page)).toContainText("You pay $4.67 now.");
+    await expect(sheet(page)).toContainText("$2.00 of it is for changes made earlier that weren't charged yet.");
+  } finally { w.server.close(); }
 });

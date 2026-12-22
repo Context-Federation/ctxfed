@@ -295,9 +295,11 @@ test("the new panels and pages pass the accessibility check, light and dark, and
   const check = async (what: string, part = "[role=dialog]") => {                     // what is behind a panel is dimmed
     for (const colorScheme of ["light", "dark"] as const) {
       await app.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-      await app.waitForTimeout(300);                                                   // WebKit takes a moment to change every colour
-      const found = (await new AxeBuilder({ page: app }).include(part).disableRules(["region"]).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical");
-      expect(found.map((v) => `${what}: ${v.id} ${v.nodes[0].html}`)).toEqual([]);
+      // WebKit takes a moment to change every colour, sometimes more than a second: what stays wrong is wrong.
+      await expect(async () => {
+        const found = (await new AxeBuilder({ page: app }).include(part).disableRules(["region"]).analyze()).violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+        expect(found.map((v) => `${what}: ${v.id} ${v.nodes[0].html}`)).toEqual([]);
+      }).toPass({ intervals: [300], timeout: 5000 });
     }
     expect(await app.evaluate(() => document.documentElement.scrollWidth - innerWidth), what).toBeLessThanOrEqual(0);
   };

@@ -24,6 +24,20 @@ export function cliPath(): string {
   throw new Error("Build first: npm run build, then run node dist/cli.js connect claude-code");
 }
 
+/** npx and its cousins run a package from a cache that gets cleared: nothing permanent may point into it. */
+export const isTemporaryInstall = (path: string) => /[\\/](_npx|dlx|dlx-[^\\/]+|bunx-[^\\/]+)[\\/]/.test(path);
+
+/** Everything that would stop `connect` half-way, checked before it asks for a key or changes anything. */
+export function checkConnect(opts: { hooks: boolean; hosted: boolean }) {
+  if (opts.hooks || !opts.hosted) {
+    if (isTemporaryInstall(cliPath())) throw new Error("npx runs ctxfed from a temporary folder, and Claude Code would lose it when npm's cache is cleared. Nothing was changed. Install it first, then run the same command without npx:\n  npm install -g ctxfed");
+  }
+  if (opts.hooks) {
+    try { readSettings(); }
+    catch (e) { throw new Error(`${(e as Error).message}\nNothing was changed. Fix the file and run this again, or leave out the hooks with --no-hooks (then the brief isn't added to each session).`); }
+  }
+}
+
 function hasClaude(): boolean {
   return spawnSync("claude", ["--version"], { stdio: "ignore", timeout: 10000 }).status === 0;
 }
@@ -31,14 +45,28 @@ function hasClaude(): boolean {
 type HookEntry = { matcher?: string; hooks: { type: string; command: string; timeout?: number }[] };
 type Settings = { hooks?: Record<string, HookEntry[]>; [k: string]: unknown };
 
+/** Claude Code's settings, {} when there are none. The error names the file and line, which the parser's own doesn't. */
+export function readSettings(path = settingsPath()): Settings {
+  if (!existsSync(path)) return {};
+  const text = readFileSync(path, "utf8");
+  let settings: unknown;
+  try { settings = JSON.parse(text.trim() ? text : "{}"); }
+  catch (e) {
+    const at = /position (\d+)/.exec((e as Error).message);
+    const line = at ? ` (line ${text.slice(0, Number(at[1])).split("\n").length})` : "";
+    throw new Error(`Could not read ${path}${line}: it isn't valid JSON. Comments and trailing commas aren't allowed there.`);
+  }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error(`Could not read ${path}: it should hold a JSON object ({ ... }).`);
+  return settings as Settings;
+}
+
 const isOurs = (e: HookEntry, cli: string) => e.hooks?.some((h) => h.command.includes(cli) || (h.command.includes("ctxfed") && h.command.includes(HOOK_TAG)));
 
 /** Adds (or replaces) our SessionStart and UserPromptSubmit hooks. Idempotent; keeps a backup. */
 export function installHooks(cli: string, db: string, path = settingsPath(), remote = false): { path: string; backup?: string } {
-  let settings: Settings = {};
+  const settings = readSettings(path);
   let backup: string | undefined;
   if (existsSync(path)) {
-    settings = JSON.parse(readFileSync(path, "utf8") || "{}");
     backup = `${path}.bak-${Date.now()}`;
     copyFileSync(path, backup);
   } else {
@@ -57,7 +85,7 @@ export function installHooks(cli: string, db: string, path = settingsPath(), rem
 
 export function removeHooks(cli: string, path = settingsPath()) {
   if (!existsSync(path)) return;
-  const settings: Settings = JSON.parse(readFileSync(path, "utf8") || "{}");
+  const settings = readSettings(path);
   for (const [event, entries] of Object.entries(settings.hooks ?? {})) {
     settings.hooks![event] = entries.filter((e) => !isOurs(e, cli));
     if (!settings.hooks![event].length) delete settings.hooks![event];
@@ -92,8 +120,9 @@ export async function remoteHook(event: string, body: Record<string, unknown>, c
 }
 
 export function connectClaudeCode(opts: { db: string; hooks: boolean; dryRun: boolean; hosted?: { url: string; key: string } }) {
-  const cli = cliPath();
   const hosted = opts.hosted;
+  checkConnect({ hooks: opts.hooks, hosted: !!hosted });
+  const cli = cliPath();
   const server = hosted
     ? { type: "http", url: new URL("/mcp", hosted.url).href }
     : { type: "stdio", command: process.execPath, args: [cli, "serve", "--db", opts.db], env: { CF_CLIENT: "claude-code" } };
@@ -141,7 +170,31 @@ export function setName(db: string, name: string) {
   console.log(`✓ Your name in the brief: ${name}`);
 }
 
+/** What `claude mcp get` says about our server. Only a missing or failing server is a failure: right after connecting, "Not checked" (a folder Claude Code hasn't been opened in) and "Needs authentication" are normal. */
+export function serverCheck(out: string): Check {
+  const label = `MCP server "${SERVER_KEY}"`;
+  const status = (out.split("\n").find((l) => /status/i.test(l)) ?? out).trim();
+  if (/fail|error|disconnected|not connected/i.test(status)) return { ok: false, label, detail: `${status}. Run: ctxfed connect claude-code` };
+  if (/authenticat|sign.?in/i.test(status)) return { ok: "warn", label, detail: "registered. Start Claude Code and run /mcp to sign in" };
+  if (/connected/i.test(status)) return { ok: true, label, detail: "connected" };
+  return { ok: "warn", label, detail: "registered. Open Claude Code in this folder once to finish the check" };
+}
+
 type Check = { ok: boolean | "warn"; label: string; detail?: string };
+
+/** Hooks fail silently by design, so this is where a hook whose program has gone (npm's cache cleared, a moved folder) shows up. */
+export function hooksCheck(s: Settings): Check {
+  const label = `Hooks in ${settingsPath()}`;
+  const ours = ["SessionStart", "UserPromptSubmit"].map((ev) => (s.hooks?.[ev] ?? []).flatMap((e) => e.hooks ?? []).find((h) => h.command?.includes(HOOK_TAG) && /cli\.js/.test(h.command))?.command);
+  if (ours.some((c) => !c)) return { ok: false, label, detail: "not there. Run: ctxfed connect claude-code" };
+  for (const c of ours as string[]) {
+    const file = c.slice(0, c.indexOf(HOOK_TAG)).match(/"([^"]*cli\.js)"$|(\S*cli\.js)$/);
+    const path = (file?.[1] ?? file?.[2] ?? "").replace(/\\(.)/g, "$1");
+    if (path && !existsSync(path)) return { ok: false, label, detail: `they run ${path}, which is gone. Run: ctxfed connect claude-code` };
+    if (isTemporaryInstall(path)) return { ok: "warn", label, detail: "they run a temporary npx copy. Run: npm install -g ctxfed && ctxfed connect claude-code" };
+  }
+  return { ok: true, label };
+}
 
 export async function doctor(db: string): Promise<boolean> {
   const checks: Check[] = [];
@@ -169,20 +222,17 @@ export async function doctor(db: string): Promise<boolean> {
   if (!hasClaude()) checks.push({ ok: "warn", label: "claude CLI not on PATH", detail: "can't check the MCP registration" });
   else {
     try {
-      const out = execFileSync("claude", ["mcp", "get", SERVER_KEY], { encoding: "utf8", timeout: 30000 });
-      checks.push({ ok: /connected/i.test(out) && !/failed/i.test(out), label: `MCP server "${SERVER_KEY}"`, detail: out.split("\n").find((l) => /status/i.test(l))?.trim() });
+      const out = execFileSync("claude", ["mcp", "get", SERVER_KEY], { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "ignore"] });
+      checks.push(serverCheck(out));
     } catch {
-      checks.push({ ok: false, label: `MCP server "${SERVER_KEY}" not registered`, detail: "run: ctxfed connect claude-code" });
+      checks.push({ ok: false, label: `MCP server "${SERVER_KEY}"`, detail: "not registered. Run: ctxfed connect claude-code" });
     }
   }
 
   try {
-    const s: Settings = existsSync(settingsPath()) ? JSON.parse(readFileSync(settingsPath(), "utf8")) : {};
-    const has = (ev: string) => (s.hooks?.[ev] ?? []).some((e) => e.hooks?.some((h) => h.command.includes(HOOK_TAG) && (!cli || h.command.includes(cli))));
-    checks.push({ ok: has("SessionStart") && has("UserPromptSubmit"), label: `Hooks in ${settingsPath()}`,
-                  detail: has("SessionStart") && has("UserPromptSubmit") ? undefined : "run: ctxfed connect claude-code" });
+    checks.push(hooksCheck(readSettings()));
   } catch (e) {
-    checks.push({ ok: false, label: "Hooks", detail: `can't read ${settingsPath()}: ${e}` });
+    checks.push({ ok: false, label: "Hooks", detail: (e as Error).message });
   }
 
   if (cf && connection) {
@@ -205,5 +255,7 @@ export async function doctor(db: string): Promise<boolean> {
   }
 
   for (const c of checks) console.log(`${c.ok === true ? "✓" : c.ok === "warn" ? "•" : "✗"} ${c.label}${c.detail ? `: ${c.detail}` : ""}`);
-  return checks.every((c) => c.ok !== false);
+  const broken = checks.filter((c) => c.ok === false);
+  console.log(broken.length ? `\nFix this first: ${broken[0].label}${broken[0].detail ? `: ${broken[0].detail}` : ""}` : "\nAll good. Lines with • are notes, not problems.");
+  return !broken.length;
 }

@@ -139,6 +139,7 @@ export function importBundle(cf: CF, user: string, input: unknown, opts: { dryRu
   const report: ImportReport = { dry_run: !!opts.dryRun, spaces_created: [], created: { entities: 0, memories: 0, links: 0 },
                                  merged: { entities: 0, memories: 0, links: 0 }, proposed_rules: 0, skipped: [] };
   const client = opts.client ?? "import";
+  if (!opts.dryRun) cf.beforeStore({ kind: "import", user, bytes: JSON.stringify(bundle).length });
 
   return cf.store.tx(() => {
     const paths = bundlePaths(bundle.spaces);

@@ -5,6 +5,7 @@
 // - Every item goes through the same path, whether it came from an upload or (later) a connector: normalise, redact,
 //   chunk, check limits and the storage hook, then store (§4).
 // - Runs process one item at a time, so memory stays bounded by one document's text (at most max_document_chars).
+import { isDiskFull } from "../storage.js";
 import type { Store } from "../store.js";
 import { CFError } from "../types.js";
 import { normText, nowIso } from "../util.js";
@@ -241,6 +242,8 @@ export class Knowledge {
           if (item.deleted && r.change === "unchanged") continue;          // already gone: nothing to report
           note(r.change, { item_id: item.item_id, ...(r.id ? { id: r.id } : {}), change: r.change, ...(r.redactions ? { redactions: r.redactions } : {}) });
         } catch (e) {
+          // A nearly full disk ends a source's run, so the next one picks up these items again.
+          if (isDiskFull(e) && src.kind !== "upload") throw new SourceError("upstream_unavailable", e.message);
           const code = e instanceof CFError ? (e.code === "limit_exceeded" ? "limit_exceeded" : e.code) : "conversion_failed";
           const change: Change = e instanceof CFError ? "skipped" : "failed";
           note(change, { item_id: item.item_id, change, code, message: e instanceof CFError ? e.message : "The item could not be converted." });

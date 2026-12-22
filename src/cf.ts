@@ -7,6 +7,7 @@ import { contextBrief } from "./brief.js";
 import { dossier } from "./dossier.js";
 import { Resolver } from "./resolve.js";
 import { hybridSearch, search } from "./search.js";
+import { checkDisk, type StorageLimits, type StorageWrite } from "./storage.js";
 import { Store } from "./store.js";
 import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User } from "./types.js";
 import { AUTO_CONFIRM_KINDS, CFError, LIMITS, SPEC_VERSION } from "./types.js";
@@ -85,9 +86,16 @@ export interface CFHooks {
   /**
    * Runs before the knowledge library is read (MCP tools, web API) or changed (uploads, syncs, deletions), for plans and
    * storage quotas (Knowledge Library §12). Throw a CFError to refuse: its message is shown to the person or agent.
-   * Writes carry the change in stored bytes; a refused item in a sync is skipped with the error's code.
+   * Writes carry the change in stored bytes; a refused item in a sync is skipped with the error's code. An upload is
+   * offered twice: with delta_bytes 0 before the file is read, so a plan can refuse it unread, then with its size.
    */
   beforeKnowledge?(op: KnowledgeOp): void;
+  /**
+   * Runs before anything that grows storage is written (memories, skills, documents, sessions, files, imports), after
+   * the server's own disk check (CF.storage). For budgets across people, such as a total for free accounts. Throw a
+   * CFError `limit_exceeded` to refuse. Keep it quick: it runs often, more than once for some writes.
+   */
+  beforeStore?(w: StorageWrite): void;
   /**
    * Runs before a knowledge source is added, changed, run or deleted (Knowledge Library §7.5), for plans (which
    * kinds, how many sources, how often). Throw a CFError to refuse; a refused scheduled run is recorded as a failed
@@ -129,8 +137,14 @@ export class CF {
    */
   serverProposals = false;
 
+  /** The brake on a nearly full disk, for every write that grows storage (see storage.ts). */
+  storage: StorageLimits = {};
+
   constructor(readonly store: Store = new Store(), readonly hooks: CFHooks = {}) {
-    this.knowledge = new Knowledge(store, () => (this.hooks.beforeKnowledge ? (w) => this.hooks.beforeKnowledge!(w) : undefined));
+    this.knowledge = new Knowledge(store, () => (w) => {
+      this.hooks.beforeKnowledge?.(w);
+      if (w.delta_bytes > 0) this.beforeStore({ kind: "knowledge", user: w.user, bytes: w.delta_bytes });
+    });
     this.knowledge.onChanged = (c) => this.hooks.onKnowledgeChanged?.(c);
   }
 
@@ -151,6 +165,12 @@ export class CF {
     this.sources?.stop();
     this.sources = new Sources(this, opts);
     return this.sources;
+  }
+
+  /** Every write that grows storage asks here first: refuses on a nearly full disk, then asks the product. */
+  beforeStore(w: StorageWrite) {
+    checkDisk(this.store.db, this.storage);
+    this.hooks.beforeStore?.(w);
   }
 
   /** Whether beforeKnowledge lets this person read the knowledge library (always true without the hook). */
@@ -222,6 +242,7 @@ export class CF {
         }
         case "remember": {
           const input = args as RememberIn;
+          if (!input.dry_run) this.beforeStore({ kind: "context", user: conn.user, bytes: JSON.stringify(args).length });
           const pre = await preResolveSpaces(ctx, input);
           const r = this.store.tx(() => remember(ctx, input, pre), !!input.dry_run);
           if (!input.dry_run) this.semantic?.kick();
@@ -262,6 +283,7 @@ export class CF {
           out = g.out; text = g.text; break;
         }
         case "save_skill": {
+          if (!args.dry_run) this.beforeStore({ kind: "skill", user: conn.user, bytes: JSON.stringify(args.files ?? "").length });
           const r = saveSkill(ctx, args as unknown as SaveSkillIn);
           out = r;
           text = [`${r.merged ? "Unchanged" : "dry_run" in r ? "Dry run" : "Saved"}: skill ${r.skill.name} v${r.version} in ${r.skill.space}, ${r.state}${r.state === "proposed" ? " (it waits for the space owner's confirmation before anyone gets it)" : ""}.`,
@@ -536,6 +558,7 @@ export class CF {
   async saveSkill(conn: Connection, input: SaveSkillIn, opts: SaveOptions = {}) {
     const ctx = this.ctx(conn);
     await this.hooks.beforeTool?.(ctx, "save_skill", input as unknown as Record<string, unknown>);
+    if (!input.dry_run) this.beforeStore({ kind: "skill", user: conn.user, bytes: JSON.stringify(input.files ?? "").length });
     return saveSkill(ctx, input, { maxTotal: SKILL_LIMITS.max_version_bytes, ...opts });
   }
 

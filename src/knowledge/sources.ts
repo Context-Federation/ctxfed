@@ -11,6 +11,7 @@ import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { log } from "../log.js";
 import { findSecret } from "../secrets.js";
+import { checkDisk } from "../storage.js";
 import { CFError, type Connection, type Space } from "../types.js";
 import { nowIso } from "../util.js";
 import { type CredentialStore, EncryptedCredentialStore, sourcesKeyFromEnv } from "./credentials.js";
@@ -266,6 +267,7 @@ export class Sources {
     const src = this.sourceFor(user, id, "editor");
     if (src.state === "disabled") throw new CFError("conflict", "This source is turned off. Turn it on first.");
     this.cf.hooks.beforeSource?.({ action: "run", user, space: src.space, kind: src.kind });
+    this.cf.beforeStore({ kind: "knowledge", user, bytes: 0 });
     return this.enqueue(id, user, true, opts.wait);
   }
 
@@ -312,6 +314,8 @@ export class Sources {
 
   /** Queues every active source whose next run is due. */
   tick(now = Date.now()) {
+    // On a nearly full disk, wait: a run that can store nothing would count as a failure and stop the source.
+    try { checkDisk(this.cf.store.db, this.cf.storage); } catch { return; }
     const rows = this.cf.store.db.prepare("SELECT json FROM kn_sources WHERE kind != 'upload'").all() as { json: string }[];
     for (const r of rows) {
       const s = JSON.parse(r.json) as KnowledgeSource;

@@ -10,6 +10,9 @@ const who = (p: People) => list(p.count > p.names.length ? [...p.names.slice(0, 
 const things = (memories: number, names: string[]) =>
   list([...(memories || !names.length ? [plural(memories, "memory", "memories")] : []), ...(names.length > 2 ? [`${names.length} people or projects`] : names)]);
 
+/** What else others would read about a person or project that moves: its description and other names. */
+const says = (x?: MoveLook["subjects"][number]) => (!x ? "" : [x.description ? x.description.replace(/[.\s]*$/, ".") : "", x.aliases.length ? `Also called ${list(x.aliases)}.` : ""].filter(Boolean).join(" "));
+
 /** Who sees a space, in one or two short sentences, before anything moves there. */
 function audience(s: MoveSpace, them: string): string {
   if (s.path.startsWith("~")) return "Nobody else sees it.";
@@ -70,8 +73,8 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
 
   const total = look ? look.memories + look.others : 0;
   // What they picked, without the subjects ticked below it: those have their own line.
-  const extra = offers.filter((o, i) => ticked[i] && o.what === "subject").map((o) => o.label);
-  const what = !look ? "" : look.memories === 1 && look.names.length <= extra.length ? "this memory" : things(look.memories, look.names.filter((n) => !extra.includes(n)));
+  const offered = new Set(offers.filter((o) => o.what === "subject").flatMap((o) => o.ids)), own = look?.subjects.filter((x) => !offered.has(x.id)) ?? [];
+  const what = !look ? "" : look.memories === 1 && !own.length ? "this memory" : things(look.memories, own.map((x) => x.label));
   const spaces = look ? look.spaces.filter((s) => (to ? s.path === to : s.here < total)) : [];
   const dest = spaces.find((s) => s.path === chosen);
 
@@ -89,7 +92,7 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
   };
 
   return (
-    <Sheet open onOpenChange={(v) => { if (!v) onClose(); }} title={look ? `Move ${what}` : "Move"} description={!look ? undefined : look.from.every((p) => p === "~") ? `Only you can see ${total === 1 ? "it" : "them"} now.` : `Now in ${list(look.from.map(spaceName))}.`}
+    <Sheet open onOpenChange={(v) => { if (!v) onClose(); }} title={look ? `Move ${what}` : "Move"} description={!look ? undefined : look.from.every((p) => p === "~") ? `Only you can see ${what === "this memory" ? "it" : "them"} now.` : `Now in ${list(look.from.map(spaceName))}.`}
       footer={look && (dest || !to) && spaces.some((s) => s.moves) ? <>
         {error ? <div className="mb-3"><Notice tone="error">{error}</Notice></div> : null}
         <Button variant="primary" className="w-full" aria-busy={busy} onClick={() => void move()}>{busy ? "Moving…"
@@ -104,12 +107,17 @@ export function MoveSheet({ ids, to, onClose, onMoved }: { ids: string[] | null;
                 <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
                   <input type="checkbox" checked={ticked[i] ?? false} onChange={() => tick(i)} className={box} />
                   <span className="text-[15px]">{o.what === "subject" ? <>Move <span className="font-medium">{o.label}</span> too</> : <>Move {plural(o.ids.length, "memory", "memories")} about <span className="font-medium">{o.label}</span> too</>}
-                    <span className="block text-[13px] text-graphite">{o.what === "subject" ? `${ids.length === 1 ? "It is" : "Some are"} about ${o.label}${o.description ? `: ${o.description}` : ""}.${ticked[i] ? "" : " Without it, others don't see who or what is meant."}` : ""}</span></span>
+                    <span className="block text-[13px] text-graphite">{o.what === "subject" ? ticked[i] ? says(look.subjects.find((x) => x.id === o.ids[0])) || `${ids.length === 1 ? "It is" : "Some are"} about ${o.label}.` : "Without it, others don't see who or what is meant." : ""}</span></span>
                 </label>
                 {o.texts.length ? <details className="pl-8 text-[13px]"><summary className="inline-flex min-h-11 cursor-pointer items-center text-iris lg:min-h-8">Read them</summary>
                   <ul className="space-y-1 border-l-2 border-rule pl-3 font-serif text-[15px]">{o.texts.map((t, j) => <li key={j}>{t}</li>)}{o.ids.length > o.texts.length ? <li className="font-sans text-[13px] text-graphite">and {o.ids.length - o.texts.length} more</li> : null}</ul></details> : null}
               </li>))}</ul>
           </fieldset>) : null}
+
+        {own.some(says) ? <ul className="space-y-1 text-sm">{own.filter(says).map((x) => <li key={x.id}><span className="font-medium">{x.label}</span>: {says(x)}</li>)}</ul> : null}
+
+        {look.notes.length ? <details className="text-sm"><summary className="flex min-h-11 cursor-pointer items-center justify-between gap-3 lg:min-h-8"><span>{look.memories === 1 || look.notes.length === look.memories ? `The longer note${look.notes.length === 1 ? "" : "s"} saved with ${look.notes.length === 1 ? "it moves" : "them move"} too` : `${plural(look.notes.length, "longer note")} saved with them ${look.notes.length === 1 ? "moves" : "move"} too`}.</span> <span className="shrink-0 text-iris">Read {look.notes.length === 1 ? "it" : "them"}</span></summary>
+          <ul className="space-y-3 border-l-2 border-rule pl-3 font-serif text-[15px]">{look.notes.map((x, i) => <li key={i} className="whitespace-pre-wrap break-words">{look.memories > 1 ? <span className="block font-sans text-[13px] text-graphite">{x.text}</span> : null}{x.detail}</li>)}</ul></details> : null}
 
         {spaces.length ? (
           <fieldset>

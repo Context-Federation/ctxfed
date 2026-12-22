@@ -35,6 +35,11 @@ All notable changes to this project are listed here. The format follows
 - An owner who saves or rewords a rule that waits to replace another ends the one it replaces, as confirming it does.
 
 ### Added
+- **Move in one go, with Undo** in the web app: from the edit panel, Context's Select and a space's page. The sheet says
+  first who will see it, which rules wait for an owner, which AI tools stop seeing it and what stays; one tap moves.
+  `POST /api/v1/move/preview`, and `confirm` with `seen` on `POST /api/v1/bulk`: bound to what was shown, only for the
+  signed-in person (spec §4.7.4 and §8.1, fixture F33: no tool argument confirms a move).
+- One message area on every page of the web app, in view above the bottom bar, that stays for moves and errors.
 - Owners can enter a new token or API key for a source on the Knowledge page: when it expired, or when the person who
   connected the source left. The source's documents stay.
 - `ctxfed --version`, `ctxfed help <command or topic>` and `ctxfed help all`. `ctxfed` on its own shows the everyday
@@ -55,6 +60,10 @@ All notable changes to this project are listed here. The format follows
 - `ctxfed doctor` ends with "All good" or the first thing to fix. "Not checked" and "Needs authentication" are notes
   with the next step, and hooks whose program is gone are reported.
 - Shorter tool descriptions.
+- Home says what waits by kind ("1 rule and 4 moves"); `/me` has the numbers in `counts.waiting`.
+- A space's page no longer suggests moving things because they match the space's description, nor family.
+- A new page in the web app starts at its top with its heading focused. Without a connection, pages say so in plain
+  words with Try again.
 
 ### Fixed
 - `--help` and `-h` never run a command. `connect claude-code --help` used to edit Claude Code's settings, and

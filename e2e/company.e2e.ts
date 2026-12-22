@@ -1,5 +1,5 @@
 // "Set up your company": the wizard from the Spaces page (company, spaces, invites) landing on the company's
-// overview; health lines on the Spaces list; and moving personal items into a new shared space through Review.
+// overview; health lines on the Spaces list; and moving personal items into a shared space.
 import { expect, test } from "./fixtures";
 
 const agent = (user: string, granted: string[]) => ({ user, granted, default_write_space: granted[0], elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" });
@@ -92,22 +92,31 @@ test("each space has a health line that links into its overview", async ({ app, 
   await expect(app.getByRole("heading", { name: "Gaps" })).toBeInViewport();
 });
 
-test("offers personal items that look like the company's, and moving them waits in Review", async ({ app, world }) => {
-  await world.cf.callTool(agent("sarah", ["~"]), "remember", { entities: [{ handle: "n", type: "organization", label: "NovaPay" }], links: [{ from: "n", type: "related_to", to: "apollo" }] });
-  // Apollo (linked to NovaPay) and what's saved about it are suggested; nothing is ticked.
+test("offers personal items that look like the company's, never family's, and moves the ticked ones in one go", async ({ app, world }) => {
+  await world.cf.callTool(agent("sarah", ["~"]), "remember", { entities: [{ handle: "n", type: "organization", label: "NovaPay" }], links: [{ from: "n", type: "related_to", to: "apollo" }],
+    memories: [{ kind: "fact", text: "Ana once applied for a job at NovaPay.", about: [world.ids.ana] }] });
+  // Apollo (linked to NovaPay) and what's saved about it are suggested; nothing is ticked, and her sister isn't in it.
   await app.goto(`${world.base}/app/spaces/novapay`);
   const box = app.locator("[data-move-suggestions]");
-  await expect(box.getByRole("heading", { name: "Move your existing items" })).toBeVisible();
-  await box.getByRole("button", { name: /^Review the/ }).click();
+  await expect(box.getByRole("heading", { name: "Move what you already have" })).toBeVisible();
+  await box.getByRole("button", { name: /^Show/ }).click();
   await expect(box.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await expect(box.getByText(/Ana/)).toHaveCount(0);
   await box.getByRole("checkbox", { name: /^Apollo Project/ }).check();
   await box.getByLabel(/^Apollo launches in March/).check();
-  await box.getByRole("button", { name: "Move 2 items to novapay" }).click();
-  await expect(app.getByRole("status").filter({ hasText: "2 items will move to novapay once you confirm in Review" })).toBeVisible();
-  await expect(app.locator("#review").getByText("Apollo launches in March.")).toBeVisible();
-  // Nothing moved yet: the moves wait for the owner.
-  const apollo = world.cf.store.entities(world.cf.store.spaces().map((s) => s.id)).find((e) => e.label === "Apollo")!;
-  expect(apollo.space).toBe(world.cf.store.user("sarah")!.root_space);
+  await box.getByRole("button", { name: "Move 2…" }).click();
+  const sheet = app.getByRole("dialog", { name: "Move 1 memory and Apollo" });
+  await expect(sheet.getByText("Rob Diaz will see them.")).toBeVisible();
+  // What else is about Apollo is offered, not taken along.
+  await expect(sheet.getByRole("checkbox", { name: /memories about Apollo too/ })).not.toBeChecked();
+  await sheet.getByRole("button", { name: "Move 1 memory and Apollo to novapay" }).click();
+  await expect(app.getByRole("status").filter({ hasText: "1 memory and Apollo are now in novapay." })).toBeVisible();
+  const spaceOf = (id: string) => world.cf.store.spaces().find((s) => s.id === world.cf.store.get(id)!.space)!.slug;
+  expect([world.ids.apollo, world.ids.status].map(spaceOf)).toEqual(["novapay", "novapay"]);
+  expect(spaceOf(world.ids.handoff)).not.toBe("novapay");
+  await app.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await expect(app.getByRole("status")).toContainText("Taken back.");
+  expect(spaceOf(world.ids.apollo)).not.toBe("novapay");
   await box.getByRole("button", { name: "Hide these suggestions" }).click();
   await expect(box).toHaveCount(0);
 });

@@ -69,13 +69,15 @@ describe("what the page shows before a move", () => {
 
   it("offers what belongs with it: the project it is about, never people unasked, and what is known about a project", async () => {
     const { cf, tool, api } = await world();
-    const r = await tool("sarah", { entities: [{ handle: "a", type: "project", label: "Apollo", description: "Payments rewrite" }, { handle: "d", type: "person", label: "Mihai" }],
-      memories: [{ handle: "s", kind: "status", text: "Apollo launches in March.", about: ["a"] }, { handle: "g", kind: "fact", text: "Mihai helped with Apollo.", about: ["a", "d", "me"] },
+    const r = await tool("sarah", { entities: [{ handle: "a", type: "project", label: "Apollo", description: "Payments rewrite", aliases: ["Kite"] }, { handle: "d", type: "person", label: "Mihai" }],
+      memories: [{ handle: "s", kind: "status", text: "Apollo launches in March.", about: ["a"] }, { handle: "g", kind: "fact", text: "Mihai helped with Apollo.", detail: "He was between jobs.", about: ["a", "d", "me"] },
                  { handle: "m", kind: "preference", text: "Likes Apollo's name.", about: ["me", "a"] }] });
     const ids = Object.fromEntries(r.structuredContent.created.filter((c: Sc) => c.handle).map((c: Sc) => [c.handle, c.id])) as Record<string, string>;
     const p = (await api("sarah", "/move/preview", { ids: [ids.g], offer: true })).body;
     expect(p.offers.map((o: Sc) => [o.label, o.ticked])).toEqual([["Apollo", true], ["Mihai", false]]);
-    expect(p.offers[0].description).toBe("Payments rewrite");
+    // Everything others would read is named: a project's description and other names, and the longer note no list shows.
+    expect(p.subjects).toEqual([{ id: ids.a, label: "Apollo", description: "Payments rewrite", aliases: ["Kite"] }]);
+    expect(p.notes).toEqual([{ text: "Mihai helped with Apollo.", detail: "He was between jobs." }]);
     expect(p.ids.sort()).toEqual([ids.g, ids.a].sort());
     // A project offers what is saved about it, with the words, unticked; what is mainly about the person stays out.
     const e = (await api("sarah", "/move/preview", { ids: [ids.a], offer: true })).body;

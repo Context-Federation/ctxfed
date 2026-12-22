@@ -269,8 +269,9 @@ function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: {
             </select>
           </div>) : null}
         {readOnly ? <Notice>You can read this, but only editors of {spaceName(m!.space)} can change it.</Notice> : null}
-        {error ? <Notice tone="error">{error}</Notice> : null}
-        {!readOnly ? <div className="sticky bottom-0 z-10 -mx-6 flex gap-2 border-t border-rule bg-sheet px-6 py-3 lg:static lg:mx-0 lg:border-0 lg:p-0"><Button variant="primary" type="submit" aria-busy={busy}>{busy ? "Saving…" : isNew ? "Add" : "Save changes"}</Button>
+        {!readOnly ? <div className="sticky bottom-0 z-10 -mx-6 flex flex-wrap gap-2 border-t border-rule bg-sheet px-6 py-3 lg:static lg:mx-0 lg:border-0 lg:p-0">
+          {error ? <div className="w-full"><Notice tone="error">{error}</Notice></div> : null}
+          <Button variant="primary" type="submit" aria-busy={busy}>{busy ? "Saving…" : isNew ? "Add" : "Save changes"}</Button>
           <Button type="button" onClick={onClose}>{isNew ? "Keep as draft" : "Cancel"}</Button></div> : null}
       </form>
 

@@ -52,7 +52,7 @@ export function Timeline({ me }: { me: Me }) {
       </div>
       <div className="mt-4" aria-live="polite">{error ? <LoadError message={error} retry={() => void load(events ? next ?? undefined : undefined)} /> : null}</div>
 
-      {events === null ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : events.length === 0
+      {events === null ? error ? null : <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : events.length === 0
         ? <div className="mt-8 border-y border-rule py-10 text-center"><p className="font-medium">Nothing has happened here yet.</p>
             <p className="mt-1 text-sm text-graphite">When your AI tools save something, it shows up here. <Link to="/connections" className="text-iris underline">Connect a tool</Link></p></div>
         : days.map(([d, es]) => (

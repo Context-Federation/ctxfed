@@ -84,17 +84,33 @@ in documents (a source or uploads), draft memories from them (a source set to dr
 the space. Each person can hide it. When a product's plan doesn't include the knowledge library, those steps and the
 Knowledge section say so instead of failing.
 
-Owners of a new shared space also see **Move your existing items**: things in their personal space that look as if
+Owners of a new shared space also see **Move what you already have**: things in their personal space that look as if
 they belong there (named like the space or its parent, linked to such a thing, saved about one of them, or found by a
-search on the space's name and description). Nothing is ticked or moved on its own: the owner picks items and moves
-them with the bulk move, and because everyone in the space would then see them, the moves wait in Review as one group.
-Things already waiting to move, your own entity and memories mainly about you are never suggested.
+search on the space's name). Nothing is ticked or moved on its own: the owner ticks things, sees who will be able to
+read them and moves them in one go. Never suggested: things already waiting to move, you and memories mainly about
+you, and your family with what is saved about them.
 
 JSON API: `GET /api/v1/spaces/<path>/overview` (`?stale_days=` changes the 30 days), `PATCH /api/v1/spaces/<path>`
 with `{ "description": "…" }` (owners, up to 200 characters), `GET /api/v1/graph?space=<path>`,
 `GET /api/v1/spaces/health` (one line per space: freshness, gaps, what waits for you and documents, counted like the
 overview) and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with a slash are URL-encoded
 (`novapay%2Fengineering`).
+
+### Moving things to another space
+
+**Move** is in the edit panel (Where), in Context's Select (tick things, or a whole person or project at its heading) and
+on a space's page. Before anything moves, the sheet says who will see it there, invited people included, which rules
+an owner still has to accept, which of your AI tools stop seeing it, and what can't move and why. Who or what a memory
+is about comes along unless you untick it; what else you saved about a project is offered. One tap moves
+it, and the message has **Undo**. Undo puts things back, within the same rules: it can't make anyone forget what they
+have read. A rule moved in by someone who isn't an owner waits for an owner, as before. A move an AI tool asks for
+still waits in Review when more people would see it: no tool can confirm one.
+
+JSON API: `POST /api/v1/move/preview` with `{ "ids": […], "offer": true }` answers what each space would mean, with a
+`seen` value per space; `POST /api/v1/bulk` with `{ "ids": […], "move_to": "novapay", "confirm": true, "seen": "…" }`
+moves them and says how to undo it. When who would see them, or the things themselves, changed since the preview, it
+answers 409 with `changed: true` and moves nothing: preview again. `confirm` works only for a person signed in to the
+web app.
 
 ### Who may change what in a shared space
 

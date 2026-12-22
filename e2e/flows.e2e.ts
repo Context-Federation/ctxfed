@@ -37,7 +37,7 @@ test.describe("signing in", () => {
 test.describe("home", () => {
   test("shows the brief and what's waiting", async ({ app }) => {
     await expect(app.getByText("Prefers Go for backend services.").first()).toBeVisible();
-    await expect(app.getByText("One rule is waiting for you.")).toBeVisible();
+    await expect(app.getByText("1 rule is waiting for you.")).toBeVisible();
     await expect(app.getByText(/look like the same thing/)).toBeVisible();
   });
 });
@@ -93,26 +93,25 @@ test.describe("context", () => {
 });
 
 test.describe("bulk and space focus", () => {
-  test("select several items, file them under a project, then move them to a shared space through one review", async ({ app, world }) => {
+  test("select several items and file them under a project", async ({ app, world }) => {
     await nav(app, "Context");
     await app.getByRole("button", { name: "Select" }).click();
     await app.getByLabel("Select: Prefers Go for backend services.").check();
     await app.getByLabel("Select: Vegetarian; doesn't eat fish either.").check();
-    const bar = app.getByRole("region", { name: "Selected items" });
+    const bar = app.getByRole("region", { name: "Selected memories" });
     await expect(bar.getByText("2 selected")).toBeVisible();
-    await bar.getByLabel("Also about").selectOption({ label: "Apollo" });
-    await bar.getByRole("button", { name: "Tag 2" }).click();
-    await expect(app.getByText("Filed 2 under Apollo.")).toBeVisible();
-    const veg = () => world.cf.store.get(world.ids.veg) as { about: string[]; space: string };
-    expect(veg().about).toContain(world.ids.apollo);
+    await bar.getByRole("button", { name: "More" }).click();
+    await bar.getByLabel("File under a person or project").selectOption({ label: "Apollo" });
+    await bar.getByRole("button", { name: "File" }).click();
+    await expect(app.getByText("Filed 2 memories under Apollo.")).toBeVisible();
+    expect((world.cf.store.get(world.ids.veg) as { about: string[] }).about).toContain(world.ids.apollo);
+  });
 
-    await app.getByRole("button", { name: "Select" }).click();
-    await app.getByLabel("Select: Prefers Go for backend services.").check();
-    await app.getByLabel("Select: Vegetarian; doesn't eat fish either.").check();
-    await bar.getByLabel("Move to").selectOption("novapay");
-    await bar.getByRole("button", { name: "Move 2" }).click();
-    await expect(app.getByText(/2 wait for review/)).toBeVisible();
-
+  test("moves an AI tool asked for wait in Review as one group; keep what should stay", async ({ app, world }) => {
+    const conn = { user: "sarah", granted: ["~", "novapay"], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "https://claude.ai/x" };
+    await world.cf.callTool(conn, "remember", { bulk: [{ select: { ids: [world.ids.go, world.ids.veg] }, move_to: "novapay" }] });
+    await app.reload();
+    await expect(app.getByText("1 rule and 2 moves are waiting for you.")).toBeVisible();
     await nav(app, "Review");
     await expect(app.getByText("Move 2 items from your own space to novapay")).toBeVisible();
     await app.getByRole("checkbox", { name: "Vegetarian; doesn't eat fish either." }).uncheck();

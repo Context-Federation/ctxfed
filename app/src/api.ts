@@ -15,8 +15,8 @@ export interface MoveItem { id: string; record: string; label: string; from: str
 export interface People { count: number; names: string[] }
 export interface MoveSpace { path: string; moves: number; here: number; sees: People; more: People; fewer: People; invited: number;
   rules: { in_force: number; wait: number; owners: string[]; yours: boolean }; tools_lose: string[]; one_way: number; stays: { id: string; text: string; why: string }[]; seen: string }
-export interface MoveOffer { ids: string[]; what: "subject" | "memories"; label: string; type: string; description: string | null; texts: string[]; ticked: boolean }
-export interface MoveLook { ids: string[]; memories: number; others: number; names: string[]; from: string[]; offers: MoveOffer[]; spaces: MoveSpace[] }
+export interface MoveOffer { ids: string[]; what: "subject" | "memories"; label: string; type: string; texts: string[]; ticked: boolean }
+export interface MoveLook { ids: string[]; memories: number; others: number; subjects: { id: string; label: string; description: string | null; aliases: string[] }[]; notes: { text: string; detail: string }[]; from: string[]; offers: MoveOffer[]; spaces: MoveSpace[] }
 export interface MoveUndo { ids: string[]; move_to: string; seen: string; restore: string[] }
 export interface Moved { to: string; moved: number; memories: number; names: string[]; wait: number; owners: string[]; yours: boolean; stays: { id: string; text: string; why: string }[]; undo: MoveUndo[] }
 export interface BulkResult { matched: number; moved: { done: number; proposed: number }; retagged: number; skipped: { count: number; by_code: Record<string, number>; reasons?: string[] }; review_group?: string }

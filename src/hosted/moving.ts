@@ -38,9 +38,10 @@ export interface Destination {
   /** What the person is looking at, to send back with the move. */
   seen: string;
 }
-export interface Offer { ids: string[]; what: "subject" | "memories"; label: string; type: string; description: string | null; texts: string[]; ticked: boolean }
-/** `names`: the people and projects among them; `from`: the spaces they are in now. */
-export interface MoveLook { ids: string[]; memories: number; others: number; names: string[]; from: string[]; offers: Offer[]; spaces: Destination[] }
+export interface Offer { ids: string[]; what: "subject" | "memories"; label: string; type: string; texts: string[]; ticked: boolean }
+/** `subjects`: the people and projects among them, with everything about them that others would read;
+ *  `notes`: the longer text some memories carry, which the lists don't show; `from`: the spaces they are in now. */
+export interface MoveLook { ids: string[]; memories: number; others: number; subjects: { id: string; label: string; description: string | null; aliases: string[] }[]; notes: { text: string; detail: string }[]; from: string[]; offers: Offer[]; spaces: Destination[] }
 
 const NAMES = 3, STAYS = 20, TEXTS = 50;
 const text = (r: AnyRecord) => ("text" in r ? r.text : "label" in r && r.label ? r.label : "a link");
@@ -67,13 +68,13 @@ function offersFor(cf: CF, user: string, access: Access, records: AnyRecord[]): 
     for (const id of m.about) {
       const e = cf.store.get(id) as Entity | undefined;
       if (id === meId || out.has(id) || !free(e as AnyRecord | undefined)) continue;
-      out.set(id, { ids: [id], what: "subject", label: e!.label, type: e!.type, description: e!.description ?? null, texts: [], ticked: e!.type !== "person" });
+      out.set(id, { ids: [id], what: "subject", label: e!.label, type: e!.type, texts: [], ticked: e!.type !== "person" });
     }
   }
   for (const e of records as Entity[]) {
     if (!e.id.startsWith("ent_") || !personal(access, e.space)) continue;
     const about = (cf.store.memories(access.writable) as Memory[]).filter((m) => m.about.includes(e.id) && m.about[0] !== meId && free(m));
-    if (about.length) out.set(e.id, { ids: about.map((m) => m.id), what: "memories", label: e.label, type: e.type, description: null, texts: about.slice(0, TEXTS).map((m) => m.text), ticked: false });
+    if (about.length) out.set(e.id, { ids: about.map((m) => m.id), what: "memories", label: e.label, type: e.type, texts: about.slice(0, TEXTS).map((m) => m.text), ticked: false });
   }
   return [...out.values()].slice(0, 20);
 }
@@ -123,7 +124,8 @@ export function lookAtMove(cf: CF, user: string, ids: string[], opts: { offer?: 
              seen: createHash("sha256").update(JSON.stringify([user, to.id, [...after].sort(), invited, facts])).digest("base64url") };
   }).sort((a, b) => Number(a.path.startsWith("~")) - Number(b.path.startsWith("~")) || a.path.localeCompare(b.path));
   return { ids: records.map((r) => r.id), memories: records.filter((r) => r.id.startsWith("mem_")).length, others: records.filter((r) => !r.id.startsWith("mem_")).length,
-           names: records.filter((r) => r.id.startsWith("ent_")).map((r) => (r as Entity).label), from: [...new Set(records.map((r) => access.path(r.space)))].sort(), offers, spaces };
+           subjects: (records as Entity[]).filter((r) => r.id.startsWith("ent_")).map((e) => ({ id: e.id, label: e.label, description: e.description ?? null, aliases: e.aliases ?? [] })),
+           notes: (records as Memory[]).filter((r) => r.id.startsWith("mem_") && r.detail).map((m) => ({ text: m.text, detail: m.detail! })), from: [...new Set(records.map((r) => access.path(r.space)))].sort(), offers, spaces };
 }
 
 /** One way back: what to send to POST /bulk to undo a move. `restore`: rules that were in force before it. */

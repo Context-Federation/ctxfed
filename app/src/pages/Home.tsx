@@ -68,9 +68,9 @@ export function Home({ me, onChange }: { me: Me; onChange?: () => void }) {
           <span className="text-[13px] text-graphite">{focusSpace ? "when a conversation is about this space" : "at the start of every conversation"}</span>
         </div>
         {me.spaces.length > 1 ? (
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2"><label className="flex flex-wrap items-center gap-2 text-sm font-medium">Brief for
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2"><label className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-sm font-medium">Brief for
             <select value={focusSpace} onChange={(e) => { const next = new URLSearchParams(params); if (e.target.value) next.set("focus", `space:${e.target.value}`); else next.delete("focus"); setParams(next, { replace: true }); }}
-              className="min-h-11 rounded-md border border-rule bg-sheet px-3 py-1 font-normal text-ink sm:min-h-9">
+              className="min-h-11 min-w-0 max-w-full truncate rounded-md border border-rule bg-sheet px-3 py-1 font-normal text-ink sm:min-h-9">
               <option value="">Everything</option>{me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}
             </select></label>
             {focusSpace ? <Link to={`/spaces/${focusSpace}`} className="text-sm text-iris underline">Open the overview of {spaceName(focusSpace)}</Link> : null}</div>) : null}

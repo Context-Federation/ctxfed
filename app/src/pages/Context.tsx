@@ -1,5 +1,5 @@
 import { ChevronRight, ListChecks, Plus, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, KINDS, kindName, type EntityItem, type Kind, type Me, type MemoryItem } from "../api";
 import { DockBar, useChanges, useMessages } from "../components/Messages";
@@ -37,7 +37,10 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
     next.delete("add");
     if (next.toString() !== now.toString()) setParams(next, { replace: true });
   }
-  const done = (msg: string) => { setNotice(msg); setEditing(null); load(); onChange(); };
+  // Saving makes a new version: the focus goes to its row, once the list shows it.
+  const saved = useRef("");
+  useLayoutEffect(() => { const row = saved.current && document.getElementById(`m-${saved.current}`); if (row) { saved.current = ""; row.focus({ preventScroll: true }); } }, [data]);
+  const done = (msg: string, id?: string) => { saved.current = id ?? ""; setNotice(msg); setEditing(null); load(); onChange(); };
   const pick = (ids: string[], on: boolean) => setSelected((cur) => { const n = new Set(cur); for (const id of ids) if (on) n.add(id); else n.delete(id); return n; });
   const stopSelecting = () => { setSelecting(false); setSelected(new Set()); };
 
@@ -128,7 +131,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                           <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-graphite"><span className="sm:hidden">{kindName(m.kind)}</span>
                             <span>{spaceName(m.space)}</span>{!m.writable ? <span>read only</span> : null}</span></span>
                       </label>) : (
-                    <button onClick={() => setEditing(m)} className="group grid w-full grid-cols-[1fr_20px] gap-1 px-4 py-4 text-left hover:bg-paper/60 sm:grid-cols-[116px_1fr_20px] sm:gap-4">
+                    <button id={`m-${m.id}`} onClick={() => setEditing(m)} className="group grid w-full grid-cols-[1fr_20px] gap-1 px-4 py-4 text-left hover:bg-paper/60 sm:grid-cols-[116px_1fr_20px] sm:gap-4">
                       <span className="pt-1 col-start-1"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
                       <span>
                         <span className="font-serif text-[17px] leading-snug group-hover:text-iris">{m.text}</span>
@@ -147,7 +150,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
       </div>
 
       {selecting && data ? <DockBar><SelectBar entities={data.entities} ids={[...selected]}
-        all={data.memories.filter((m) => m.writable).map((m) => m.id)} onSelect={(ids) => setSelected(new Set(ids))}
+        all={data.memories.filter((m) => m.writable).map((m) => m.id)} onAll={(ids) => pick(ids, true)} onClear={() => setSelected(new Set())}
         onMove={() => setMoving([...selected])} onDone={(msg) => { setNotice(msg); stopSelecting(); load(); onChange(); }} /></DockBar> : null}
 
       <Editor me={me} item={moving ? null : editing} entities={data?.entities ?? []} defaultAbout={about} onClose={() => setEditing(null)} onDone={done} onMove={(id) => setMoving([id])} />
@@ -157,13 +160,14 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
 }
 
 /** The bar for a selection, above the bottom bar: move them, or file them under a person or project too. */
-function SelectBar({ entities, ids, all, onSelect, onMove, onDone }: { entities: EntityItem[]; ids: string[]; all: string[];
-  onSelect: (ids: string[]) => void; onMove: () => void; onDone: (msg: string) => void }) {
+function SelectBar({ entities, ids, all, onAll, onClear, onMove, onDone }: { entities: EntityItem[]; ids: string[]; all: string[];
+  onAll: (ids: string[]) => void; onClear: () => void; onMove: () => void; onDone: (msg: string) => void }) {
   const { setError } = useMessages();
   const [more, setMore] = useState(false);
   const [tag, setTag] = useState("");
   const [busy, setBusy] = useState(false);
-  const n = ids.length;
+  // A search or filter hides what was ticked before, and it still counts: say so.
+  const n = ids.length, unseen = ids.filter((id) => !all.includes(id)).length;
   const file = async () => {
     const e = entities.find((x) => x.id === tag);
     if (!e || !n) return;
@@ -187,9 +191,10 @@ function SelectBar({ entities, ids, all, onSelect, onMove, onDone }: { entities:
           </form>
         </div>) : null}
       <div className="flex items-center gap-2">
-        <p className="mr-auto text-sm font-medium" aria-live="polite">{n ? `${n} selected` : "Tick what you want"}</p>
-        {n < all.length ? <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={() => onSelect(all)}>All {all.length}</Button>
-          : <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={() => onSelect([])}>Clear</Button>}
+        <p className="mr-auto text-sm font-medium" aria-live="polite">{n ? `${n} selected` : "Tick what you want"}
+          {unseen ? <span className="block text-[13px] font-normal text-graphite">{unseen} not shown here</span> : null}</p>
+        {n - unseen < all.length ? <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={() => onAll(all)}>All {all.length}</Button>
+          : <Button variant="plain" className="min-w-11 px-2 text-iris" onClick={onClear}>Clear</Button>}
         <Button aria-expanded={more} aria-controls="select-more" onClick={() => setMore(!more)}>More</Button>
         <Button variant="primary" disabled={!n} onClick={onMove}>Move</Button>
       </div>
@@ -197,7 +202,7 @@ function SelectBar({ entities, ids, all, onSelect, onMove, onDone }: { entities:
   );
 }
 
-function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; onClose: () => void; onDone: (msg: string) => void; onMove: (id: string) => void }) {
+function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: { me: Me; item: MemoryItem | "new" | null; entities: EntityItem[]; defaultAbout: string; onClose: () => void; onDone: (msg: string, id?: string) => void; onMove: (id: string) => void }) {
   const isNew = item === "new";
   const m = isNew ? null : item;
   const [text, setText] = useState("");
@@ -222,7 +227,7 @@ function Editor({ me, item, entities, defaultAbout, onClose, onDone, onMove }: {
 
   const run = async <T,>(f: () => Promise<T>, msg: string | ((r: T) => string)) => {
     setBusy(true); setError("");
-    try { const r = await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+    try { const r = await f(); if (isNew) { try { localStorage.removeItem(DRAFT); } catch { /* storage off */ } } onDone(typeof msg === "string" ? msg : msg(r), (r as { id?: string }).id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   const save = () => isNew
     ? run(() => api.add({ kind, text, space, ...(aboutIds.length ? { about: aboutIds } : {}) }), (r) => r.state === "proposed" ? `Added. It isn't in force yet: an owner of ${spaceName(space)} confirms rules there first.` : "Added. Your AI tools see it from their next conversation.")

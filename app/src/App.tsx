@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { api, type ApiError, type Me } from "./api";
 import { Layout } from "./components/Layout";
 import { MessagesProvider } from "./components/Messages";
+import { useGivesBack } from "./components/focus";
 import { Button, LoadError } from "./components/ui";
 import { Context } from "./pages/Context";
 import { Home } from "./pages/Home";
@@ -31,12 +32,7 @@ export function App() {
   const refresh = useCallback(() => { api.me().then((m) => { setMe(m); setError(null); }, (e: ApiError) => setError(e)); }, []);
   useEffect(refresh, [refresh]);
   // Only when there is nothing to show yet: losing the connection later never takes the page away.
-  if (error && !me) return (
-    <main role="alert" className="mx-auto max-w-[60ch] px-4 pt-[12vh]">
-      <h1 className="text-[28px] font-semibold tracking-tight">{error.status ? "Something went wrong" : "No connection"}</h1>
-      <p className="mt-2 text-graphite">{error.message}</p>
-      <Button variant="primary" className="mt-6" onClick={refresh}>Try again</Button>
-    </main>);
+  if (error && !me) return <NoStart error={error} retry={refresh} />;
   if (!me) return <div aria-busy className="p-8 text-graphite">Loading…</div>;
   return (
     <BrowserRouter basename="/app">
@@ -67,6 +63,16 @@ export function App() {
       </Layout></MessagesProvider>
     </BrowserRouter>
   );
+}
+
+function NoStart({ error, retry }: { error: ApiError; retry: () => void }) {
+  const box = useGivesBack<HTMLElement>();
+  return (
+    <main ref={box} role="alert" className="mx-auto max-w-[60ch] px-4 pt-[12vh]">
+      <h1 className="text-[28px] font-semibold tracking-tight">{error.status ? "Something went wrong" : "No connection"}</h1>
+      <p className="mt-2 text-graphite">{error.message}</p>
+      <Button variant="primary" className="mt-6" onClick={retry}>Try again</Button>
+    </main>);
 }
 
 function NotFound() {

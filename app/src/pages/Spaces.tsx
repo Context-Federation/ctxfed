@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Building2 } from "lucide-react";
 import { api, type SpaceHealth, type SpaceInfo } from "../api";
 import { Button, Confirm, inputCls, LoadError, Section, spaceName, TypedConfirm } from "../components/ui";
@@ -18,6 +18,13 @@ export function Spaces({ onChange }: { onChange: () => void }) {
     api.get<{ spaces: SpaceHealth[]; stale_days: number }>("/spaces/health").then((h) => setHealth(new Map(h.spaces.map((x) => [x.path, x]))), () => setHealth("error")),
   ]);
   useEffect(() => { void load(); }, []);
+  // A link to a part of the page lands on it once the list above it is there; one to the form is for filling it in.
+  const { hash } = useLocation(), loaded = !!data;
+  useEffect(() => {
+    if (!loaded || !hash) return;
+    document.getElementById(hash.slice(1))?.scrollIntoView();
+    if (hash === "#new") document.getElementById("sp-name")?.focus({ preventScroll: true });
+  }, [loaded, hash]);
   const shared = data?.spaces.filter((s) => !s.personal) ?? [];
   const act = async (f: () => Promise<{ message?: string }>) => {
     setError(""); setNotice("");

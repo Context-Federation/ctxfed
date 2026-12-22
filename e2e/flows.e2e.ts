@@ -113,7 +113,7 @@ test.describe("bulk and space focus", () => {
     await app.reload();
     await expect(app.getByText("1 rule and 2 moves are waiting for you.")).toBeVisible();
     await nav(app, "Review");
-    await expect(app.getByText("Move 2 items from your own space to novapay")).toBeVisible();
+    await expect(app.getByText("Move 2 memories to novapay")).toBeVisible();
     await app.getByRole("checkbox", { name: "Vegetarian; doesn't eat fish either." }).uncheck();
     await app.getByRole("button", { name: "Move 1" }).click();
     await expect(app.getByText("Moved 1. Kept 1 where it was.")).toBeVisible();

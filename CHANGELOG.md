@@ -32,6 +32,9 @@ All notable changes to this project are listed here. The format follows
 - `helpful` counts once per memory, person and day. A bulk move leaves skills alone.
 - Whoever owns a space can always delete, merge or move the things in it, also when a rule of another space is limited
   to them. Rules they don't own aren't ended or changed with it; one left without anything it applies to ends.
+- Confirming a rule in Review never carries out a move of it that an AI tool also asked for: that waits for its own answer.
+- The Context page and Timeline name who wrote something in a shared space, instead of "you" for everything added in the
+  web app.
 - An owner who saves or rewords a rule that waits to replace another ends the one it replaces, as confirming it does.
 
 ### Added

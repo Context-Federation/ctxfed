@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, kindName, type Duplicate, type MemoryDuplicate, type MoveItem, type ReviewItem, type SkillWaiting, type SourceChangedItem } from "../api";
 import { WARNING_TEXT } from "./Skills";
 import { Link } from "react-router-dom";
-import { Button, Confirm, inputCls, KindMark, LoadError, plural, spaceName } from "../components/ui";
+import { Button, Confirm, inputCls, KindMark, list, LoadError, plural, spaceName } from "../components/ui";
 import { useMessages } from "../components/Messages";
 
 export function Review({ onChange }: { onChange: () => void }) {
@@ -35,7 +35,7 @@ export function Review({ onChange }: { onChange: () => void }) {
   return (
     <div>
       <h1 className="text-[28px] font-semibold tracking-tight">Review</h1>
-      <p className="mt-1 max-w-[60ch] text-graphite">Things that need your decision: rules your AI tools want to follow, and entries that look like duplicates.</p>
+      <p className="mt-1 max-w-[60ch] text-graphite">Things that need your decision.</p>
       {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
       {empty ? <div className="mt-8 border-y border-rule py-10 text-center"><p className="font-medium">Nothing waiting.</p><p className="mt-1 text-sm text-graphite">New rules from your AI tools, and likely duplicates, will show up here. You can also write rules yourself.</p>
         <Link to="/context?add=1" className="mt-4 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">Write a rule</Link></div> : null}
@@ -141,23 +141,24 @@ function MergeRow({ d, act }: { d: Duplicate; act: (f: () => Promise<unknown>, m
 function MoveGroup({ id, moves, decide }: { id: string; moves: MoveItem[];
   decide: (id: string, action: "confirm" | "reject", msg: string, except?: string[]) => Promise<void> }) {
   const [keep, setKeep] = useState<Set<string>>(new Set(moves.map((m) => m.id)));
+  const one = moves.length === 1, them = one ? "it" : "them", what = moves.every((m) => m.record.startsWith("mem_")) ? plural(moves.length, "memory", "memories") : plural(moves.length, "thing");
   const left = moves.filter((m) => !keep.has(m.id)).map((m) => m.id);
   // The items can come from several spaces, so say what holds for any of them.
-  const effect = moveEffect({ ...(moves.find((m) => m.takes) ?? moves[0]), widens: moves.some((m) => m.widens !== false), then_owner: moves.some((m) => m.then_owner) }, "them");
-  const froms = [...new Set(moves.map((m) => m.from))];
+  const effect = moveEffect({ ...(moves.find((m) => m.takes) ?? moves[0]), widens: moves.some((m) => m.widens !== false), then_owner: moves.some((m) => m.then_owner) }, them);
+  const froms = [...new Set(moves.map((m) => m.from))].filter((f) => f !== "~");
   return (
     <div className="mt-3 rounded-md border border-rule bg-sheet px-5 py-5">
-      <p className="font-medium">Move {plural(moves.length, "item")} from {froms.map(place).join(", ")} to {place(moves[0].to)}</p>
-      <p className="mt-1 text-[13px] text-graphite">Asked for together. {effect} Untick any that should stay where they are.</p>
-      <ul className="mt-3 space-y-1">{moves.map((m) => (
+      <p className="font-medium">Move {what}{froms.length ? ` from ${list(froms.map(place))}` : ""} to {place(moves[0].to)}</p>
+      <p className="mt-1 text-[13px] text-graphite">{effect}{one ? "" : " Untick any that should stay where they are."}</p>
+      {one ? <p className="mt-3 font-serif text-[16px] leading-snug">{moves[0].label}</p> : <ul className="mt-3 space-y-1">{moves.map((m) => (
         <li key={m.id}><label className="flex min-h-11 cursor-pointer items-start gap-3 py-1 sm:min-h-0">
           <input type="checkbox" checked={keep.has(m.id)} className="mt-1 h-5 w-5 shrink-0 accent-[var(--color-iris)]"
             onChange={() => setKeep((k) => { const n = new Set(k); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })} />
-          <span className="font-serif text-[16px] leading-snug">{m.label}</span></label></li>))}</ul>
+          <span className="font-serif text-[16px] leading-snug">{m.label}</span></label></li>))}</ul>}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button variant="primary" disabled={!keep.size} onClick={() => decide(id, "confirm", `Moved ${keep.size}.${left.length ? ` Kept ${left.length} where ${left.length === 1 ? "it was" : "they were"}.` : ""}`, left)}>
-          Move {keep.size === moves.length ? (moves.length === 1 ? "it" : `all ${moves.length}`) : keep.size}</Button>
-        <Button onClick={() => decide(id, "reject", "Kept them where they were.")}>Keep them where they are</Button>
+        <Button variant="primary" disabled={!keep.size} onClick={() => decide(id, "confirm", one ? "Moved." : `Moved ${keep.size}.${left.length ? ` Kept ${left.length} where ${left.length === 1 ? "it was" : "they were"}.` : ""}`, left)}>
+          Move {one ? "it" : keep.size === moves.length ? `all ${moves.length}` : keep.size}</Button>
+        <Button onClick={() => decide(id, "reject", `Kept ${them} where ${one ? "it was" : "they were"}.`)}>Keep {them} here</Button>
       </div>
     </div>
   );

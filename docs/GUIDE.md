@@ -99,17 +99,20 @@ overview) and `GET /api/v1/spaces/<path>/move-suggestions` (owners). Paths with 
 ### Moving things to another space
 
 **Move** is in the edit panel (Where), in Context's Select (tick things, or a whole person or project at its heading) and
-on a space's page. Before anything moves, the sheet says who will see it there, invited people included, which rules
-an owner still has to accept, which of your AI tools stop seeing it, and what can't move and why. Who or what a memory
-is about comes along unless you untick it; what else you saved about a project is offered. One tap moves
-it, and the message has **Undo**. Undo puts things back, within the same rules: it can't make anyone forget what they
+on a space's page. Choose where to, or name a new shared space right there. Above the button the sheet says who will see
+it, by name, invited people included; who stops seeing it; which rules an owner still has to accept (one they turn down is
+deleted); which of your AI tools stop seeing it; and what stays and why. **Read everything that moves** shows the longer
+notes, details and sources saved with it. A project a memory is about comes along unless you untick it; people,
+organisations and what else you saved about a project are only offered. One tap moves
+it, and the message has **Undo**. If the connection drops, the message keeps **Try again**. Undo puts things back, within the same rules: it can't make anyone forget what they
 have read. A rule moved in by someone who isn't an owner waits for an owner, as before. A move an AI tool asks for
-still waits in Review when more people would see it: no tool can confirm one.
+still waits in Review when more people would see it: no tool can confirm one. When you move a thing by hand, such a request
+of your own tools for it is dropped, so it can't take the thing somewhere else later.
 
 JSON API: `POST /api/v1/move/preview` with `{ "ids": […], "offer": true }` answers what each space would mean, with a
 `seen` value per space; `POST /api/v1/bulk` with `{ "ids": […], "move_to": "novapay", "confirm": true, "seen": "…" }`
 moves them and says how to undo it. When who would see them, or the things themselves, changed since the preview, it
-answers 409 with `changed: true` and moves nothing: preview again. `confirm` works only for a person signed in to the
+answers 409 with `changed: true` and a `reason` (`changed`, `already`, `gone`, `accepted`, `refused`) and moves nothing. `confirm` works only for a person signed in to the
 web app.
 
 ### Who may change what in a shared space

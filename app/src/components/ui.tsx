@@ -4,6 +4,7 @@ import * as Tooltip from "@radix-ui/react-tooltip";
 import { Check, Copy, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { giveBack, useGivesBack } from "./focus";
 
 type Variant = "primary" | "quiet" | "danger" | "plain";
 const variants: Record<Variant, string> = {
@@ -16,13 +17,17 @@ export function Button({ variant = "quiet", className = "", ...p }: ButtonHTMLAt
   return <button {...p} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium sm:min-h-9 disabled:opacity-50 ${variants[variant]} ${className}`} />;
 }
 
-/** A panel from the right (bottom on phones) for editing one thing without leaving the list. `footer` stays in view. */
+/** A panel from the right (bottom on phones) for editing one thing without leaving the list. `footer` stays in view; when it
+ *  is very long it scrolls itself, so its button always comes after everything it says. Closing gives the focus back. */
 export function Sheet({ open, onOpenChange, title, description, footer, children }: { open: boolean; onOpenChange: (v: boolean) => void; title: string; description?: string; footer?: ReactNode; children: ReactNode }) {
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-ink/25" />
-        <Dialog.Content onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus(); }} tabIndex={-1}
+        <Dialog.Content tabIndex={-1} onCloseAutoFocus={(e) => { e.preventDefault(); giveBack(opener.current); }}
+            onOpenAutoFocus={(e) => { const a = document.activeElement; if (a instanceof HTMLElement && a !== document.body && !a.closest("[role=dialog]")) opener.current = a;
+              e.preventDefault(); (e.currentTarget as HTMLElement | null)?.focus(); }}
             className="fixed z-50 bg-sheet shadow-xl outline-none flex flex-col
             inset-x-0 bottom-0 max-h-[88dvh] rounded-t-2xl pb-[env(safe-area-inset-bottom)]
             sm:inset-y-0 sm:right-0 sm:left-auto sm:bottom-auto sm:h-full sm:max-h-none sm:w-[440px] sm:rounded-none sm:border-l sm:border-rule">
@@ -34,7 +39,7 @@ export function Sheet({ open, onOpenChange, title, description, footer, children
             <Dialog.Close title="Close (Esc)" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-graphite hover:text-ink" aria-label="Close"><X size={18} /></Dialog.Close>
           </div>
           <div className="overflow-y-auto px-6 pb-6">{children}</div>
-          {footer ? <div className="border-t border-rule px-6 py-4 sm:mt-auto">{footer}</div> : null}
+          {footer ? <div className="max-h-[62dvh] shrink-0 overflow-y-auto border-t border-rule px-6 py-4 sm:mt-auto">{footer}</div> : null}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -72,8 +77,9 @@ export function Notice({ children, tone = "info" }: { children: ReactNode; tone?
 
 /** Something couldn't be loaded: what happened, and Try again where the content would have been. */
 export function LoadError({ message, retry, children }: { message: string; retry: () => void; children?: ReactNode }) {
+  const box = useGivesBack<HTMLDivElement>();
   return (
-    <div role="alert" className="rounded-md border border-rule bg-sheet px-4 py-4 text-sm">
+    <div ref={box} role="alert" className="rounded-md border border-rule bg-sheet px-4 py-4 text-sm">
       <p>{message}{children}</p>
       <Button className="mt-3" onClick={retry}>Try again</Button>
     </div>

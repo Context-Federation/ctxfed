@@ -1,6 +1,7 @@
 // Every page, on every device: accessibility (axe), layout rules from the mobile audit, and visual snapshots.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, PAGES, test } from "./fixtures";
+import { createSharedSpace } from "../dist/hosted/accounts.js";
 
 const isPhone = (name: string) => name === "phone" || name === "android";
 
@@ -50,3 +51,14 @@ for (const p of PAGES) {
     });
   });
 }
+
+test("a long space name doesn't make any page wider than the screen", async ({ app, world }) => {
+  const long = "engineering-platform-and-infrastructure";
+  createSharedSpace(world.cf, { path: long, owner: "sarah" }); createSharedSpace(world.cf, { path: `${long}/${long}`, owner: "sarah" });
+  for (const p of [...PAGES, { name: "its own page", path: `/app/spaces/${long}/${long}` }]) {
+    await app.goto(`${world.base}${p.path}`);
+    await app.locator("main h1").first().waitFor();
+    await app.waitForLoadState("networkidle");
+    expect([p.name, await app.evaluate(() => Math.max(0, document.scrollingElement!.scrollWidth - window.innerWidth))]).toEqual([p.name, 0]);
+  }
+});

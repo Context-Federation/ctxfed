@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
 import { createHookKey, listHookKeys } from "../src/hosted/hookkeys.js";
-import { Past } from "../src/hosted/back.js";
+import { endSeveral, Past } from "../src/hosted/back.js";
 import { pendingFor } from "../src/hosted/review.js";
 import { lookAtMove, moveOutcomes } from "../src/hosted/moving.js";
 import { createHostedApp } from "../src/hosted/server.js";
@@ -104,6 +104,11 @@ const ROWS: Row[] = [
   { method: "GET", route: "/memories/:id/history", min: "reader", make: fact },
   { method: "POST", route: "/items/:id/end", min: "editor", make: fact },
   { method: "DELETE", route: "/items/:id", min: "editor", make: fact },
+  { method: "POST", route: "/items/end", min: "editor", make: fact, body: (id) => ({ ids: [id] }), soft: true },
+  { method: "POST", route: "/items/end", what: "a confirmed rule", min: "owner", make: confirmedRule, body: (id) => ({ ids: [id] }), soft: true },
+  // Only what the person ended here themselves: for everybody else there is nothing to put back.
+  { method: "POST", route: "/items/back", what: "what the owner ended", min: "owner", make: async (w) => { const id = await fact(w); endSeveral(cf, "sarah", [id]); return id; }, body: (id) => ({ ids: [id] }), soft: true },
+  { method: "DELETE", route: "/review/answers/:id", min: "any", make: fact },
   // Bringing back what ended (§8.1): for those who may write there; what a rule needs besides is in back.test.ts.
   { method: "POST", route: "/memories/:id/reopen", min: "editor", make: async (w) => over(await fact(w)), body: (id, w) => ({ seen: shownBack(w === "team" ? "rob" : "sarah", id) }) },
   { method: "POST", route: "/memories/:id/reopen", what: "an ended rule, which waits for an owner then", min: "editor", make: async (w) => over(await confirmedRule(w)), body: (id, w) => ({ seen: shownBack(w === "team" ? "rob" : "sarah", id) }) },
@@ -137,6 +142,7 @@ const ROWS: Row[] = [
   { method: "GET", route: "/spaces/:path/overview", min: "reader", url: at("/overview"), where: spaces },
   { method: "GET", route: "/spaces/:path/move-suggestions", min: "owner", url: at("/move-suggestions"), where: spaces },
   { method: "PATCH", route: "/spaces/:path", min: "owner", url: at(""), body: () => ({ description: `Described ${++n}` }), where: spaces },
+  { method: "PATCH", route: "/spaces/:path", what: "its name", min: "owner", url: at(""), body: () => ({ name: `Nova ${++n}` }), where: spaces },
   { method: "DELETE", route: "/spaces/:path", min: "owner", url: (_i, w) => `/spaces/${enc(PATH[w])}?confirm=${enc(PATH[w])}`, where: spaces, skipAllowed: "would remove the world; see api.test.ts" },
   { method: "POST", route: "/spaces/:path/invites", min: "owner", url: at("/invites"), body: () => ({ email: `p${++n}@example.com`, role: "reader" }), where: spaces },
   { method: "DELETE", route: "/spaces/:path/invites/:email", min: "owner", url: at("/invites/x%40example.com"), where: spaces },

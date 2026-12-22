@@ -11,7 +11,7 @@ import { cleanName } from "../src/hosted/oauth.js";
 import { createHostedApp } from "../src/hosted/server.js";
 
 const PW = "correct horse battery staple", REDIRECT = "http://127.0.0.1:9/callback";
-let cf: CF, hosted: ReturnType<typeof createHostedApp>, base = "", close = () => {}, clientId = "", refuse: string | undefined;
+let cf: CF, hosted: ReturnType<typeof createHostedApp>, base = "", close = () => {}, clientId = "", refuse: string | { message: string; links: { href: string; label: string }[] } | undefined;
 const cookies: Record<string, string> = {}, csrf: Record<string, string> = {};
 const jar = (r: Response) => r.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
 const form = (o: Record<string, string | string[]>, cookie = "", headers: Record<string, string> = {}) => {
@@ -380,5 +380,10 @@ describe("the Allow page", () => {
     refuse = "Your plan allows 2 tools.";
     const plan = await send(["novapay"], "novapay"); refuse = undefined;
     expect(plan).toContain("Your plan allows 2 tools."); expect(plan).toMatch(/value="novapay" checked/);
+    // With somewhere to go: those links, and no Allow that can't work.
+    refuse = { message: "You use 2 of 2 AI tools.", links: [{ href: "/app/connections", label: "See your AI tools" }] };
+    const full = await send(["novapay"], "novapay"), list = (await api("sarah", "GET", "/connections")).body.no_more; refuse = undefined;
+    expect(full).toContain("You use 2 of 2 AI tools."); expect(full).toContain('href="/app/connections"'); expect(full).not.toContain('value="allow"');
+    expect(list).toBe("You use 2 of 2 AI tools.");
   });
 });

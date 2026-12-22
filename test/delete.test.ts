@@ -65,6 +65,11 @@ describe("deleting an account", () => {
     const del = (confirm: string) => fetch(`${base}/api/v1/account/delete`, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf, cookie },
       body: JSON.stringify({ confirm }) });
 
+    // What goes, and isn't in the download.
+    const uploads = cf.knowledge.uploadSource(cf.store.user("sarah")!.root_space, "sarah");
+    await cf.knowledge.sync(uploads.id, [{ item_id: "a.md", title: "A", mime: "text/markdown", text: "# A\n\nOne.\n" }], { by: "sarah" });
+    await cf.callTool(conn("sarah"), "remember", { memories: [{ kind: "fact", text: "Likes tea." }] });
+    expect(((await (await fetch(`${base}/api/v1/account/deletion`, { headers: { cookie } })).json()) as { lost: unknown }).lost).toEqual({ memories: 1, documents: 1, skills: 0 });
     expect((await del("sara")).status).toBe(400);
     expect(cf.store.user("sarah")).toBeDefined();
     const ok = await del("sarah");

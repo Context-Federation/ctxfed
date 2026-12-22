@@ -39,4 +39,13 @@ describe("timeline", () => {
     for (let next = p1.next; next;) { const p = timeline(cf, "sarah", { limit: 2, before: next }); all.push(...p.events); next = p.next; }
     expect(all.map((e) => `${e.type}${e.record.id}`)).toEqual(t.events.map((e) => `${e.type}${e.record.id}`));
   });
+
+  it("says a connection between two people as a sentence, and what came from an import", async () => {
+    const cf = new CF(); addUser(cf, "sarah", "Sarah");
+    await cf.callTool({ ...conn("sarah"), client: "web-import" }, "remember", { entities: [{ handle: "a", type: "person", label: "Alex Rivera" }, { handle: "k", type: "organization", label: "NovaPay" }],
+      links: [{ from: "me", type: "partner_of", to: "a" }, { from: "a", type: "works_at", to: "k" }] });
+    const links = timeline(cf, "sarah").events.filter((e) => e.record.kind === "link");
+    expect(links.map((e) => e.record.text).sort()).toEqual(["Alex Rivera works at NovaPay", "You are the partner of Alex Rivera"]);
+    expect(JSON.stringify(links)).toContain("what you brought in");
+  });
 });

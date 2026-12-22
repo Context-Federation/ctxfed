@@ -28,6 +28,7 @@ if (results[0].ok) {
     run("types", "npm", ["run", "-s", "typecheck"]),
     run("unit, API, MCP, access matrix", "npx", ["vitest", "run"]),
     run("spec conformance", "npm", ["run", "-s", "conformance"]),
+    run("commands the app shows, from the npm package", "node", ["scripts/app-commands.mjs"]),
     run("known vulnerabilities (production)", "npm", ["audit", "--omit=dev", "--audit-level=high"]),
     ...(quick ? [] : [run("browser: journeys, accessibility, phone layout", "npx", ["playwright", "test", "--trace", "off"], browser)]),
   ]));

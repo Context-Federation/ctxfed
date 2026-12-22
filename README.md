@@ -18,6 +18,8 @@ Code, Codex and friends.
 - 🧩 **Shared skills.** Keep `SKILL.md` skills in a space, review every change as a diff, and sync the confirmed ones
   into Claude Code, Codex, Gemini CLI, Copilot, Cursor and OpenCode with `ctxfed skills sync`. Your own local skills
   are never overwritten, and nothing is ever run.
+- 📚 **A knowledge library.** Runbooks, READMEs, PDFs, and documents from GitHub, Linear or Twenty CRM, per space:
+  searched and cited when needed, never stuffed into the brief.
 - 📦 **No lock-in.** It's an [open spec](https://github.com/Context-Federation/specs) and an open file format.
   Export everything, import it anywhere, including into a server you run in a cupboard.
 
@@ -29,11 +31,12 @@ ctxfed connect claude-code --name "Your name"
 ```
 
 That's it. Claude Code now gets your brief at the start of every session, and remembers what you tell it.
-Everything stays in `~/.context-federation` on your machine. `ctxfed doctor` checks the plumbing.
+Everything stays in `~/.context-federation` on your machine. `ctxfed doctor` checks the plumbing, `ctxfed help` lists
+the everyday commands, and `--help` after any command explains it without running it.
 
 ## Want it in claude.ai, ChatGPT, your phone, with your team?
 
-- **Easy mode:** [contextfederation.dev](https://contextfederation.dev): we run it for you, with a free plan (invite-only while we warm up).
+- **Easy mode:** [contextfederation.dev](https://contextfederation.dev): we run it for you. Open beta, with a free plan.
 - **Hard-ish mode:** [run your own](./docs/SELF-HOSTING.md) with Docker, about 10 minutes and one domain name.
 
 ## Docs
@@ -45,7 +48,7 @@ Everything stays in `~/.context-federation` on your machine. `ctxfed doctor` che
 ## Hacking on it
 
 ```bash
-npm ci && npm test     # ~160 tests, plus the spec's conformance fixtures
+npm ci && npm test     # unit and end-to-end tests, plus the spec's conformance fixtures
 ```
 
 Pull requests welcome. Read [CONTRIBUTING.md](./CONTRIBUTING.md) first; it's short, we promise. Found a security hole?

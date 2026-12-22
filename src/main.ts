@@ -1,121 +1,16 @@
 // ctxfed: the Context Federation command line (local mode). Entry point is cli.ts.
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { helpFor, parseArgs, shortHelp, usageError } from "./help.js";
 import { readStdinJson, sessionStart, userPrompt } from "./hooks.js";
 import { defaultDbPath, openLocal } from "./local.js";
-import { connectClaudeCode, doctor, remoteHook, setName } from "./setup.js";
+import { checkConnect, connectClaudeCode, doctor, remoteHook, setName } from "./setup.js";
 import type { Memory, Role } from "./types.js";
 import { CF } from "./cf.js";
 import { Store } from "./store.js";
 
-const HELP = `ctxfed: curated context in spaces, for every AI tool
-
-Usage:
-  ctxfed connect claude-code [--name "Your name"] [--no-hooks] [--dry-run]
-                                        Add the MCP server and hooks to Claude Code (local store)
-  ctxfed connect claude-code --hosted <https://server>
-                                        Same, for a hosted server; asks for the key from its Claude Code page
-  ctxfed doctor                         Check the setup and show recent usage
-  ctxfed review                         List proposed rules and moves waiting for you
-  ctxfed confirm <id>...                Confirm proposed items (you, a human, at the terminal)
-  ctxfed reject <id>...                 Delete proposed items
-  ctxfed end <id>...                    End items, confirmed rules included (they stay in history)
-  ctxfed brief [--focus <ref>]          Print the context brief (a focus can be a space: --focus space:~/travel)
-  ctxfed search <query>                 Search your context
-  ctxfed dossier <topic> [--budget 4000]
-                                        Everything about one person, project, space ("space:~/travel") or text
-  ctxfed move <id>... --to <space> [--dry-run]
-                                        Move many items at once (moves others would see wait for review)
-  ctxfed tag <id>... --with <entity> [--remove] [--dry-run]
-                                        File memories under another person or project too (or no longer)
-  ctxfed serve [--http]                 Run the MCP server (stdio, or HTTP on 127.0.0.1)
-  ctxfed rules-file [--for claude|codex | --file <path>] [--check]
-                                        Write confirmed rules into an agent instructions file (experimental, OQ-11)
-  ctxfed export [--out file]            Write everything you can read as a .cfcontext.json bundle (spec §11.1)
-  ctxfed import <file> [--dry-run]      Import a bundle (idempotent; rules arrive as proposed)
-  ctxfed hook session-start|prompt      Claude Code hook handlers (read JSON on stdin)
-
-Knowledge library (long documents per space, read by AI tools with search_knowledge and get_document):
-  ctxfed knowledge import <file|folder> --space <path> [--mirror]
-                                        Add Markdown, text, HTML and PDF files (Office files: save as PDF first); only
-                                        changed files are stored again. --mirror: also delete uploads no longer in the folder
-  ctxfed knowledge list [--space <path>]
-  ctxfed knowledge delete <doc_id>
-  ctxfed sources add github <owner/repo> --space <path> [--ref main] [--include "docs/**/*.md,README*"] [--every 360] [--token]
-  ctxfed sources add linear --team ENG [--project <name>] --space <path> [--every 360]
-  ctxfed sources add twenty <https://crm.example.com> --space <path> [--objects company,person,opportunity,note,task]
-                                        Keep a space's documents in step with a repository, Linear or Twenty CRM (read-only).
-                                        --token asks for a read-only token for a private repo; Linear and Twenty
-                                        always ask for an API key. Needs CF_SOURCES_KEY (32 bytes, base64: openssl rand -base64 32)
-  ctxfed sources list [--space <path>]  Sources, their state, last sync and last error
-  ctxfed sources sync <src_id>          Sync now and print the run report
-  ctxfed sources remove <src_id>        Remove a source with its documents and saved credential
-
-Session library (your AI sessions from Claude Code, Codex and Gemini CLI, kept and resumable):
-  ctxfed sessions login --url <server>               Connect this computer; asks for the key from the app (Settings, Chat library)
-  ctxfed sessions sources                            What's on this computer, and what's sent
-  ctxfed sessions enable <tool> [--archives]         Start sending a tool's sessions (--archives: keep the original
-                                                     files too, to resume them on another computer)
-  ctxfed sessions disable <tool>
-  ctxfed sessions exclude <folder>                   Never send sessions started under this folder
-  ctxfed sessions sync [--dry-run] [--tool <tool>]   Send new and changed sessions now (secrets are replaced first)
-  ctxfed sessions watch [--every 10]                 Keep sending, every N minutes
-  ctxfed sessions resume <ses_id> [--run]            Resume in its own tool (restores it here if needed)
-  ctxfed sessions handoff <ses_id>                   Print a handoff to paste into any other AI tool
-
-Shared skills (SKILL.md folders confirmed in your spaces, synced into your AI tools' skill folders):
-  ctxfed skills sync [--target <dir>,…] [--project <repo>] [--prefer <space>] [--dry-run] [--quiet]
-                                        Install and update confirmed skills in ~/.agents/skills and ~/.claude/skills.
-                                        Never touches a folder it didn't write or one you changed; never runs anything
-        --propose-local <name>          Share your local changes to a synced skill as a proposed new version
-        --discard-local <name>          Replace your local changes with the confirmed version
-        --keep-exec <name|space>        Keep executable bits for that skill's scripts (off by default)
-  ctxfed skills push <folder> --space <space> [--note "…"] [--confirm]
-                                        Propose a skill folder (--confirm: confirm it too, as an owner, local store only)
-  ctxfed skills list                    Confirmed skills shared with you
-  ctxfed skills login --url <server>    Use a hosted server (asks for a device key; ctxfed sessions login works too)
-  ctxfed skills review | confirm <name> <version> | reject <name> <version>
-                                        Review proposed versions with their diff (local store)
-
-Hosted / self-hosted mode (OAuth, multiple users, shared spaces):
-  ctxfed hosted serve --base-url <https://host> [--port 8787]
-  ctxfed user add <id> --name "Full name" [--email a@b.com]
-                                         --email: they can sign in with Google/Microsoft/… using that verified email
-  ctxfed user invite <id> --email a@b.com Let an existing user sign in with a provider
-  ctxfed user delete <id>                Delete a user (refused while they solely own a space others use)
-  ctxfed user password <id>              Reads the password from the terminal or stdin
-  ctxfed space create <path> --owner <id> [--restricted] [--description "…"]
-  ctxfed space add-member <path> <id> <reader|editor|owner>
-  ctxfed connections <id>                List a user's connected clients
-  ctxfed revoke <connection-id>
-
-Options:
-  --key -       Read a key from stdin (piped), as when no terminal is attached; CF_KEY works too.
-                A key typed after --key would stay in your shell history.
-  --as <user>   With export/import on a hosted store: whose data (default: the local user)
-  --db <path>   Store location (default: $CF_DB or ~/.context-federation/cf.db)
-
-Hosted sign-in (environment):
-  CF_OIDC_GOOGLE_CLIENT_ID / _CLIENT_SECRET          "Continue with Google"
-  CF_OIDC_MICROSOFT_CLIENT_ID / _CLIENT_SECRET       "Continue with Microsoft"
-  CF_OIDC_<ID>_ISSUER / _CLIENT_ID / _CLIENT_SECRET / _LABEL   any other OpenID Connect provider
-  CF_SIGNUP=off|open|domains:example.com,…           who may create an account by signing in (default off)
-  CF_PASSWORD_LOGIN=0                                hide user + password sign-in`;
-
-function parse(argv: string[]) {
-  const pos: string[] = [];
-  const flags: Record<string, string | true> = {};
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a.startsWith("--")) {
-      const [k, v] = a.slice(2).split("=", 2);
-      if (v !== undefined) flags[k] = v;
-      else if (["db", "focus", "name", "email", "out", "as", "for", "file", "hosted", "key", "base-url", "port", "owner", "description", "url", "label", "every", "tool", "session", "cwd", "budget", "to", "with",
-                   "target", "project", "prefer", "ref", "include", "exclude", "team", "propose-local", "discard-local", "space", "note", "keep-exec"].includes(k) && argv[i + 1] !== undefined) flags[k] = argv[++i];
-      else flags[k] = true;
-    } else pos.push(a);
-  }
-  return { pos, flags };
-}
+/** The version in package.json: what npm installed. */
+const version = () => (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 function hostedCf(db: string) {
   return new CF(new Store(db));
@@ -155,14 +50,27 @@ async function keyFrom(flags: Record<string, string | true>, prefix: string, wha
 }
 
 async function main() {
-  const { pos, flags } = parse(process.argv.slice(2));
+  const { pos, flags } = parseArgs(process.argv.slice(2));
+  const [cmd, ...rest] = pos;
+  if (!cmd && !flags.help) { const wrong = usageError(pos, flags); if (wrong) throw new Error(wrong); }
+  // Help and version come before anything else, so asking never runs a command or opens the store.
+  if (flags.help || cmd === "help" || (!cmd && !flags.version)) {
+    const about = cmd === "help" ? rest : pos;
+    const text = helpFor(about);
+    if (!text) throw new Error(usageError(about, {}) ?? "No help on that. See ctxfed help.");
+    console.log(text);
+    return;
+  }
+  if (cmd === "version" || (!cmd && flags.version)) { console.log(version()); return; }
+  // Hooks run in every session: an option this version doesn't know must not put an error there.
+  if (cmd !== "hook") { const wrong = usageError(pos, flags); if (wrong) throw new Error(wrong); }
   const db = typeof flags.db === "string" ? flags.db : defaultDbPath();
   process.env.CF_DB = db;
-  const [cmd, ...rest] = pos;
 
   switch (cmd) {
     case "connect": {
-      if (rest[0] !== "claude-code") throw new Error("Only `ctxfed connect claude-code` is supported so far.");
+      if (rest[0] !== "claude-code") throw new Error("Only `ctxfed connect claude-code` sets a tool up for you so far. In other AI tools, add an MCP server: the command `ctxfed serve`, or your server's /mcp address.");
+      checkConnect({ hooks: !flags["no-hooks"], hosted: typeof flags.hosted === "string" });   // before asking for a key or changing anything
       if (typeof flags.hosted === "string") {
         const key = await keyFrom(flags, "cfk_", "Claude Code key", "Create one on the server's Claude Code page.");
         const probe = await remoteHook("session-start", {}, { url: flags.hosted, key }, 10_000);
@@ -216,26 +124,37 @@ async function main() {
       return;
     }
     case "confirm": {
+      if (!rest.length) throw new Error("Say which: ctxfed confirm <id>... (ctxfed review lists them)");
       const { cf } = openLocal(db);
-      for (const id of rest) console.log(`${cf.confirm("local", id) ? "✓ confirmed" : "✗ not confirmed (unknown id, not proposed, or not yours)"}  ${id}`);
+      for (const id of rest) {
+        const ok = cf.confirm("local", id);
+        if (!ok) process.exitCode = 1;
+        console.log(`${ok ? "✓ confirmed" : "✗ not confirmed (unknown id, not proposed, or not yours)"}  ${id}`);
+      }
       return;
     }
     case "reject": {
+      if (!rest.length) throw new Error("Say which: ctxfed reject <id>... (ctxfed review lists them)");
       const { cf, connection } = openLocal(db);
       for (const id of rest) {
         if (id.startsWith("rvg_") || id.startsWith("mov_") || cf.store.pendingMoves().some((m) => m.record === id)) {
-          console.log(`${cf.rejectMove("local", id) ? "✓ kept where it was" : "✗ not waiting"}  ${id}`);
+          const ok = cf.rejectMove("local", id);
+          if (!ok) process.exitCode = 1;
+          console.log(`${ok ? "✓ kept where it was" : "✗ not waiting"}  ${id}`);
           continue;
         }
         const r = await cf.callTool({ ...connection, client: "cli" }, "forget", { ref: id, mode: "delete" });
+        if (r.isError) process.exitCode = 1;
         console.log(`${r.isError ? "✗" : "✓ deleted"}  ${id}`);
       }
       return;
     }
     case "end": {
+      if (!rest.length) throw new Error("Say which: ctxfed end <id>... (ctxfed search shows ids)");
       const { cf, connection } = openLocal(db);
       for (const id of rest) {
         const r = await cf.callTool({ ...connection, client: "cli" }, "forget", { ref: id, mode: "end", reason: "ended in the terminal" });
+        if (r.isError) process.exitCode = 1;
         console.log(`${r.isError ? `✗ ${(r.content as { text?: string }[])[0]?.text ?? ""}` : "✓ ended"}  ${id}`);
       }
       return;
@@ -247,6 +166,7 @@ async function main() {
       return;
     }
     case "search": {
+      if (!rest.length) throw new Error("Search for what? ctxfed search <words>");
       const { cf, connection } = openLocal(db);
       const r = await cf.callTool({ ...connection, client: "cli" }, "search", { query: rest.join(" ") });
       console.log(r.content[0].text);
@@ -275,11 +195,18 @@ async function main() {
       const r = await cf.callTool({ ...connection, client: "cli" }, "remember", { bulk: [item], ...(flags["dry-run"] ? { dry_run: true } : {}) });
       console.log(r.content[0].text);
       for (const w of (r.structuredContent as { warnings?: { message: string }[] }).warnings ?? []) console.log(w.message);
-      if (r.isError || (r.structuredContent as { ok?: boolean }).ok === false) process.exitCode = 1;
+      const did = r.structuredContent as { ok?: boolean; bulk?: { matched: number }[] };
+      if (r.isError || did.ok === false || did.bulk?.[0]?.matched === 0) process.exitCode = 1;
       return;
     }
     case "rules-file": {
-      const { TARGETS, writeRulesFile } = await import("./rulesfile.js");
+      const { rulesBlock, TARGETS, writeRulesFile } = await import("./rulesfile.js");
+      if (flags.for === undefined && flags.file === undefined && !flags.check) {
+        // On its own it only shows the block: writing someone's CLAUDE.md takes saying which file.
+        const { cf, connection } = openLocal(db);
+        console.log(`${rulesBlock(cf, { ...connection, client: "cli" })}\n\nNothing was written. To write this: ctxfed rules-file --for claude   (or --for codex, or --file <path>)`);
+        return;
+      }
       const target = typeof flags.file === "string" ? flags.file : TARGETS[typeof flags.for === "string" ? flags.for : "claude"]?.();
       if (!target) throw new Error(`--for must be one of ${Object.keys(TARGETS).join(", ")} (or use --file <path>)`);
       const { cf, connection } = openLocal(db);
@@ -381,9 +308,13 @@ async function main() {
     }
     case "knowledge": {
       const kc = await import("./knowledge/cli.js");
+      const { spacesForUser } = await import("./hosted/accounts.js");
       const user = typeof flags.as === "string" ? flags.as : (openLocal(db), "local");
       const cf = new CF(new Store(db));
       const sub = rest[0];
+      // The app shows this command for a server's space too, but it only reaches the store on this computer.
+      if (user === "local" && typeof flags.space === "string" && !spacesForUser(cf, user).some((s) => s.path === flags.space))
+        throw new Error(`There's no space "${flags.space}" in the store on this computer, which is what ctxfed knowledge works on. For a space on a hosted server, add the files on its Knowledge page.`);
       if (sub === "import" || sub === "add") {
         if (!rest[1] || typeof flags.space !== "string") throw new Error("Usage: ctxfed knowledge import <file|folder> --space <path> [--mirror]");
         const r = await kc.importPath(cf, user, rest[1], flags.space, { mirror: !!flags.mirror });
@@ -427,13 +358,14 @@ async function main() {
       if (sub === "enable" || sub === "disable") { if (!rest[1]) throw new Error(`Usage: ctxfed sessions ${sub} <${lib.SOURCES.join("|")}>`); lib.setSource(rest[1], sub === "enable", flags.archives ? true : undefined); return; }
       if (sub === "exclude") { if (!rest[1]) throw new Error("Usage: ctxfed sessions exclude <folder>"); lib.exclude(rest[1]); return; }
       if (sub === "sync") { await lib.sync({ dryRun: !!flags["dry-run"], only: typeof flags.tool === "string" ? flags.tool as never : undefined, session: typeof flags.session === "string" ? flags.session : undefined, quiet: !!flags.quiet }); return; }
-      if (sub === "watch") { await lib.watch(Math.max(1, Number(flags.every ?? 10))); return; }
+      if (sub === "watch") { await lib.watch(Math.min(Math.max(1, Number(flags.every ?? 10)), 10_080)); return; }
       if (sub === "resume") { if (!rest[1]) throw new Error("Usage: ctxfed sessions resume <ses_id> [--run]"); await lib.resume(rest[1], { run: !!flags.run, cwd: typeof flags.cwd === "string" ? flags.cwd : undefined }); return; }
       if (sub === "handoff") { if (!rest[1]) throw new Error("Usage: ctxfed sessions handoff <ses_id>"); await lib.printHandoff(rest[1]); return; }
       throw new Error("Unknown sessions command. See ctxfed help.");
     }
     case "skills": {
       const { skillsCommand } = await import("./skills/cli.js");
+      if (!rest.length) rest.push("list");             // on its own it only looks, like the other groups
       if (rest[0] === "login") flags.key = await keyFrom(flags, "cfd_", "device key", "Create one in the app: Settings, Chat library.");
       await skillsCommand(rest, flags, () => openLocal(db));
       return;
@@ -441,14 +373,23 @@ async function main() {
     case "connections":
     case "revoke": {
       const { CFOAuthProvider } = await import("./hosted/oauth.js");
-      const p = new CFOAuthProvider(hostedCf(db), new URL("http://localhost/mcp"));
-      if (cmd === "revoke") { p.revokeConnection(rest[0]); console.log(`✓ Revoked ${rest[0]}`); return; }
-      for (const c of p.listConnections(rest[0])) console.log(`${c.id}  ${c.client_name}  granted: ${c.granted.join(", ")}  saves to: ${c.default_write_space}  since ${c.created_at.slice(0, 10)}`);
+      if (!rest[0]) throw new Error(cmd === "revoke" ? "Say which: ctxfed revoke <connection-id> (ctxfed connections <user> lists them)" : "Whose? ctxfed connections <user>");
+      const cf = hostedCf(db);
+      const p = new CFOAuthProvider(cf, new URL("http://localhost/mcp"));
+      if (cmd === "revoke") {
+        // Someone cutting off a lost laptop must not be told it worked when the id was mistyped.
+        if (!cf.store.db.prepare("SELECT 1 FROM oauth_connections WHERE id = ? AND revoked_at IS NULL").get(rest[0])) throw new Error(`Nothing revoked: no active connection ${rest[0]}. ctxfed connections <user> lists them.`);
+        p.revokeConnection(rest[0]); console.log(`✓ Revoked ${rest[0]}`); return;
+      }
+      if (!cf.store.user(rest[0])) throw new Error(`No user "${rest[0]}"`);
+      const list = p.listConnections(rest[0]);
+      if (!list.length) console.log(`${rest[0]} has no connected AI tools.`);
+      for (const c of list) console.log(`${c.id}  ${c.client_name}  granted: ${c.granted.join(", ")}  saves to: ${c.default_write_space}  since ${c.created_at.slice(0, 10)}`);
       return;
     }
     default:
-      console.log(HELP);
-      process.exitCode = cmd && cmd !== "help" ? 1 : 0;
+      console.log(shortHelp());
+      process.exitCode = 1;
   }
 }
 

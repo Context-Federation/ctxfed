@@ -50,9 +50,16 @@ without invites: `CF_SIGNUP=open` (anyone who can reach the server) or `CF_SIGNU
 ### Connecting AI tools
 
 The app's **Connections** page shows the steps for each tool. The MCP endpoint is `https://<domain>/mcp`
-(OAuth 2.1, discovered automatically). Claude Code: `npx -y ctxfed connect claude-code
---hosted https://<domain>`, then paste the key it asks for (the app shows the command and creates the key; keys are
-never put on the command line, so they stay out of shell history).
+(OAuth 2.1, discovered automatically). Claude Code: the app creates a key and shows these two commands; paste the key
+when it asks (never on the command line, so it stays out of shell history):
+
+```bash
+npm install -g ctxfed
+ctxfed connect claude-code --hosted https://cf.example.com
+```
+
+Install it rather than using `npx`: the hooks run the installed program in every session, and npx keeps its copy in a
+cache that gets cleared (`connect` refuses to run from there).
 
 ## Settings
 

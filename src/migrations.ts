@@ -255,11 +255,11 @@ export function migrate(db: DatabaseSync, namespace: string, migrations: Migrati
   if (!pending.length) return [];
 
   const hasData = (db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT IN ('schema_migrations')").get() as { n: number }).n > 0;
+  let backup = "";
   if (opts.file && opts.file !== ":memory:" && existsSync(opts.file) && hasData) {
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    const backup = `${opts.file}.pre-${namespace}-${pending[0].id}.bak`;
+    backup = `${opts.file}.pre-${namespace}-${pending[0].id}.bak`;
     copyFileSync(opts.file, backup);
-    opts.log?.(`database backup before ${namespace} migration ${pending[0].id}: ${backup}`);
     // Keep the newest few.
     const dir = dirname(opts.file), base = basename(opts.file);
     const olds = readdirSync(dir).filter((f) => f.startsWith(`${base}.pre-${namespace}-`) && f.endsWith(".bak"))
@@ -275,11 +275,13 @@ export function migrate(db: DatabaseSync, namespace: string, migrations: Migrati
       db.prepare("INSERT INTO schema_migrations (namespace, id, name, applied_at) VALUES (?, ?, ?, ?)").run(namespace, m.id, m.name, new Date().toISOString());
       db.exec("COMMIT");
       applied.push(m.id);
-      opts.log?.(`applied ${namespace} migration ${m.id}: ${m.name}`);
     } catch (e) {
       db.exec("ROLLBACK");
-      throw new Error(`${namespace} migration ${m.id} (${m.name}) failed: ${(e as Error).message}`);
+      throw new Error(`${namespace} migration ${m.id} (${m.name}) failed: ${(e as Error).message}${backup ? `; a copy from before is at ${backup}` : ""}`);
     }
   }
+  // One line for an upgrade, nothing for a new database: its setup is not news to anyone.
+  // (Another namespace's first tables in a database that already has core's are new too.)
+  if (newest || backup) opts.log?.(`Updated the database (${namespace} schema ${newest} to ${applied.at(-1)})${backup ? `; a copy from before is at ${backup}` : ""}`);
   return applied;
 }

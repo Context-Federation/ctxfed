@@ -22,6 +22,8 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run conformance
+      # Installs what npm would publish and runs every command the web app tells people to type.
+      - run: npm run app-commands
 
   web-app:
     runs-on: ubuntu-latest

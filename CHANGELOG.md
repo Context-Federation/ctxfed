@@ -34,15 +34,39 @@ All notable changes to this project are listed here. The format follows
   to them. Rules they don't own aren't ended or changed with it; one left without anything it applies to ends.
 - An owner who saves or rewords a rule that waits to replace another ends the one it replaces, as confirming it does.
 
+### Added
+- Owners can enter a new token or API key for a source on the Knowledge page: when it expired, or when the person who
+  connected the source left. The source's documents stay.
+- `ctxfed --version`, `ctxfed help <command or topic>` and `ctxfed help all`. `ctxfed` on its own shows the everyday
+  commands. Unknown commands and options are named, with the closest one suggested.
+- `npm run app-commands`: runs every command the web app shows with the package npm would publish, in CI and in
+  `npm run regression`.
+- A test that keeps what tool definitions and instructions cost every session within today's size.
+
 ### Changed
 - `remember` answers in words what waits, for whom and where to confirm it, and what a new memory resembles. Errors
   say what to do next, suggest close names, and name the spaces a connection can save to. A brief whose `focus`
   matches nothing says so.
 - An owner's own rule, written in the web app in a space they own, is confirmed by saving it.
+- `ctxfed rules-file` on its own shows the block and writes nothing; `--for claude`, `--for codex` or `--file` writes.
+  `ctxfed skills` on its own lists skills instead of syncing.
+- `ctxfed confirm`, `reject` and `end` exit 1 when an id did nothing or none was given.
+- A new store prints no migration lines; an upgrade prints one, with where the copy from before is.
+- `ctxfed doctor` ends with "All good" or the first thing to fix. "Not checked" and "Needs authentication" are notes
+  with the next step, and hooks whose program is gone are reported.
+- Shorter tool descriptions.
 
-### Added
-- Owners can enter a new token or API key for a source on the Knowledge page: when it expired, or when the person who
-  connected the source left. The source's documents stay.
+### Fixed
+- `--help` and `-h` never run a command. `connect claude-code --help` used to edit Claude Code's settings, and
+  `rules-file --help` wrote `~/.claude/CLAUDE.md`.
+- `ctxfed connect` reads `settings.json` before changing anything or asking for a key, and names the file and line it
+  can't read. It refuses to run through npx, whose temporary folder the hooks would point into.
+- `ctxfed sources add twenty --objects a,b` ignored the list and synced every object. Values with "=" in them, given
+  as `--option=value`, were cut at the second "=".
+- `ctxfed sessions watch --every 10m` retried without any pause; options that take a number now refuse anything else.
+- `ctxfed revoke` said "Revoked" for an id that doesn't exist. Words a command doesn't take are refused:
+  `ctxfed export me.json` printed the whole store instead of writing the file.
+- `ctxfed doctor` told people connected to a server to run a command that would have moved them to a local store.
 
 ## [0.1.1] - 2026-12-17
 

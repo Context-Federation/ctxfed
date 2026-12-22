@@ -31,9 +31,14 @@ describe("Claude Code hooks against a hosted server", () => {
     expect(created.command).not.toContain(key);                                  // pasted when asked, not in shell history
 
     const cfg = { url: base, key };
+    // `ctxfed connect` trying the key is not a session: the app keeps waiting for the real thing.
+    const lastUsed = async () => ((await (await api("/claude-code/keys")).json()) as { keys: { last_used: string | null }[] }).keys[0].last_used;
+    expect(await remoteHook("session-start", {}, cfg)).toContain("Context Federation brief");
+    expect(await lastUsed()).toBeNull();
     const brief = await remoteHook("session-start", { source: "startup" }, cfg);
     expect(brief).toContain("Context Federation brief");
     expect(brief).toContain("Always run tests before pushing.");
+    expect(await lastUsed()).toBeTruthy();
     const prompt = await remoteHook("prompt", { prompt: "Should I write the new backend services in Go or Rust?" }, cfg);
     expect(prompt).toContain("Prefers Go for backend services.");
     expect(await remoteHook("prompt", { prompt: "Remember that I never eat fish" }, cfg)).toContain("Context Federation remember tool");

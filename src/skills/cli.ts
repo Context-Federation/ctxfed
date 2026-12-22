@@ -49,7 +49,7 @@ export async function skillsCommand(rest: string[], flags: Flags, open: () => { 
   const source = (): SkillSource => (hosted ? hostedSource(hosted.url, hosted.key) : (() => { const { cf, connection } = open(); return localSource(cf, connection); })());
 
   if (sub === "login") {
-    if (typeof flags.url !== "string") throw new Error("Usage: ctxfed skills login --url <server> (then paste a device key from the app: Settings, Chat library)");
+    if (typeof flags.url !== "string") throw new Error("Usage: ctxfed skills login --url <server> (then paste a device key from the app: Connections, Claude Code, with \"Keep my chats\" ticked)");
     const key = String(flags.key ?? process.env.CF_KEY ?? "").trim();
     if (!key.startsWith("cfd_")) throw new Error("Set CF_KEY to a device key (it starts with cfd_), or run `ctxfed sessions login --url <server>`, which asks for it.");
     const n = (await hostedSource(flags.url, key).index()).length;

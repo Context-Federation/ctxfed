@@ -76,7 +76,7 @@ async function main() {
         const probe = await remoteHook("session-start", {}, { url: flags.hosted, key }, 10_000);
         const check = await fetch(new URL("/hooks/session-start", flags.hosted), { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: "{}" })
           .then((r) => r.status).catch(() => 0);
-        if (check === 401) throw new Error("The server doesn't accept that key. Create a new one on its Claude Code page.");
+        if (check === 401) throw new Error("The server doesn't accept that key. Make a new one in the app: Connections, Claude Code, Set up this computer.");
         if (check === 0) throw new Error(`Can't reach ${flags.hosted}.`);
         console.log(`✓ Key works${probe ? " (your brief came back)" : ""}`);
         connectClaudeCode({ db, hooks: !flags["no-hooks"], dryRun: !!flags["dry-run"], hosted: { url: flags.hosted, key } });

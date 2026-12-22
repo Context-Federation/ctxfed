@@ -35,6 +35,7 @@ function matchesQuery(q: string, text: string): boolean {
 }
 import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, mergeEntities } from "./merge.js";
 import { clientLabel, pendingFor } from "./review.js";
+import { listHookKeys } from "./hookkeys.js";
 import { Policy } from "../policy.js";
 import { markSourceChecked, sourceChanged } from "../knowledge/freshness.js";
 import type { Sessions, WebSession } from "./sessions.js";
@@ -367,7 +368,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     try {
       const stale = Number(req.query.stale_days);
       res.json(spaceOverview(cf, me(res), String(req.params.path), { staleDays: Number.isFinite(stale) && stale > 0 ? stale : undefined,
-        connections: opts.provider ? (u) => opts.provider!.listConnections(u) : undefined }));
+        connections: opts.provider ? (u) => [...opts.provider!.listConnections(u), ...listHookKeys(cf, u).map((k) => ({ granted: k.spaces }))] : undefined }));
     } catch (e) {
       if (e instanceof CFError) return fail(res, e.code === "not_found" ? 404 : 400, e.message, e.code);
       throw e;

@@ -23,7 +23,7 @@ type Topic = keyof typeof TOPICS;
 const ENTRIES: Entry[] = [
   { path: "connect claude-code", topic: "context", usage: 'connect claude-code [--name "Your name"] [--no-hooks] [--dry-run]\nconnect claude-code --hosted <https://server> [--no-hooks] [--dry-run]',
     flags: "name= no-hooks dry-run hosted= key=",
-    about: "Add the MCP server to Claude Code, and hooks that put your brief in every session.\nWith --hosted: use that server; asks for the key from its Claude Code page.\n--dry-run: show what would change, change nothing." },
+    about: "Add the MCP server to Claude Code, and hooks that put your brief in every session.\nWith --hosted: use that server; asks for the key from the app (Connections, Claude Code).\n--dry-run: show what would change, change nothing." },
   { path: "doctor", topic: "context", usage: "doctor", about: "Check the setup and show recent usage" },
   { path: "brief", topic: "context", usage: "brief [--focus <ref>]", flags: "focus=", about: "Print the brief your AI tools get (a focus can be a space: --focus space:~/travel)" },
   { path: "search", topic: "context", usage: "search <words>", about: "Search your context" },

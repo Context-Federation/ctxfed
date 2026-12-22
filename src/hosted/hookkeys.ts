@@ -17,13 +17,13 @@ export function createHookKey(cf: CF, user: string, label: string, spaces: strin
   return { id, key };
 }
 
-/** The key's owner and the spaces it was given (paths), or undefined for an unknown or revoked key. */
-export function hookKeyGrant(cf: CF, key: string): { user: string; spaces: string[] } | undefined {
+/** The key's owner and the spaces it was given (paths), or undefined for an unknown or revoked key. `used`: a real session asks. */
+export function hookKeyGrant(cf: CF, key: string, used = true): { user: string; spaces: string[] } | undefined {
   if (!key.startsWith("cfk_")) return undefined;
   const row = cf.store.db.prepare("SELECT id, user, spaces, last_used FROM hook_keys WHERE hash = ?").get(sha(key)) as { id: string; user: string; spaces: string; last_used: string | null } | undefined;
   if (!row || !cf.store.user(row.user)) return undefined;
   // To about a minute: hooks call with every message, and one write a minute says as much.
-  if (!row.last_used || clock.now().getTime() - Date.parse(row.last_used) >= 60_000) cf.store.db.prepare("UPDATE hook_keys SET last_used = ? WHERE id = ?").run(nowIso(), row.id);
+  if (used && (!row.last_used || clock.now().getTime() - Date.parse(row.last_used) >= 60_000)) cf.store.db.prepare("UPDATE hook_keys SET last_used = ? WHERE id = ?").run(nowIso(), row.id);
   let spaces: string[] = ["~"];
   try { const v = JSON.parse(row.spaces); if (Array.isArray(v)) spaces = v.filter((x) => typeof x === "string"); } catch { /* keep ~ */ }
   return { user: row.user, spaces };

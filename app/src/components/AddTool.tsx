@@ -76,7 +76,7 @@ export const TOOLS: Tool[] = [
     line: <>Paste this line in Claude so it uses your context in every chat: <b>Settings</b>, <b>Your Claude</b> (or <b>Account</b>), <b>Instructions</b>.</>,
     ask: { title: <>Check it: open a new chat in Claude and ask this. If Claude asks to use Context Federation, allow it.</>, href: "https://claude.ai/new", label: "Open Claude" },
     notes: (url) => [
-      <>Nothing filled in? In Claude: <b>Customize</b>, <b>Connectors</b>, <b>Add</b>, <b>Add custom connector</b>, and paste <span className="select-all [overflow-wrap:anywhere]">{url}</span></>,
+      <>Nothing filled in? In Claude: <b>Customize</b>, <b>Connectors</b>, <b>Add</b>, <b>Add custom connector</b>, and paste this address: <span className="mt-1 block select-all [overflow-wrap:anywhere]">{url}</span><span className="mt-2 block"><CopyButton value={url} label="Copy address" /></span></>,
       <>Claude's free plan allows one custom connector.</>,
       <>On Claude Team or Enterprise an owner adds it first, under Organization settings, Connectors. Then you press Connect.</>] },
   { id: "chatgpt", name: "ChatGPT", about: "Needs ChatGPT Business, Enterprise or Edu, in a browser.",
@@ -91,7 +91,7 @@ export const TOOLS: Tool[] = [
     ask: { title: <>Check it: in a new chat, type <b>@</b>, choose Context Federation and ask this.</>, href: "https://chatgpt.com/", label: "Open ChatGPT" },
     notes: () => [<>On Business, Enterprise and Edu an admin may have to add it first.</>] },
   { id: "claude-code", name: "Claude Code", about: "On your computer. Can also keep your chats.", computer: true, connect: () => [],
-    line: <>Add this line to <code>~/.claude/CLAUDE.md</code>, or set up this computer below: then it isn't needed.</>,
+    line: <>Add this line to <code>~/.claude/CLAUDE.md</code>. A computer set up under Add an AI tool doesn't need it.</>,
     ask: undefined },
   { id: "codex", name: "Codex", about: "On your computer.", computer: true,
     connect: (url) => [
@@ -118,6 +118,14 @@ export const toolFor = (family: Connection["family"]) => TOOLS.find((t) => t.id 
 
 // ---- after Allow: the line, a question, and proof ----------------------------------------------------------------------
 
+/** The line that makes a tool use the context in every chat, and the question that shows it can. Here and on Home. */
+export const TwoSteps = ({ tool, useLine, from = 1, before, primary = true }: { tool: Tool; useLine: string; from?: number; before?: ReactNode; primary?: boolean }) => (
+  <ol className="space-y-5 text-sm">{before}
+    <Step n={from} title={tool.line}><Value>{useLine}</Value><CopyButton value={useLine} label="Copy line" primary={primary} /></Step>
+    <Step n={from + 1} title={tool.ask?.title ?? "Check it: ask this in a new chat."}><Value>{QUESTION}</Value>
+      <span className="flex flex-wrap gap-2"><CopyButton value={QUESTION} label="Copy question" />{tool.ask ? <OpenLink href={tool.ask.href}>{tool.ask.label}</OpenLink> : null}</span></Step>
+  </ol>);
+
 /** What is left once a tool is connected. It ends by itself when the tool has read the context: nothing to tick off. */
 export function Finish({ tool, name, c, useLine, from = 1, before, url }: { tool: Tool; name: string; c?: Connection; useLine: string; from?: number; before?: ReactNode; url: string }) {
   const [late, setLate] = useState(false);
@@ -125,11 +133,7 @@ export function Finish({ tool, name, c, useLine, from = 1, before, url }: { tool
   useEffect(() => { if (!waiting) return; const t = setTimeout(() => setLate(true), WAIT_MS); return () => clearTimeout(t); }, [waiting]);
   if (c?.last_read) return <Works name={name} />;
   return <>
-    <ol className="space-y-5 text-sm">{before}
-      <Step n={from} title={tool.line}><Value>{useLine}</Value><CopyButton value={useLine} label="Copy line" primary={!!c} /></Step>
-      <Step n={from + 1} title={tool.ask?.title ?? "Check it: ask this in a new chat."}><Value>{QUESTION}</Value>
-        <span className="flex flex-wrap gap-2"><CopyButton value={QUESTION} label="Copy question" />{tool.ask ? <OpenLink href={tool.ask.href}>{tool.ask.label}</OpenLink> : null}</span></Step>
-    </ol>
+    <TwoSteps tool={tool} useLine={useLine} from={from} before={before} primary={!!c} />
     <div role="status" className="mt-5 text-sm">{waiting ? <p className="flex items-center gap-3 text-graphite"><Dot />Waiting for {name} to read your context…</p>
       : <p className="flex items-center gap-3 text-graphite"><Dot />Waiting for {name} to connect…</p>}
       {waiting && late ? <p className="mt-2">Still nothing? Start a new chat and ask for Context Federation by name.</p> : null}</div>

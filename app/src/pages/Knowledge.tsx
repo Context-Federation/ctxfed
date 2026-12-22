@@ -1,7 +1,7 @@
 import { ChevronRight, Plus, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError, type KnowledgeChunk, type KnowledgeDoc, type KnowledgeHit, type Me } from "../api";
+import { api, ApiError, type Closed, type KnowledgeChunk, type KnowledgeDoc, type KnowledgeHit, type Me } from "../api";
 import { Button, Confirm, day, inputCls, LoadError, Notice, plural, Sheet, spaceName } from "../components/ui";
 import { ContextTabs } from "../components/Nav";
 import { usePanel } from "../components/panel";
@@ -11,8 +11,14 @@ import { problem, SourcesRow, useSources } from "./KnowledgeSources";
 
 const SOURCE: Record<string, string> = { github: "GitHub", linear: "Linear", twenty: "Twenty" };
 
-interface ListData { documents: KnowledgeDoc[]; results: KnowledgeHit[]; usage: { documents: number; bytes: number }; limits: { max_original_bytes: number }; writable: boolean }
+interface ListData { documents: KnowledgeDoc[]; results: KnowledgeHit[]; usage: { documents: number; bytes: number }; limits: { max_original_bytes: number }; writable: boolean; closed: Closed | null }
 
+/** Why documents are only here to open, and where to do something about it. */
+export function ClosedCard({ c, plans }: { c: Closed; plans: boolean }) {
+  const link = c.details?.link === undefined ? plans ? { to: "/billing#plans", label: "See plans" } : null : c.details.link;
+  return <div className="rounded-md border border-rule bg-sheet px-4 py-3 text-sm"><p>{c.message}</p>
+    {link ? <Link to={link.to} className="mt-1 inline-flex min-h-11 items-center font-medium text-iris underline sm:min-h-8">{link.label}</Link> : null}</div>;
+}
 /** The headings a passage is under, without the document's own title. */
 const within = (r: KnowledgeHit) => r.chunk.heading_path.filter((h, i) => i > 0 || h !== r.document.title);
 /** The place whose documents are on the page: the one in the address, else the first that has some. */
@@ -45,27 +51,28 @@ export function Knowledge({ me, onChange }: { me: Me; onChange: () => void }) {
   const close = () => navigate(`/knowledge?${at}`);
   const add = usePanel("add");
 
+  const closed = data?.closed ?? null, canAdd = !!data?.writable && !closed, plans = me.features.includes("plan");
   const kept = sources ? <SourcesRow data={sources} to={`/knowledge/sources?${at}`} /> : null, broken = !!sources?.sources.some(problem);
   const box = "divide-y divide-rule rounded-md border border-rule bg-sheet", row = "group grid w-full grid-cols-[1fr_20px] gap-2 px-4 py-4 text-left hover:bg-paper/60";
   const arrow = <ChevronRight size={18} aria-hidden className="self-center text-graphite group-hover:text-iris" />;
 
   return (
     <div>
-      <div className="flex min-h-11 items-center justify-between gap-3 sm:min-h-9"><h1 className="text-[28px] font-semibold tracking-tight">Documents</h1>
-        {data?.writable ? <Button variant="primary" onClick={() => add.open("1")}><Plus size={16} aria-hidden />Add documents</Button> : null}</div>
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-3 sm:min-h-9"><h1 className="text-[28px] font-semibold tracking-tight">Documents</h1>
+        {canAdd ? <Button variant="primary" onClick={() => add.open("1")}><Plus size={16} aria-hidden />Add documents</Button> : null}</div>
       <ContextTabs me={me} on="documents" />
 
       <div className="mt-4 flex gap-2">
-        <label className="relative min-w-0 flex-1"><span className="sr-only">Search</span>
+        {closed ? null : <label className="relative min-w-0 flex-1"><span className="sr-only">Search</span>
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-graphite" aria-hidden />
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className={`${inputCls} pl-9`} /></label>
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" className={`${inputCls} pl-9`} /></label>}
         {places ? <label className="max-w-[45%] shrink-0"><span className="sr-only">Space</span><select value={space} onChange={(e) => { setQ(""); setParams({ space: e.target.value }); }} className={`${inputCls} truncate`}>
           {me.spaces.map((s) => <option key={s.path} value={s.path}>{spaceName(s.path)}</option>)}</select></label> : null}
       </div>
-      {data && !data.writable ? <p className="mt-3 text-sm text-graphite">You can read these, not add any.</p> : null}
+      {closed ? <div className="mt-4"><ClosedCard c={closed} plans={plans} /></div> : data && !data.writable ? <p className="mt-3 text-sm text-graphite">You can read these, not add any.</p> : null}
 
       {failed ? <div className="mt-4">{failed.status === 403
-        ? <Notice tone="error">{failed.message}{me.features.includes("plan") ? <> <Link to="/billing#plans" className="font-medium underline">See plans</Link></> : null}</Notice>
+        ? <ClosedCard c={{ message: failed.message }} plans={plans} />
         : <LoadError message={failed.message} retry={load} />}</div> : null}
       {broken ? <div className="mt-4">{kept}</div> : null}
 
@@ -83,13 +90,13 @@ export function Knowledge({ me, onChange }: { me: Me; onChange: () => void }) {
               <span data-dynamic className="mt-0.5 block text-[13px] text-graphite [overflow-wrap:anywhere]">{d.source_kind && d.source_kind !== "upload" ? `${SOURCE[d.source_kind] ?? d.source_kind}, ${d.source_kind === "github" ? d.item_id : day(d.updated_at)}` : d.author ? `${d.author}, ${day(d.updated_at)}` : day(d.updated_at)}</span>
               {d.redactions ? <span className="mt-0.5 block text-[13px] text-danger">{plural(d.redactions, "password or key", "passwords or keys")} taken out</span> : null}
             </span>{arrow}
-          </button></li>))}</ul>{data.usage.documents > data.documents.length ? <p className="mt-3 text-sm text-graphite">These are the newest {data.documents.length} of {data.usage.documents}. Search to find the others.</p> : null}</>
+          </button></li>))}</ul>{data.usage.documents > data.documents.length ? <p className="mt-3 text-sm text-graphite">These are the newest {data.documents.length} of {data.usage.documents}. {closed ? "" : "Search to find the others."}</p> : null}</>
         : <div className="border-y border-rule py-10 text-center"><p className="font-medium">No documents{places ? ` in ${spaceName(space)}` : ""} yet.</p>
-            <p className="mx-auto mt-1 max-w-[46ch] text-sm text-graphite">{data.writable ? "Add runbooks, READMEs or notes. Your AI tools look in them when your memories don't answer a question." : "People who can add things in this space can add them."}</p></div>}
+            <p className="mx-auto mt-1 max-w-[46ch] text-sm text-graphite">{closed ? "Runbooks, READMEs or notes, for your AI tools to look in when your memories don't answer a question." : data.writable ? "Add runbooks, READMEs or notes. Your AI tools look in them when your memories don't answer a question." : "People who can add things in this space can add them."}</p></div>}
       </div> : !failed ? <div aria-busy className="mt-4 h-40 rounded-md bg-sheet" /> : null}
       {broken || !data ? null : <div className="mt-6 empty:hidden">{kept}</div>}
 
-      {data?.writable ? <AddFiles open={!!add.value} space={space} named={places} maxBytes={data.limits.max_original_bytes} onClose={add.close} onAdded={changed} /> : null}
+      {canAdd ? <AddFiles open={!!add.value} space={space} named={places} maxBytes={data.limits.max_original_bytes} onClose={add.close} onAdded={changed} /> : null}
       {openId ? <DocumentSheet id={openId} onClose={close} onDeleted={(m) => { close(); say({ text: m, focus: true }); changed(); }} /> : null}
     </div>
   );

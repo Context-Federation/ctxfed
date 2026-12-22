@@ -66,13 +66,15 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
   router.get("/knowledge", async (req, res) => {
     try {
       const user = me(res);
-      cf.hooks.beforeKnowledge?.({ action: "read", user });
+      cf.hooks.beforeKnowledge?.({ action: "read", user, via: "web" });
       const c = conn(user);
       const access = new Access(cf.store, c);
       const space = typeof req.query.space === "string" && req.query.space ? req.query.space : undefined;
       const s = space ? access.byPath(space) : undefined;
       if (space && (!s || !access.readable.has(s.id))) throw new CFError("not_found", "That space doesn't exist or you can't see it.");
       const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 500) : "";
+      const closed = cf.knowledgeClosed(user, (s ?? access.byPath("~")!).id);
+      if (q && closed) throw new CFError("unsupported", closed.message, closed.details);
       const ctx = cf.ctx(c);
       const spaces = s ? [s.id] : [...access.readable];
       const docs = (q ? [] : k.documents(spaces, { limit: 200 })).map((d) => ({ id: d.id, title: d.title, item_id: d.source.item_id, mime: d.mime,
@@ -80,20 +82,20 @@ export function mountKnowledgeApi(router: Router, cf: CF, me: (res: Response) =>
         author: d.author?.name ?? null, updated_at: d.updated_at, source_kind: d.source.kind, source: d.source.id, url: d.source.url ?? null }));
       const results = q ? (await searchKnowledge(ctx, k, { query: q, ...(space ? { spaces: [space] } : {}), limit: 20, max_tokens: 8000 })).out.results : [];
       res.json({ documents: docs, results, usage: k.usage(spaces), limits: k.limits,
-                 writable: s ? access.writable.has(s.id) : false, total: k.usage(spaces).documents });
+                 writable: s ? access.writable.has(s.id) : false, closed, total: k.usage(spaces).documents });
     } catch (e) { send(res, e); }
   });
 
   router.get("/knowledge/documents/:id", (req, res) => {
     try {
       const user = me(res);
-      cf.hooks.beforeKnowledge?.({ action: "read", user });
+      cf.hooks.beforeKnowledge?.({ action: "read", user, via: "web" });
       const access = new Access(cf.store, conn(user));
       const d = k.document(String(req.params.id));
       if (!d || !access.readable.has(d.space)) throw new CFError("not_found", "That document is gone, or you can't see it.");
       const chunks = k.chunks(d.id).map(({ anchor, heading_path, hash, tokens, text, start }) => ({ anchor, heading_path, hash, tokens, text, ...(pageOf(d, start) ? { page: pageOf(d, start) } : {}) }));
       const role = access.role(user, d.space);
-      const can_draft = cf.serverProposals && (role === "editor" || role === "owner") && k.source(d.source.id)?.propose !== "off";
+      const can_draft = cf.serverProposals && cf.knowledgeReadable(user) && (role === "editor" || role === "owner") && k.source(d.source.id)?.propose !== "off";
       res.json({ document: { ...d, space: access.path(d.space) }, chunks, writable: access.writable.has(d.space), can_draft });
     } catch (e) { send(res, e); }
   });

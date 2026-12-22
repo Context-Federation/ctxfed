@@ -133,7 +133,7 @@ function clientIdentity(txn: PendingAuthorization) {
  * The Allow page: what the tool will see and may do, in plain words. With only a Personal space there is nothing to
  * choose. `again` is a refused answer: the message goes on top and the choices stay as they were.
  */
-export function renderConsent(txn: PendingAuthorization, me: { name: string; email?: string }, spaces: GrantOption[], again?: { error: string; spaces: string[]; saves_to: string }) {
+export function renderConsent(txn: PendingAuthorization, me: { name: string; email?: string }, spaces: GrantOption[], again?: { error: string; spaces: string[]; saves_to: string; refused?: { href: string; label: string }[] }) {
   const e = escapeHtml, tool = e(txn.client_name);
   const picked = new Set(again?.spaces ?? ["~"]), savesTo = again?.saves_to ?? "~";
   const row = (s: GrantOption, more = "") => `<label class="space"><input type="checkbox" name="grant" value="${e(s.path)}" ${picked.has(s.path) ? "checked" : ""}>
@@ -145,6 +145,14 @@ export function renderConsent(txn: PendingAuthorization, me: { name: string; ema
     return `<div class="group">${row(s, `<small>Includes ${e(placeList(inside.map((x) => x.path)))}</small>`)}
     <details${inside.some((x) => picked.has(x.path)) && !picked.has(s.path) ? " open" : ""}><summary>Only some of the spaces inside</summary>${inside.map((x) => row(x)).join("")}</details></div>`;
   };
+  // Refused by the product (a plan's limit): allowing isn't on offer, the ways on are.
+  if (again?.refused) return page("Allow access", `
+<h1>${tool} can't be connected yet</h1>
+<p class="err top" role="alert" tabindex="-1" autofocus>${e(again.error)}</p>
+<p>Then add Context Federation in ${tool} again.</p>
+<form method="post" action="/consent/approve"><input type="hidden" name="txn" value="${e(txn.id)}">
+  <div class="row">${again.refused.map((l) => `<a class="btn" href="${e(l.href)}">${e(l.label)}</a>`).join("")}<button type="submit" name="decision" value="deny">Cancel</button></div>
+</form>`);
   const top = spaces.filter((s) => !s.restricted && !s.comes_with.length), apart = spaces.filter((s) => s.restricted);
   // After an error the places to save are the ticked ones, and the one they chose: ticking its box makes it right.
   const places = spaces.filter((s) => s.writable && (!again || !picked.size || s.path === savesTo || [s.path, ...s.comes_with].some((p) => picked.has(p))));
@@ -169,10 +177,11 @@ ${again ? `<p class="err top" role="alert" tabindex="-1" autofocus>${e(again.err
 <p>Signed in as <b>${e(me.name)}</b>${me.email && me.email !== me.name ? ` (${e(me.email)})` : ""}. <a class="tap" href="/consent/switch?txn=${encodeURIComponent(txn.id)}">Not you? Switch account</a></p>
 ${clientIdentity(txn)}
 <form method="post" action="/consent/approve" data-allow>
+  <button type="submit" disabled hidden></button><!-- the form's first button: Enter on a tickbox answers nothing -->
   <input type="hidden" name="txn" value="${e(txn.id)}"><input type="hidden" name="seen" value="" autocomplete="off">
   ${only ? "" : `<p class="what">It will read what you tick, and save new things you tell it.</p>`}${choices}
   <p class="hint end">You can change this or disconnect it any time in the app, under AI tools.</p>
-  <div class="row"><button type="submit" name="decision" value="deny">Cancel</button><button class="primary" type="submit" name="decision" value="allow">Allow</button></div>
+  <div class="row"><button class="primary" type="submit" name="decision" value="allow">Allow</button><button type="submit" name="decision" value="deny">Cancel</button></div>
 </form><script src="/assets/allow.js?v=1"></script>`);
 }
 

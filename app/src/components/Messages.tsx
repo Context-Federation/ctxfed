@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigationType } from "react-router-dom";
+import { OFFLINE } from "../api";
 import { focusPage } from "./focus";
 
 // One place for what just happened, above the bottom bar, whatever page you are on and however far you scrolled.
@@ -67,8 +68,8 @@ export function Dock() {
     const t = setTimeout(() => { stop(); box.current?.focus({ preventScroll: true }); }, 50), stop = () => { clearTimeout(t); for (const e of ["pointerdown", "keydown"]) document.removeEventListener(e, stop, true); };
     for (const e of ["pointerdown", "keydown"]) document.addEventListener(e, stop, true);
     return stop; }, [message?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  // "Saved." is about the page it was said on. What was said just now, on the way to this page, stays.
-  useEffect(() => { if (message && !message.action && !stays && Date.now() - message.at > 2000) dismiss(); }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Saved." is about the page it was said on. What was said just now, on the way to this page, stays. A page that loads says itself whether there is a connection.
+  useEffect(() => { if (message && !message.action && (!stays || message.text === OFFLINE) && Date.now() - message.at > 2000) dismiss(); }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
   // The page leaves this much room at its end, so nothing is ever stuck behind the message.
   useEffect(() => { const ro = new ResizeObserver(([e]) => document.documentElement.style.setProperty("--dock", `${Math.ceil(e.contentRect.height)}px`)); if (dock.current) ro.observe(dock.current); return () => ro.disconnect(); }, []);
   return (

@@ -44,6 +44,9 @@ import { markSourceChecked, sourceChanged } from "../knowledge/freshness.js";
 import type { Sessions, WebSession } from "./sessions.js";
 import { primaryEmail } from "./signin.js";
 
+/** A line on Home from the product. `once`: the person can put it away; it doesn't come back with the same id. */
+export interface AppNotice { id: string; text: string; link?: { to: string; label: string }; tone?: "info" | "error"; once?: boolean }
+
 export interface ApiOptions extends Partial<SettingsApiOptions> {
   /** Serve the built-in /admin data (self-hosted); off when the product serves its own. */
   coreAdmin?: boolean;
@@ -53,6 +56,8 @@ export interface ApiOptions extends Partial<SettingsApiOptions> {
   linksFor?: (user: string) => { href: string; label: string }[];
   /** This person's plan in a few words, for the row in Settings that leads to it. */
   planFor?: (user: string) => string | undefined;
+  /** What a product has to say on Home before anything else. */
+  noticesFor?: (user: string) => AppNotice[];
   /** Features the app shows when the product provides them, e.g. "plan" for a product that serves /api/v1/plan. */
   features?: string[];
   /** A product's own JSON endpoints, mounted under /api/v1 with the same session and CSRF checks. */
@@ -117,7 +122,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   };
 
   /** Left out when a product can't say it right now: the app opens all the same. */
-  const planLine = (user: string) => { try { return opts.planFor?.(user); } catch (e) { console.error(`The plan line failed: ${(e as Error).message}`); return undefined; } };
+  const said = <T>(what: string, f: () => T) => { try { return f(); } catch (e) { console.error(`The ${what} failed: ${(e as Error).message}`); return undefined; } };
   router.get("/me", (_req, res) => {
     const user = me(res);
     const u = cf.store.user(user)!;
@@ -139,11 +144,13 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
                 setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.last_read_at && !c.untracked).length },
       // Where the Documents tab opens: Personal when it has any, else the first space that does.
       documents_in: documents ? spacesForUser(cf, user).map((s) => s.path).sort((a, b) => Number(b.startsWith("~")) - Number(a.startsWith("~")) || a.localeCompare(b)).find((p) => cf.knowledge.usage([access.byPath(p)!.id]).documents) ?? null : null,
+      documents_closed: cf.knowledgeClosed(user, access.byPath("~")!.id),
       // For the one next step on Home.
       invitations: invitesForUser(cf, user), last_read: lastRead(user),
       tools: (opts.provider?.listConnections(user) ?? []).length + listHookKeys(cf, user).length,
+      brought: cf.store.memories(access.readable).some((m) => m.provenance.actor.user === user && m.provenance.sources.some((s) => s.kind === "import" || s.kind === "bundle")),
       spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, name: s.path.startsWith("~") ? s.name : access.called(access.byPath(s.path)!.id), writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
-      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false, plan: planLine(user),
+      features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false, plan: said("plan line", () => opts.planFor?.(user)), notices: said("notices", () => opts.noticesFor?.(user)) ?? [],
     });
   });
 
@@ -229,6 +236,10 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   });
 
   // What was saved, and whether it is in force or waits for an answer (a rule in a shared space, saved by a non-owner).
+  type Answer = Awaited<ReturnType<typeof tool>>;
+  /** Refused as a whole (a plan's limit, a full disk): says so, in the server's words. */
+  const refused = (res: Response, r: Answer) => { if (!r.isError) return false;
+    const e = (r.structuredContent as { error: { code: string; message: string } }).error; fail(res, e.code === "limit_exceeded" ? 413 : 400, e.message, e.code); return true; };
   const saved = (sc: { created?: { id: string }[]; merged?: { id: string }[] }) => {
     const id = sc.created?.[0]?.id ?? sc.merged?.[0]?.id ?? null;
     return { id, state: id ? (cf.store.get(id) as Memory | undefined)?.state ?? null : null };
@@ -241,6 +252,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (typeof b.space === "string" && b.space) item.space = b.space;
     if (Array.isArray(b.about) && b.about.length) item.about = b.about.filter((x) => typeof x === "string").slice(0, 10);
     const r = await tool(res, "remember", { memories: [item] });
+    if (refused(res, r)) return;
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; merged?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
     res.status(201).json(saved(sc));
@@ -267,6 +279,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (text.trim() === old.text && kind === old.kind && detail === (old.detail ?? "") && JSON.stringify(about) === JSON.stringify(old.about)) { res.json({ id: old.id, unchanged: true }); return; }
     const r = await tool(res, "remember", { memories: [{ kind, text, ...(detail ? { detail } : {}), about: about.length ? about : ["me"], scope: old.scope, space: access.path(old.space),
                                                           ...(old.key ? { key: old.key } : {}), supersedes: old.id }] });
+    if (refused(res, r)) return;
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; merged?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
     const now = saved(sc);
@@ -294,6 +307,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const space = access.path(old.space);
     const r = await tool(res, "remember", { memories: parts.map((p, i) => ({ kind: p.kind, text: p.text, about: i === 0 ? keepHidden(access, old, p.about.length ? p.about : ["me"]) : p.about.length ? p.about : ["me"], scope: old.scope, space,
       ...(old.key && i === 0 ? { key: old.key } : {}), ...(i === 0 ? { supersedes: old.id } : {}) })) });
+    if (refused(res, r)) return;
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
     if (isCurrent(cf.store.get(old.id) as Memory)) await tool(res, "forget", { ref: old.id, mode: "end", reason: "split in the web app" });

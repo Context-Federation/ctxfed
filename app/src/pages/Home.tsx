@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Brief, type BriefLine, type Connection, type ConnectionsData, type EntityItem, type Invitation, type Me, type MemoryItem } from "../api";
-import { CopyButton, Dot, OpenLink, QUESTION, toolFor, Value, WAIT_MS, Works } from "../components/AddTool";
+import { Dot, toolFor, TwoSteps, WAIT_MS, Works } from "../components/AddTool";
 import { Editor } from "../components/Editor";
 import { useUndo } from "../components/Past";
 import { focusPage } from "../components/focus";
@@ -124,7 +124,7 @@ function Lines({ brief, spaces, onOpen }: { brief: Brief; spaces: boolean; onOpe
         <ul className="mt-1 divide-y divide-rule border-y border-rule">{(full ? ls : ls.slice(0, SHOWN)).map(line)}</ul>
         {full ? null : <button type="button" onClick={() => setAll([...all, k])} className="min-h-11 text-sm text-iris underline">Show all {ls.length}</button>}
       </section>); })}
-    {brief.omitted ? <p className="mt-4 text-sm text-graphite">{brief.omitted} more are read when a chat needs them. <Link to="/context" className="text-iris underline">See them in Context</Link></p> : null}
+    {brief.omitted ? <p className="mt-4 text-sm text-graphite">Everything else is read when a chat needs it. <Link to="/context" className="text-iris underline">See them in Context</Link></p> : null}
   </>;
 }
 
@@ -153,15 +153,16 @@ function Start({ onWrite }: { onWrite: () => void }) {
       <h2 id="start-h" className="text-[17px] font-semibold">Start with one of these</h2>
       <Link to="/connections#add" className={`${big} mt-4 w-full bg-iris text-white dark:text-paper sm:w-auto`}>Connect an AI tool</Link>
       <p className="mt-1.5 text-sm text-graphite">Claude, ChatGPT, Claude Code and others.</p>
-      <Link to="/settings/import" className={`${big} mt-5 w-full border border-rule bg-sheet text-center hover:border-graphite sm:w-auto`}>Copy what ChatGPT or Claude already knows</Link>
+      <Link to="/settings/import" className={`${big} mt-5 w-full border border-rule bg-sheet text-center hover:border-graphite sm:w-auto`}>{BRING}</Link>
       <p className="mt-1.5 text-sm text-graphite">One question to paste there, one answer to paste here. Nothing is saved until you have checked it.</p>
       <button type="button" onClick={onWrite} className="-mb-2 mt-3 min-h-11 text-sm text-iris underline">Or write one thing yourself</button>
     </section>);
 }
 
+const BRING = "Copy what ChatGPT or Claude already knows";
 /** The last thing a set-up needs: no tool yet, or one that hasn't read anything. It ends by itself when the tool reads. */
 function SetUp({ me, onChange }: { me: Me; onChange: () => void }) {
-  const [c, setC] = useState<Connection | null>(null);
+  const [c, setC] = useState<(Connection & { line: string }) | null>(null);
   const [works, setWorks] = useState("");
   const [late, setLate] = useState(false);
   const [, again] = useState(0);
@@ -171,7 +172,7 @@ function SetUp({ me, onChange }: { me: Me; onChange: () => void }) {
     const before = d.connections.find((x) => x.id === watch.current);
     if (before?.last_read) { watch.current = ""; setWorks(before.name); setC(null); onChange(); return; }
     const next = d.connections.filter((x) => !x.last_read && !x.untracked && !later(`setup:${x.id}`)).sort((a, b) => b.since.localeCompare(a.since))[0] ?? null;
-    watch.current = next?.id ?? ""; setC(next);
+    watch.current = next?.id ?? ""; setC(next && { ...next, line: d.useLine });
   }, () => undefined), [onChange]);   // eslint-disable-line react-hooks/exhaustive-deps
   const poll = useRef(look); poll.current = look;
   useEffect(() => { if (!need) return; void poll.current(); const t = setInterval(() => { if (document.visibilityState === "visible" && watch.current) void poll.current(); }, 5000); return () => clearInterval(t); }, [need]);
@@ -183,17 +184,18 @@ function SetUp({ me, onChange }: { me: Me; onChange: () => void }) {
   if (!me.tools) return (
     <section aria-labelledby="su-h" className={card}><h2 id="su-h" className="text-[17px] font-semibold">Connect an AI tool</h2>
       <p className="mt-1 text-[15px] text-graphite">Then it knows what you saved here. Claude, ChatGPT, Claude Code and others.</p>
-      <Link to="/connections#add" className={`${big} mt-4 bg-iris text-white dark:text-paper`}>Connect one</Link></section>);
-  if (c) { const tool = toolFor(c.family); return (
+      <Link to="/connections#add" className={`${big} mt-4 bg-iris text-white dark:text-paper`}>Connect one</Link>
+      {me.brought ? null : <div className="mt-3"><Link to="/settings/import" className={`${big} border border-rule bg-sheet text-center hover:border-graphite`}>{BRING}</Link></div>}</section>);
+  if (c) return (
     <section aria-labelledby="su-h" className={card}>
-      <h2 id="su-h" className="text-[17px] font-semibold">Check that {c.name} reads it</h2>
-      <p className="mt-1 text-[15px]">Open a new chat in {c.name} and ask:</p>
-      <div className="mt-2"><Value>{QUESTION}</Value></div>
-      <div className="mt-3 flex flex-wrap gap-2"><CopyButton value={QUESTION} label="Copy question" primary />{tool.ask ? <OpenLink href={tool.ask.href}>{tool.ask.label}</OpenLink> : null}</div>
+      <h2 id="su-h" className="text-[17px] font-semibold">Two steps to make {c.name} use it</h2>
+      <div className="mt-4"><TwoSteps tool={toolFor(c.family)} useLine={c.line} /></div>
       <p role="status" className="mt-4 flex items-center gap-3 text-sm text-graphite"><Dot />{late ? `${c.name} hasn't read your context yet.` : `Waiting for ${c.name} to read your context…`}</p>
       {late ? <p className="flex flex-wrap items-center gap-x-4 text-sm"><Link to="/connections#tools" className="inline-flex min-h-11 items-center text-iris underline">See the steps again</Link>
         <button type="button" onClick={() => hide(`setup:${c.id}`)} className="min-h-11 text-iris underline">Dismiss</button></p> : null}
-    </section>); }
+    </section>);
+  if (me.last_read && !me.brought && !later("bring-in")) return (
+    <Hint onHide={() => hide("bring-in")}><Link to="/settings/import" className="inline-flex min-h-11 items-center text-iris underline">Next: bring in what ChatGPT or Claude already knows</Link></Hint>);
   if (me.tools === 1 && me.last_read && !later("second-tool")) return (
     <Hint onHide={() => hide("second-tool")}><Link to="/connections#add" className="inline-flex min-h-11 items-center text-iris underline">Next: use it in a second AI tool</Link></Hint>);
   return null;

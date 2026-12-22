@@ -1,5 +1,7 @@
 // Talks to core's /api/v1 with the session cookie; changes carry the CSRF token from /me.
 export type Kind = "rule" | "preference" | "fact" | "decision" | "status" | "handoff";
+/** Documents can be opened but not added, searched or read by AI tools: why, in words, with the product's own way on. */
+export interface Closed { message: string; details?: { upgrade_to?: string; /** Where to do something about it; null: nothing to do here. */ link?: { to: string; label: string } | null } }
 export interface Me { user: string; label: string; email: string | null; csrf: string; counts: { memories: number; review: number; duplicates: number; setup?: number; skills?: number;
     waiting?: { rules: number; memories: number; moves: number; skills: number; sources: number };
     /** What waits for an answer, one for each question. */
@@ -7,8 +9,14 @@ export interface Me { user: string; label: string; email: string | null; csrf: s
   invitations?: Invitation[];
   /** The space the Documents tab opens. */
   documents_in?: string | null;
+  /** Why they can't add documents just now (a plan). */
+  documents_closed?: Closed | null;
   /** The newest moment an AI tool read this person's context, and how many are connected. */
   last_read?: { name: string; at: string } | null; tools?: number;
+  /** Whether this person brought something in from another AI, or a file. */
+  brought?: boolean;
+  /** What a product has to say on Home before anything else (HostedOptions.appNoticesFor). */
+  notices?: { id: string; text: string; link?: { to: string; label: string }; tone?: "info" | "error"; /** Can be put away. */ once?: boolean }[];
   spaces: { path: string; name?: string; writable: boolean; description: string; personal: boolean }[]; features: string[]; links: { href: string; label: string }[]; admin: boolean;
   /** The plan in a few words, from a product that has plans ("Team, 3 of 5 seats used"). */
   plan?: string }
@@ -86,7 +94,7 @@ export interface GraphData { nodes: { id: string; label: string; type: string; s
 let csrf = "";
 export class ApiError extends Error { constructor(message: string, readonly status: number, readonly data: unknown = undefined) { super(message); } }
 
-const OFFLINE = "We couldn't reach Context Federation. Check your connection and try again.";
+export const OFFLINE = "We couldn't reach Context Federation. Check your connection and try again.";
 /** fetch, with plain words when the server can't be reached (status 0). */
 const reach = (path: string, init: RequestInit) => fetch(`/api/v1${path}`, { credentials: "same-origin", ...init }).catch(() => { throw new ApiError(OFFLINE, 0); });
 
@@ -207,7 +215,8 @@ export interface Connection { id: string; name: string; site: string; granted: s
 export interface ToolSpace { path: string; /** In words. */ name: string; description: string; writable: boolean; restricted: boolean; comes_with: string[];
   /** Someone else is in it: they see what is saved there, and may have written rules. */
   others: boolean }
-export interface ConnectionsData { mcpUrl: string; useLine: string; spaces: ToolSpace[]; connections: Connection[] }
+/** `no_more`: why this person can't connect another one (a plan's limit), in words for them. */
+export interface ConnectionsData { no_more: string | null; mcpUrl: string; useLine: string; spaces: ToolSpace[]; connections: Connection[] }
 /** A row of the Spaces page (GET /spaces). `people`: the others in it, the first three by name. */
 export interface SpaceInfo { path: string; name: string; description: string; personal: boolean; restricted: boolean; writable: boolean; role: SpaceRole; inherited: boolean;
   people: { count: number; names: string[] }; invited: number; needs_you: number }
@@ -258,7 +267,7 @@ export interface SpaceOverview {
   standing: { id: string; kind: Kind; text: string; about: { id: string; label: string } | null; by: string; updated_at: string; stale: boolean }[];
   things: { id: string; label: string; type: string; memories: number; stale: boolean }[];
   review: { items: { id: string; what: "proposal" | "move" | "skill"; text: string; kind: string; space: string; at: string; from_document: boolean; version?: number }[]; total: number };
-  knowledge: { available: false; message: string; details?: { upgrade_to?: string } } | { available: true; documents: number; updated_at: string | null; writable: boolean;
+  knowledge: { available: false; message: string; details?: { upgrade_to?: string } } | { available: true; closed: Closed | null; documents: number; updated_at: string | null; writable: boolean;
     sources: null | { enabled: boolean; items: OverviewSource[] } };
   skills: { id: string; name: string; confirmed: { version: number; by: string } | null; pending: number[] }[];
   counts: { entities: number; memories: number; records: number };

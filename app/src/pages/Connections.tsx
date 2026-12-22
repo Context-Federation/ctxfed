@@ -1,10 +1,11 @@
 import { Laptop, Plug, Plus } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { api, type Connection, type ConnectionsData, type HookKey, type LibDevice, type Me } from "../api";
-import { AddTool, ChatSpace, type Computer, Finish, isFresh, NOTE_KEEP, renewComputer, type SetUp, setUpComputer, toolFor, TOOLS } from "../components/AddTool";
+import { AddTool, ChatSpace, type Computer, CopyButton, Finish, isFresh, NOTE_KEEP, renewComputer, type SetUp, setUpComputer, toolFor, TOOLS, Value } from "../components/AddTool";
+import { useMessages } from "../components/Messages";
 import { covers, isShared, More, placeList, placeName, saveChoices, SavePlace, SpacePicker, toolTimes } from "../components/SpacePicker";
-import { Button, Confirm, Notice, Section, Sheet } from "../components/ui";
+import { Button, Confirm, LoadError, Notice, Section, Sheet } from "../components/ui";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 /** "just now", "5 minutes ago", "yesterday", "on 3 Nov" */
@@ -29,8 +30,8 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => void }) 
   const [data, setData] = useState<ConnectionsData | null>(null);
   const [keys, setKeys] = useState<HookKey[]>([]);
   const [devices, setDevices] = useState<LibDevice[]>([]);
-  const [error, setError] = useState("");
-  const [gone, setGone] = useState("");
+  const [failed, setFailed] = useState("");
+  const { say, setError } = useMessages();
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState("");
   const [shown, setShown] = useState("");                                                    // the connection whose steps the open row shows
@@ -39,7 +40,7 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => void }) 
   const load = useCallback(() => Promise.all([
     api.get<ConnectionsData>("/connections"), api.get<{ keys: HookKey[] }>("/claude-code/keys"),
     library ? api.get<{ devices: LibDevice[] }>("/devices") : { devices: [] },
-  ]).then(([c, k, d]) => { setData(c); setKeys(k.keys); setDevices(d.devices); setError(""); }, (e: Error) => setError(e.message)), [library]);
+  ]).then(([c, k, d]) => { setData(c); setKeys(k.keys); setDevices(d.devices); setFailed(""); }, (e: Error) => setFailed(e.message)), [library]);
   useEffect(() => { void load(); }, [load]);
 
   // The page notices by itself when a tool connects or reads: often while a set-up is open, once a minute otherwise.
@@ -67,10 +68,8 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => void }) 
   }, [ready, hash]);
   const add = () => { setAdding(true); requestAnimationFrame(() => { const h = document.getElementById("add"); h?.scrollIntoView(); h?.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true }); }); };
 
-  const top = useRef<HTMLDivElement>(null);
   const remove = async (paths: string[]) => {
-    setError(""); setGone("");
-    try { let m = ""; for (const p of paths) m = (await api.del<{ message: string }>(p)).message; if (made && paths.some((p) => p.endsWith(`/${made.id ?? made.device}`))) setMade(null); await load(); setGone(m); onChange(); top.current?.focus(); } catch (e) { setError((e as Error).message); await load(); }
+    try { let m = ""; for (const p of paths) m = (await api.del<{ message: string }>(p)).message; if (made && paths.some((p) => p.endsWith(`/${made.id ?? made.device}`))) setMade(null); await load(); say({ text: m, focus: true }); onChange(); } catch (e) { setError((e as Error).message); await load(); }
   };
   const times = toolTimes(data?.connections ?? []), computers = pair(keys, devices);
   const setTimesOf = toolTimes(computers.map((c) => ({ id: computerId(c), name: computerName(c), since: (c.key ?? c.device!).created_at })), "set up");
@@ -84,11 +83,11 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => void }) 
         <h1 className="text-[28px] font-semibold tracking-tight">AI tools</h1>
         {data && !none && !adding ? <Button variant="primary" onClick={add}><Plus size={16} aria-hidden />Add an AI tool</Button> : null}
       </div>
-      <div ref={top} tabIndex={-1} className="mt-4 outline-none empty:mt-0" aria-live="polite">{gone ? <Notice>{gone}</Notice> : null}</div>
-      {error ? <div className="mt-4"><Notice tone="error">{error.replace(/ and try again\.$/i, ".").replace(/\s*Try again\.$/, "")} <button type="button" onClick={() => load()} className="inline-flex min-h-11 items-center font-medium underline sm:min-h-0">Try again</button></Notice></div> : null}
+      {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
+      {data?.no_more ? <p className="mt-4 text-sm text-graphite">{data.no_more} {me.features.includes("plan") ? <Link to="/billing#plans" className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">See plans</Link> : null}</p> : null}
 
       <Section id="tools" title="Connected">
-        {!data ? (error ? null : <div aria-busy className="h-28 rounded-lg bg-sheet" />) : none
+        {!data ? (failed ? null : <div aria-busy className="h-28 rounded-lg bg-sheet" />) : none
           ? <p className="text-sm text-graphite">None yet. Pick one below. This page tells you when it works.</p>
           : <ul className="space-y-3">
             {data.connections.map((c) => <ToolCard key={c.id} c={c} data={data} when={times.get(c.id)} replaced={data.connections.some((x) => x.name === c.name && x.since > c.since)} steps={c.id !== shown} first={c.id === unread} reload={load} remove={remove} />)}
@@ -113,7 +112,7 @@ const Card = ({ icon, name, label, small, status, children, actions }: { icon: R
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="flex min-w-0 gap-3"><span aria-hidden className="mt-0.5 shrink-0 text-graphite">{icon}</span>
         <div className="min-w-0 space-y-1 text-sm"><h3 className="break-words text-[15px] font-medium">{name}{small ? <span className="ml-2 text-[13px] font-normal text-graphite">{small}</span> : null}</h3>{status}</div></div>
-      <div className="flex shrink-0 gap-2 pl-[30px] sm:pl-0">{actions}</div>
+      <div className="flex flex-wrap gap-2 pl-[30px] sm:shrink-0 sm:pl-0">{actions}</div>
     </div>{children}</li>);
 /** Green when it has read, quiet otherwise. The words say it too. */
 const Seen = ({ ok, children }: { ok: boolean; children: ReactNode }) => (
@@ -142,6 +141,10 @@ function ToolCard({ c, data, when, replaced, steps, first, reload, remove }: { c
         <details open={(first && isFresh(c)) || undefined} className="mt-3 border-t border-rule pt-1">
           <More className="text-sm font-medium">Two steps to make it work</More>
           <div className="pt-2"><Finish tool={toolFor(c.family)} name={c.name} c={c} useLine={data.useLine} url={data.mcpUrl} /></div>
+        </details>) : !never ? (
+        <details className="mt-3 border-t border-rule pt-1">
+          <More className="text-sm font-medium">Use it in every chat</More>
+          <div className="space-y-2 pt-2 text-sm"><p>{toolFor(c.family).line}</p><Value>{data.useLine}</Value><CopyButton value={data.useLine} label="Copy line" /></div>
         </details>) : null}
       {change ? <ChangeSheet name={label} data={data} spaces={c.granted} saves={c.saves_to} onClose={() => setChange(false)}
         save={async (spaces, saves_to) => { await api.patch(path, { spaces, saves_to }); await reload(); setSaid(saved(c.name, c.granted, spaces, data)); }} /> : null}

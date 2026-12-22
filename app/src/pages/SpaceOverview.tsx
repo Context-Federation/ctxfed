@@ -11,6 +11,7 @@ import { useChanges, useMessages } from "../components/Messages";
 import { MoveIn, typeName } from "../components/MoveIn";
 import { MoveSheet } from "../components/MoveSheet";
 import { PeopleSheet } from "../components/PeopleSheet";
+import { planOf } from "../components/plan";
 import { StepRow } from "../components/StepRow";
 import { Button, Confirm, inputCls, KindMark, list, LoadError, plural, TypedConfirm } from "../components/ui";
 import { mainLink, whoIsIn } from "./Spaces";
@@ -112,7 +113,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
   const canLeave = !!self && !self.inherited && (you.role !== "owner" || others.some((m) => m.role === "owner"));
   const gone = async (f: () => Promise<{ message: string }>) => { say(""); try { const r = await f(); setNotice(r.message); onChange(); navigate("/spaces", { replace: true }); } catch (e) { say((e as Error).message); } };
   const rules = d.review.items.length === d.review.total && d.review.items.every((i) => i.kind === "rule");
-  const plan = !k.available && k.details?.upgrade_to ? `${k.details.upgrade_to.charAt(0).toUpperCase()}${k.details.upgrade_to.slice(1)} plan` : "Not included";
+  const closed = k.available ? k.closed : k;
   const slug = space.path.split("/").at(-1)!;
   return (
     <div>
@@ -123,7 +124,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
         <div className="relative ml-auto flex shrink-0 gap-2">
           <ActionMenu label="Add" icon={<Plus size={16} aria-hidden />} items={[
             you.can_write && { label: "A memory", to: `/context?space=${enc(path)}&add=1` },
-            you.can_write && (k.available ? { label: "Documents", to: `/knowledge?space=${enc(path)}&add=1` } : { label: "Documents", note: plan, ...(me.features.includes("plan") ? { to: "/billing" } : { run: () => setNotice(k.message) }) }),
+            you.can_write && { label: "Documents", note: closed ? planOf(closed) : undefined, to: `/knowledge?space=${enc(path)}${closed ? "" : "&add=1"}` },
             you.can_write && (own ? { label: "Move things here", run: () => setPicking(true) } : { label: "Move things here", to: "/context?space=~" })]} />
           <ActionMenu label="More" items={[
             own && { label: space.description ? "Edit description" : "Add a description", run: (b) => { more.current = b; setDescribing(true); } },

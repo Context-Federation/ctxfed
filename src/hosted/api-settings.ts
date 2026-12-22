@@ -21,11 +21,17 @@ import { clientLabel } from "./review.js";
 import type { Sessions, WebSession } from "./sessions.js";
 import { primaryEmail } from "./signin.js";
 
+/** A refusal in words for the person, with links to where they can do something about it. */
+export type Refusal = string | { message: string; links?: { href: string; label: string }[] };
+export type BeforeConnect = (user: string, clientId?: string) => Refusal | undefined | Promise<Refusal | undefined>;
+export const asRefusal = (r: Refusal | undefined) => (typeof r === "string" ? { message: r, links: undefined } : r);
+
 export interface SettingsApiOptions {
   provider: CFOAuthProvider;
   /** The session library, when on: deleting an account deletes its sessions and archives too. */
   library?: import("../library/store.js").Library;
   baseUrl: URL;
+  beforeConnect?: BeforeConnect;
   beforeCreateSpace?: (user: string) => string | undefined | Promise<string | undefined>;
   beforeImport?: (user: string, preview: ImportReport) => string | undefined | Promise<string | undefined>;
   beforeDeleteUser?: (user: string) => string | undefined | Promise<string | undefined>;
@@ -71,9 +77,9 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     if (typeof b.add === "string") return [...now, b.add];
     return Array.isArray(b.spaces) && b.spaces.length && b.spaces.length <= 500 && b.spaces.every((x) => typeof x === "string") ? b.spaces as string[] : undefined;
   };
-  router.get("/connections", (_req, res) => {
+  router.get("/connections", async (_req, res) => {
     const g = grantsFor(cf, me(res));
-    res.json({ mcpUrl, useLine: USE_LINE, spaces: g.options, connections: opts.provider.listConnections(me(res)).map((c) => connectionView(c, g)) });
+    res.json({ no_more: asRefusal(await opts.beforeConnect?.(me(res)))?.message ?? null, mcpUrl, useLine: USE_LINE, spaces: g.options, connections: opts.provider.listConnections(me(res)).map((c) => connectionView(c, g)) });
   });
   // Change what a connected tool can use. Only its signed-in owner, here in the app: a tool has no way to widen its own
   // access, and its token doesn't work on this API. It applies at once to the tokens the tool already has.

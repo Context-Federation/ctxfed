@@ -188,16 +188,16 @@ export function spaceOverview(cf: CF, user: string, path: string) {
 
   // Documents: refused by a product's plan (beforeKnowledge) shows as unavailable, with its message, not an error.
   let knowledge: Record<string, unknown> | undefined;
-  try { cf.hooks.beforeKnowledge?.({ action: "read", user }); }
+  try { cf.hooks.beforeKnowledge?.({ action: "read", user, via: "web" }); }
   catch (e) { knowledge = { available: false, message: e instanceof CFError ? e.message : "Documents aren't available right now.", ...(e instanceof CFError && e.details ? { details: e.details } : {}) }; }
   if (!knowledge) {
-    const usage = cf.knowledge.usage(tree);
+    const usage = cf.knowledge.usage(tree), closed = cf.knowledgeClosed(user, space.id);
     const views: SourceView[] = [];
-    if (role !== "reader" && cf.sources) {
+    if (role !== "reader" && cf.sources && !closed) {
       for (const id of tree) if (access.role(user, id) !== "reader") { try { views.push(...cf.sources.list(user, access.path(id))); } catch { /* not theirs to see */ } }
     }
     const current = (s: (typeof views)[number]) => s.state === "active" && (!("every_minutes" in s.schedule) || (!!s.last_ok_at && now - Date.parse(s.last_ok_at) <= 3 * s.schedule.every_minutes * 60_000));
-    knowledge = { available: true, documents: usage.documents, updated_at: cf.knowledge.documents(tree, { limit: 1 })[0]?.updated_at ?? null, writable: access.writable.has(space.id),
+    knowledge = { available: true, closed, documents: usage.documents, updated_at: cf.knowledge.documents(tree, { limit: 1 })[0]?.updated_at ?? null, writable: access.writable.has(space.id),
       sources: role === "reader" ? null : { enabled: !!cf.sources, items: views.map((s) => ({ id: s.id, name: s.name, space: s.space, state: s.state, running: s.running, current: current(s), last_ok_at: s.last_ok_at ?? null,
         last_run: s.last_run ? { finished_at: s.last_run.finished_at, outcome: s.last_run.outcome, errors: s.last_run.errors.slice(0, 3) } : null })) } };
   }

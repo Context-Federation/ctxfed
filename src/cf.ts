@@ -133,8 +133,9 @@ export interface CFHooks {
   onKnowledgeChanged?(change: KnowledgeChange): void | DraftingAnswer;
 }
 
-/** A knowledge library read or change, offered to CFHooks.beforeKnowledge. */
-export type KnowledgeOp = { action: "read"; user: string } | (KnowledgeWrite & { action: "add" | "update" | "delete" });
+/** A knowledge library read or change, offered to CFHooks.beforeKnowledge. `via: "web"`: a person lists or opens their
+ *  documents in the web app; without it, an AI tool or a search reads them. */
+export type KnowledgeOp = { action: "read"; user: string; via?: "web" } | (KnowledgeWrite & { action: "add" | "update" | "delete" });
 
 export class CF {
   /** Set by the hosted server: the review page's URL, mentioned in the brief when items wait (§9.4). */
@@ -195,6 +196,12 @@ export class CF {
   /** Whether beforeKnowledge lets this person read the knowledge library (always true without the hook). */
   knowledgeReadable(user: string): boolean {
     try { this.hooks.beforeKnowledge?.({ action: "read", user }); return true; } catch { return false; }
+  }
+
+  /** Why this person can't add documents to a space just now (a plan), or null. What is there can still be opened. */
+  knowledgeClosed(user: string, space: string): { message: string; details?: Record<string, unknown> } | null {
+    try { this.hooks.beforeKnowledge?.({ action: "add", user, space, delta_bytes: 0 }); return null; }
+    catch (e) { if (e instanceof CFError) return { message: e.message, ...(e.details ? { details: e.details as Record<string, unknown> } : {}) }; throw e; }
   }
 
   ctx(conn: Connection, elicit?: Elicit): Ctx {

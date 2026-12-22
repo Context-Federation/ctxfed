@@ -45,8 +45,15 @@ const skill = async (w: Where) => {
   return m[0];
 };
 
+const fact = memory("fact"), rule = memory("rule");
+/** In force: confirmed by Sarah, who owns every space here. */
+const confirmedRule = async (w: Where) => { const id = await rule(w); if (!cf.confirm("sarah", id)) throw new Error("not confirmed"); return id; };
+const confirmedSkill = async (w: Where) => { const id = await skill(w); if (!cf.confirmSkill("sarah", id, 1)) throw new Error("not confirmed"); return id; };
+
 interface Row {
   method: string; route: string;
+  /** What this row tries, when the route has more than one. */
+  what?: string;
   /** The least role that may do it in a space; "any" is any signed-in person, who only ever sees their own things. */
   min: Role | "any" | "admin";
   /** What the request is about; made fresh for every try. Omit when the route names no object. */
@@ -63,7 +70,6 @@ interface Row {
 const enc = encodeURIComponent;
 const spaces: Where[] = ["team", "board"];
 const at = (rest: string) => (_: string, w: Where) => `/spaces/${enc(PATH[w])}${rest}`;
-const fact = memory("fact"), rule = memory("rule");
 
 const ROWS: Row[] = [
   // Only your own view, whoever you are.
@@ -83,6 +89,16 @@ const ROWS: Row[] = [
   { method: "POST", route: "/review/documents/:doc", min: "owner", make: doc, body: () => ({ action: "reject" }), skipAllowed: "no proposals; see proposals.test.ts" },
   { method: "POST", route: "/bulk", min: "editor", soft: true, make: async (w) => `${await fact(w)},${await entity(w)}`, body: (ids) => { const [id, about] = ids.split(","); return { ids: [id], add_about: [about] }; } },
   { method: "POST", route: "/duplicates", min: "editor", make: async (w) => `${await entity(w)},${await entity(w)}`, body: (ids) => { const [keep, drop] = ids.split(","); return { action: "merge", keep, drop }; } },
+  // A rule or skill in force in a shared space is its owners' to end, delete, retype, split or replace (spec §8.1), and
+  // taking someone else's shared record away from the others needs an owner too (§4.7.4).
+  { method: "POST", route: "/items/:id/end", what: "a confirmed rule", min: "owner", make: confirmedRule },
+  { method: "DELETE", route: "/items/:id", what: "a confirmed rule", min: "owner", make: confirmedRule },
+  { method: "PATCH", route: "/memories/:id", what: "a confirmed rule into a preference", min: "owner", make: confirmedRule, body: () => ({ kind: "preference" }) },
+  { method: "POST", route: "/memories/:id/split", what: "a confirmed rule", min: "owner", make: confirmedRule, body: () => ({ parts: [{ text: `One ${++n}` }, { text: `Two ${++n}` }] }) },
+  { method: "POST", route: "/duplicates", what: "dropping a confirmed rule", min: "owner", make: async (w) => `${await confirmedRule(w)},${await confirmedRule(w)}`, body: (ids) => { const [keep, drop] = ids.split(","); return { action: "keep_memory", keep, drop }; } },
+  { method: "POST", route: "/bulk", what: "moving a colleague's item out", min: "owner", soft: true, make: fact, body: (id) => ({ ids: [id], move_to: "~" }) },
+  { method: "POST", route: "/skills/:id/end", what: "a confirmed skill", min: "owner", make: confirmedSkill },
+  { method: "DELETE", route: "/skills/:id", what: "a confirmed skill", min: "owner", make: confirmedSkill },
   // Spaces.
   { method: "POST", route: "/spaces", min: "owner", body: (_i, w) => ({ name: `sub-${++n}`, parent: PATH[w] }), where: spaces },
   { method: "GET", route: "/spaces/:path/overview", min: "reader", url: at("/overview"), where: spaces },
@@ -175,7 +191,7 @@ describe("access matrix", () => {
     expect([...rows].filter((r) => !routes.has(r)), "rows for endpoints that are gone").toEqual([]);
   });
 
-  for (const row of ROWS) it(`${row.method} ${row.route} (${row.min})`, async () => {
+  for (const row of ROWS) it(`${row.method} ${row.route}${row.what ? ` ${row.what}` : ""} (${row.min})`, async () => {
     const wheres: Where[] = row.min === "any" || row.min === "admin" ? ["personal"] : row.where ?? ["team", "board", "personal"];
     for (const w of wheres) {
       const id = row.make ? await row.make(w) : "";

@@ -526,7 +526,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   if (opts.provider && opts.baseUrl) mountSettingsApi(router, cf, sessions, opts as SettingsApiOptions);
   if (opts.library && opts.baseUrl) mountLibraryApi(router, cf, opts.library, me, opts.baseUrl);
   mountKnowledgeApi(router, cf, me);
-  mountSourcesApi(router, cf, me);
+  mountSourcesApi(router, cf, me, opts.isAdmin);
   if (opts.isAdmin && opts.coreAdmin !== false) mountCoreAdminApi(router, cf, { me, isAdmin: opts.isAdmin, provider: opts.provider });
   opts.extend?.(router, me);
   router.use((_req, res) => { res.status(404).json({ error: "not_found", message: "No such API." }); });

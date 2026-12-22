@@ -23,9 +23,11 @@ function send(res: Response, e: unknown) {
   res.status(500).json({ error: "internal_error", message: "Something went wrong. Try again." });
 }
 
-const OFF = "Sources are off on this server: it has no key to encrypt their credentials with. The administrator sets CF_SOURCES_KEY (see the guide).";
+// How to turn them on is for the people who run the server, and nobody else.
+const OFF = "This server can't keep documents up to date from other places.";
+const SET_UP = "Sources are off on this server: it has no key to encrypt their credentials with. Set CF_SOURCES_KEY and restart it (see the guide).";
 
-export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => string) {
+export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => string, isAdmin: (user: string) => boolean = () => false) {
   const json = express.json({ limit: "64kb" });
   const sources = () => {
     if (!cf.sources) throw new CFError("unsupported", OFF);
@@ -40,7 +42,7 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
       const s = typeof req.query.space === "string" ? access.byPath(req.query.space) : undefined;
       if (!s || !access.readable.has(s.id)) throw new CFError("not_found", "That space doesn't exist or you can't see it.");
       const role = access.role(user, s.id);
-      if (!cf.sources) { res.json({ enabled: false, message: OFF, visible: role !== "reader", sources: [], kinds: [] }); return; }
+      if (!cf.sources) { res.json({ enabled: false, message: isAdmin(user) ? SET_UP : OFF, visible: isAdmin(user) && role === "owner", sources: [], kinds: [] }); return; }
       if (role === "reader") { res.json({ enabled: true, visible: false, sources: [], kinds: [] }); return; }
       const src = cf.sources;
       res.json({

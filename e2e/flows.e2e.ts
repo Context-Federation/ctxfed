@@ -280,6 +280,8 @@ test.describe("knowledge", () => {
     await app.goto(`${world.base}/app/knowledge`);
     await app.getByLabel("Space").selectOption("novapay");
     await expect(app.getByText("Deployment runbook")).toBeVisible();
+    await app.getByRole("button", { name: "Add documents" }).click();
+    await expect(app.getByRole("dialog")).toContainText("To novapay. Everyone in it can read them.");
     await app.getByLabel("Files").setInputFiles({ name: "on-call.md", mimeType: "text/markdown",
       buffer: Buffer.from("# On-call\n\n## Paging\n\nThe pager rotates every Monday at 10:00.\n\n## Keys\n\nThe old key was AKIAIOSFODNN7EXAMPLE.\n") });
     await app.getByRole("button", { name: "Add files" }).click();
@@ -293,15 +295,14 @@ test.describe("knowledge", () => {
     await app.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
     await app.getByLabel("Search").fill("pager rotates");
-    await expect(app.getByText(/#c1$/)).toBeVisible();
     // Opening a result and closing it keeps the search.
-    await app.getByText(/#c1$/).click();
+    await app.getByRole("button", { name: /The pager rotates every Monday/ }).click();
     await expect(sheet.getByText("The pager rotates every Monday at 10:00.")).toBeVisible();
     await app.keyboard.press("Escape");
     await expect(app.getByLabel("Search")).toHaveValue("pager rotates");
     await app.getByLabel("Search").fill("");
     await app.getByRole("button", { name: /^on call/i }).click();
-    await app.getByRole("dialog").getByRole("button", { name: "Delete…" }).click();
+    await app.getByRole("dialog").getByRole("button", { name: "Delete for good" }).click();
     await app.getByRole("button", { name: "Delete document" }).click();
     await expect(app.getByRole("status")).toContainText("Deleted");
     await expect(app.getByRole("button", { name: /^on call/i })).toHaveCount(0);
@@ -309,6 +310,7 @@ test.describe("knowledge", () => {
 
   test("a PDF is read page by page, each passage shows its page; a scan is refused with the reason", async ({ app, world }) => {
     await app.goto(`${world.base}/app/knowledge?space=novapay`);
+    await app.getByRole("button", { name: "Add documents" }).click();
     await app.getByLabel("Files").setInputFiles({ name: "expense-policy.pdf", mimeType: "application/pdf",
       buffer: makePdf([["# Expense policy", "This policy covers travel and equipment."], null, ["## Refunds", "Approved expenses are refunded within 14 days."]]) });
     await app.getByRole("button", { name: "Add files" }).click();
@@ -318,9 +320,11 @@ test.describe("knowledge", () => {
     await expect(sheet.getByText("Approved expenses are refunded within 14 days.")).toBeVisible();
     await expect(sheet.getByText(/c2 · page 3 · Expense policy \/ Refunds/)).toBeVisible();
     await app.keyboard.press("Escape");
+    await app.getByRole("button", { name: "Add documents" }).click();
     await app.getByLabel("Files").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: makePdf([null]) });
     await app.getByRole("button", { name: "Add files" }).click();
-    await expect(app.getByText(/no text layer.*OCR/).first()).toBeVisible();
+    // Said in the panel, beside the files to choose again.
+    await expect(app.getByRole("dialog").getByRole("alert")).toContainText(/scan\.pdf: .*no text layer.*OCR/);
   });
 
   test("a reader of a space can read its documents but not add any", async ({ page, world }) => {
@@ -328,8 +332,8 @@ test.describe("knowledge", () => {
     await signIn(page, world.base, "rob");
     await page.goto(`${world.base}/app/knowledge?space=novapay`);
     await expect(page.getByText("Deployment runbook")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Add files" })).toHaveCount(0);
-    await expect(page.getByText("you can read them, not add any")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add documents" })).toHaveCount(0);
+    await expect(page.getByText("You can read these, not add any.")).toBeVisible();
   });
 });
 
@@ -337,8 +341,9 @@ test.describe("knowledge sources", () => {
   test("an owner connects a GitHub repository, syncs it and removes it", async ({ app, world }) => {
     sourcesFromEnv(world.cf, { fetch: fakeUpstreams().fetch }, { CF_SOURCES_KEY: SOURCES_KEY });
     await app.goto(`${world.base}/app/knowledge?space=novapay`);
-    const sources = app.getByRole("region", { name: "Sources" });
-    await expect(sources.getByText("None yet.")).toBeVisible();
+    const sources = app.getByRole("main");
+    await sources.getByRole("link", { name: /^Sources Keep documents up to date from GitHub/ }).click();
+    await expect(sources.getByText(/None yet\./)).toBeVisible();
     await sources.getByRole("button", { name: "Connect a source" }).click();
     await expect(sources.getByText(/Everyone who can read novapay \(2 people\)/)).toBeVisible();
     await sources.getByRole("button", { name: "Connect source" }).click();
@@ -346,19 +351,25 @@ test.describe("knowledge sources", () => {
     await sources.getByRole("textbox", { name: "Repository", exact: true }).fill("novapay/expense-api");
     await sources.getByRole("button", { name: "Connect source" }).click();
     await expect(app.getByRole("status")).toContainText("Connected.");
-    await expect(sources.getByText("6 documents")).toBeVisible();
-    await expect(sources.getByText(/Last synced/)).toBeVisible();
+    await expect(sources.getByText(/^6 documents, last synced/)).toBeVisible();
+    await sources.getByRole("link", { name: "Documents" }).click();
+    await expect(sources.getByRole("link", { name: "Sources Kept up to date from GitHub" })).toBeVisible();
     await expect(app.getByRole("button", { name: /^RFC 0001: Ledger/ })).toBeVisible();
     await app.getByRole("button", { name: /^RFC 0001: Ledger/ }).click();
     await expect(app.getByRole("dialog").getByRole("link", { name: "Open in GitHub" })).toHaveAttribute("href", "https://github.com/novapay/expense-api/blob/main/rfc/0001-ledger.md");
     await app.keyboard.press("Escape");
+    await sources.getByRole("link", { name: /^Sources/ }).click();
     await sources.getByRole("button", { name: "Sync now" }).click();
     await expect(app.getByRole("status")).toContainText("Syncing now");
+    await sources.getByRole("button", { name: "More" }).click();
     await sources.getByRole("button", { name: "Pause" }).click();
     await expect(sources.getByText("Paused", { exact: true })).toBeVisible();
-    await sources.getByRole("button", { name: "Remove…" }).click();
+    await sources.getByRole("button", { name: "More" }).click();
+    await sources.getByRole("button", { name: "Remove" }).click();
     await app.getByRole("button", { name: "Remove source" }).click();
     await expect(app.getByRole("status")).toContainText("Removed, with its 6 documents");
+    await sources.getByRole("link", { name: "Documents" }).click();
+    await expect(app.getByText("Deployment runbook")).toBeVisible();
     await expect(app.getByRole("button", { name: /^RFC 0001: Ledger/ })).toHaveCount(0);
   });
 
@@ -369,11 +380,11 @@ test.describe("knowledge sources", () => {
     await world.cf.sources!.add("rob", { space: "novapay", kind: "linear", config: { teams: ["ENG"] }, secret: up.state.linearKey });
     await world.cf.sources!.idle();
     deleteUser(world.cf, "rob");
-    await app.goto(`${world.base}/app/knowledge?space=novapay`);
-    const sources = app.getByRole("region", { name: "Sources" });
+    await app.goto(`${world.base}/app/knowledge/sources?space=novapay`);
+    const sources = app.getByRole("main");
     await expect(sources.getByText(/Another owner can take it over/)).toBeVisible();
     await expect(sources.getByRole("button", { name: "Resume" })).toHaveCount(0);
-    await expect(sources.getByRole("button", { name: "Sync now" })).toBeDisabled();
+    await expect(sources.getByRole("button", { name: "Sync now" })).toHaveCount(0);
     await sources.getByRole("button", { name: "Enter your API key" }).click();
     await expect(sources.getByLabel(/^New API key/)).toBeFocused();
     await sources.getByRole("button", { name: "Save API key" }).click();
@@ -384,29 +395,33 @@ test.describe("knowledge sources", () => {
     await sources.getByLabel(/^New API key/).fill(up.state.linearKey);
     await sources.getByRole("button", { name: "Save API key" }).click();
     await expect(app.getByRole("status")).toContainText("Saved. The new credential works");
-    await expect(sources.getByText("Active", { exact: true })).toBeVisible();
+    await expect(sources.getByText("Stopped", { exact: true })).toHaveCount(0);
+    await expect(sources.getByRole("button", { name: "Sync now" })).toBeVisible();
     await expect(sources.getByText(/connected by Sarah Chen/)).toBeVisible();
+    await sources.getByRole("button", { name: "More" }).click();
     await sources.getByRole("button", { name: "Replace API key" }).click();
     await sources.getByRole("button", { name: "Cancel" }).click();
-    await expect(sources.getByRole("button", { name: "Replace API key" })).toBeFocused();
+    await expect(sources.getByRole("button", { name: "More" })).toBeFocused();
   });
 
   test("an owner connects Twenty CRM: one document per company, people by name and job title only", async ({ app, world }) => {
     const up = fakeUpstreams();
     sourcesFromEnv(world.cf, { fetch: up.fetch }, { CF_SOURCES_KEY: SOURCES_KEY });
-    await app.goto(`${world.base}/app/knowledge?space=novapay`);
-    const sources = app.getByRole("region", { name: "Sources" });
+    await app.goto(`${world.base}/app/knowledge/sources?space=novapay`);
+    const sources = app.getByRole("main");
     await sources.getByRole("button", { name: "Connect a source" }).click();
-    await sources.getByLabel("Kind").selectOption("twenty");
+    await sources.getByLabel("From").selectOption("twenty");
     await sources.getByRole("button", { name: "Connect source" }).click();
     await expect(sources.getByRole("alert")).toContainText("Enter the workspace's address and an API key");
     await sources.getByLabel("Workspace address").fill("https://crm.novapay.example");
+    await sources.getByText("More choices").click();
     await sources.getByLabel("Tasks").uncheck();
     await sources.getByLabel("API key").fill(up.state.twentyKey);
     await sources.getByRole("button", { name: "Connect source" }).click();
     await expect(app.getByRole("status")).toContainText("Connected.");
-    await expect(sources.getByText("4 documents")).toBeVisible();
+    await expect(sources.getByText(/^4 documents/)).toBeVisible();
     await expect(sources.getByText(/Twenty: crm.novapay.example; company, person, opportunity, note/)).toBeVisible();
+    await sources.getByRole("link", { name: "Documents" }).click();
     await app.getByRole("button", { name: /^Acme Legal/ }).click();
     const sheet = app.getByRole("dialog");
     await expect(sheet.getByText(/Jane Doe, Managing Partner/)).toBeVisible();
@@ -415,23 +430,45 @@ test.describe("knowledge sources", () => {
     await expect(sheet.getByRole("link", { name: "Open in Twenty" })).toHaveAttribute("href", "https://crm.novapay.example/object/company/c0000000-0000-4000-8000-000000000001");
   });
 
-  test("an editor runs sources but can't connect one; a reader doesn't see them; without a key they're off", async ({ page, world }) => {
+  test("an editor runs sources but can't connect one, and sees one that failed; a reader sees none of it", async ({ page, world }) => {
+    const up = fakeUpstreams();
+    sourcesFromEnv(world.cf, { fetch: up.fetch }, { CF_SOURCES_KEY: SOURCES_KEY });
+    const src = await world.cf.sources!.add("sarah", { space: "novapay", kind: "linear", config: { teams: ["ENG"] }, secret: up.state.linearKey });
+    await world.cf.sources!.idle();
+    up.state.linearKey = "another";
+    await world.cf.sources!.syncNow("sarah", src.id);
     await signIn(page, world.base, "rob");
     await page.goto(`${world.base}/app/knowledge?space=novapay`);
-    await expect(page.getByRole("region", { name: "Sources" })).toContainText("Sources are off on this server");
-    sourcesFromEnv(world.cf, { fetch: fakeUpstreams().fetch }, { CF_SOURCES_KEY: SOURCES_KEY });
-    await world.cf.sources!.add("sarah", { space: "novapay", kind: "github", config: { repo: "novapay/expense-api" } });
-    await world.cf.sources!.idle();
-    await page.reload();
-    const sources = page.getByRole("region", { name: "Sources" });
-    await expect(sources.getByText("novapay/expense-api", { exact: true })).toBeVisible();
-    await expect(sources.getByRole("button", { name: "Sync now" })).toBeVisible();
-    await expect(sources.getByRole("button", { name: "Connect a source" })).toHaveCount(0);
-    await expect(sources.getByRole("button", { name: "Remove…" })).toHaveCount(0);
+    const main = page.getByRole("main");
+    await main.getByRole("link", { name: /^Sources.*Linear refused/ }).click();
+    await expect(main.getByText("Stopped", { exact: true })).toBeVisible();
+    await expect(main.getByRole("button", { name: "Sync now" })).toBeVisible();
+    await expect(main.getByRole("button", { name: "Connect a source" })).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Replace API key" })).toHaveCount(0);
+    await main.getByRole("button", { name: "More" }).click();
+    await expect(main.getByRole("button", { name: "Resume" })).toBeVisible();
+    await expect(main.getByRole("button", { name: "Remove" })).toHaveCount(0);
     world.cf.store.setMember(world.cf.store.spaces().find((s) => s.slug === "novapay")!.id, "rob", "reader");
-    await page.reload();
+    await page.goto(`${world.base}/app/knowledge?space=novapay`);
     await expect(page.getByText("Deployment runbook").first()).toBeVisible();
-    await expect(page.getByRole("region", { name: "Sources" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /^Sources/ })).toHaveCount(0);
+  });
+
+  test("a server without a key for them: only its admin reads how to set them up", async ({ page, world }) => {
+    await signIn(page, world.base, "rob");
+    for (const at of ["novapay", "~"]) {
+      await page.goto(`${world.base}/app/knowledge?space=${at}`);
+      await expect(page.getByRole("button", { name: "Add documents" })).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Sources/ })).toHaveCount(0);
+    }
+    await page.goto(`${world.base}/app/knowledge/sources?space=novapay`);
+    await expect(page.getByText("This server can't keep documents up to date from other places.")).toBeVisible();
+    await expect(page.getByText(/CF_SOURCES_KEY/)).toHaveCount(0);
+    await page.context().clearCookies();
+    await signIn(page, world.base);
+    await page.goto(`${world.base}/app/knowledge?space=novapay`);
+    await page.getByRole("link", { name: "Sources Off on this server" }).click();
+    await expect(page.getByText(/CF_SOURCES_KEY/)).toBeVisible();
   });
 });
 

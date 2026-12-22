@@ -1,15 +1,13 @@
-import { ChevronRight, Download, Upload } from "lucide-react";
+import { ChevronRight, Download, Search, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type LibDevice, type Me, type SessionEntry, type SessionInfo } from "../api";
-import { Button, Confirm, CopyField, inputCls, LoadError, Notice, plural, Section, Sheet, spaceName } from "../components/ui";
+import { Button, Confirm, CopyField, day, inputCls, LoadError, Notice, Section, Sheet, spaceName } from "../components/ui";
 import { ContextTabs } from "../components/Nav";
 import { useMessages } from "../components/Messages";
 
 const TOOL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", cursor: "Cursor", "copilot-cli": "Copilot CLI", opencode: "OpenCode" };
 const toolName = (t: string) => TOOL[t] ?? t;
-const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-const mb = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(1)} MB`);
 const where = (s: SessionInfo) => s.workspace?.repo?.replace(/^https?:\/\//, "") || s.workspace?.cwd || null;
 
 // The chat library: every session from your AI tools, on every computer. Kept apart from your context.
@@ -34,38 +32,35 @@ export function Chats({ me }: { me: Me }) {
     <div>
       <h1 className="text-[28px] font-semibold tracking-tight">Chats</h1>
       <ContextTabs me={me} on="chats" />
-      <p className="mt-4 max-w-[65ch] text-graphite">Your chats with AI tools, from every computer. Read one, go on with it, or hand it to another tool. AI tools only read them when you ask.</p>
       {failed ? <div className="mt-4"><LoadError message={failed} retry={() => void load()} /></div> : null}
 
       {empty ? <div className="mt-6 rounded-md border border-rule bg-sheet p-4"><p className="font-medium">{devices?.length ? "Nothing sent yet" : "No chats yet"}</p>
-        <p className="mt-1 text-sm text-graphite">{devices?.length ? `${devices.map((d) => d.label).join(", ")} can send chats, but hasn't yet. Check that "ctxfed sessions watch" runs there.` : "Claude Code, Codex and Gemini CLI delete their chats after about 30 days. Set up your computer once and they're kept here."}</p>
+        <p className="mt-1 max-w-[60ch] text-sm text-graphite">{devices?.length ? `${devices.map((d) => d.label).join(", ")} can send chats, but hasn't yet. Check that "ctxfed sessions watch" runs there.` : "Claude Code, Codex and Gemini CLI delete their chats after about 30 days. Set up your computer once and they're kept here."}</p>
         <Link to={devices?.length ? "/connections#tools" : "/connections#claude-code"} className="mt-3 inline-flex min-h-11 items-center rounded-md bg-iris px-4 text-sm font-medium text-white dark:text-paper sm:min-h-9">{devices?.length ? "Your computers" : "Set up a computer"}</Link></div> : null}
 
       {data && !empty ? <>
-        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-end">
-          <label className="flex-1 text-sm font-medium">Search<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Title, folder or repo" className={`${inputCls} mt-1`} /></label>
-          <label className="text-sm font-medium sm:w-48">Tool<select value={tool} onChange={(e) => setTool(e.target.value)} className={`${inputCls} mt-1`}>
-            <option value="">All tools</option>{[...new Set([...tools, ...(tool ? [tool] : [])])].map((t) => <option key={t} value={t}>{toolName(t)}</option>)}</select></label>
+        <div className="mt-4 flex gap-2">
+          <label className="relative min-w-0 flex-1"><span className="sr-only">Search</span>
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-graphite" aria-hidden />
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Title, folder or repo" className={`${inputCls} pl-9`} /></label>
+          {tools.length > 1 || tool ? <label className="max-w-[45%] shrink-0"><span className="sr-only">Tool</span><select value={tool} onChange={(e) => setTool(e.target.value)} className={`${inputCls} truncate`}>
+            <option value="">All tools</option>{[...new Set([...tools, ...(tool ? [tool] : [])])].map((t) => <option key={t} value={t}>{toolName(t)}</option>)}</select></label> : null}
         </div>
-        <p className="mt-3 text-[13px] text-graphite">{plural(data.usage.sessions, "chat")} · {mb(data.usage.bytes)}{data.usage.archive_bytes ? ` · ${mb(data.usage.archive_bytes)} of original files` : ""}</p>
-        {data.sessions.length ? <ul className="mt-2 divide-y divide-rule rounded-md border border-rule bg-sheet">{data.sessions.map((s) => (
+        {data.sessions.length ? <ul className="mt-4 divide-y divide-rule rounded-md border border-rule bg-sheet">{data.sessions.map((s) => (
           <li key={s.id}><button onClick={() => setOpen(s.id)} className="group grid w-full grid-cols-[1fr_20px] gap-1 px-4 py-4 text-left hover:bg-paper/60">
             <span className="min-w-0">
-              <span className="block truncate font-medium group-hover:text-iris">{s.title || "Untitled chat"}</span>
-              <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-graphite">
-                <span className="font-medium text-ink">{toolName(s.source.tool)}</span>
-                {where(s) ? <span className="max-w-[40ch] truncate">{where(s)}</span> : null}
-                {s.devices?.[0] ? <span>{s.devices.map((d) => d.label).join(", ")}</span> : null}
-                <span>{when(s.updated_at)}</span>{!s.space.startsWith("~") ? <span>{spaceName(s.space)}</span> : null}
-              </span>
+              <span className="line-clamp-2 font-medium [overflow-wrap:anywhere] group-hover:text-iris">{s.title || "Untitled chat"}</span>
+              <span className="mt-0.5 block text-[13px] text-graphite">{toolName(s.source.tool)}, {day(s.updated_at)}{!s.space.startsWith("~") ? `, in ${spaceName(s.space)}` : ""}</span>
+              {where(s) ? <span className="block truncate text-[13px] text-graphite">{where(s)}</span> : null}
             </span>
             <ChevronRight size={18} aria-hidden className="self-center text-graphite group-hover:text-iris" />
           </button></li>))}</ul>
-          : <p className="mt-4 rounded-md border border-rule bg-sheet px-4 py-6 text-sm text-graphite">No chats match.</p>}
+          : <p className="mt-4 border-y border-rule py-10 text-center text-sm text-graphite">Nothing matches. Try fewer or other words.</p>}
         {data.next_cursor ? <div className="mt-4"><Button onClick={more}>Show older</Button></div> : null}
       </> : data === null ? <div aria-busy className="mt-6 h-40 rounded-md bg-sheet" /> : null}
 
-      {data && !empty ? <p className="mt-6 text-sm text-graphite">{devices?.length ? `Kept from ${devices.map((d) => d.label).join(", ")}. ` : ""}<Link to={devices?.length ? "/connections#tools" : "/connections#claude-code"} className="inline-flex min-h-11 items-center text-iris underline sm:min-h-0">{devices?.length ? "Your computers" : "Keep the chats from a computer"}</Link></p> : null}
+      {data && !empty ? <div className="mt-4 text-sm text-graphite"><p>Your AI tools read a chat only when you ask.{devices?.length ? ` Kept from ${devices.map((d) => d.label).join(", ")}.` : ""}</p>
+        <Link to={devices?.length ? "/connections#tools" : "/connections#claude-code"} className="inline-flex min-h-11 items-center text-iris underline">{devices?.length ? "Your computers" : "Keep the chats from a computer"}</Link></div> : null}
 
       <Section id="import" title="Bring in chats from ChatGPT or Claude" description="Upload the export from ChatGPT (Settings, Data controls, Export) or Claude (Settings, Privacy, Export). The ZIP or the conversations.json inside it both work. Temporary chats are skipped.">
         <ImportExport me={me} onDone={(m) => { setNotice(m); load(); }} onError={setError} />
@@ -103,7 +98,7 @@ function SessionSheet({ id, onClose, onDeleted }: { id: string; onClose: () => v
   const s = d?.session;
   const more = async () => { if (!d?.next) return; const r = await api.get<NonNullable<typeof d>>(`/sessions/${id}?from=${d.next}&limit=300`); setD({ ...r, entries: [...d.entries, ...r.entries] }); };
   return (
-    <Sheet open onOpenChange={(v) => { if (!v) onClose(); }} title={s?.title || "Chat"} description={s ? `${toolName(s.source.tool)} · ${when(s.created_at)} to ${when(s.updated_at)}` : undefined}>
+    <Sheet open onOpenChange={(v) => { if (!v) onClose(); }} title={s?.title || "Chat"} description={s ? `${toolName(s.source.tool)}, ${day(s.created_at)}${day(s.updated_at) === day(s.created_at) ? "" : ` to ${day(s.updated_at)}`}` : undefined}>
       {error ? <Notice tone="error">{error}</Notice> : null}
       {!s ? <div aria-busy className="h-40 rounded-md bg-paper" /> : <div className="flex flex-col gap-5 text-sm">
         <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1 text-[13px]">
@@ -128,7 +123,7 @@ function SessionSheet({ id, onClose, onDeleted }: { id: string; onClose: () => v
           {d!.next ? <Button className="mt-3" onClick={more}>Show more ({d!.total - d!.entries.length} left)</Button> : null}
         </div>
         <Confirm title="Delete this chat?" action="Delete" onConfirm={async () => { try { const r = await api.del<{ message: string }>(`/sessions/${id}`); onDeleted(r.message); } catch (e) { setError((e as Error).message); } }}
-          body={<p>The transcript and any original file are deleted here. The copy on your computer isn't touched.</p>}
+          body={<p>The transcript and any original file are deleted here. This can't be undone. The copy on your computer isn't touched.</p>}
           trigger={<Button variant="plain" className="self-start text-danger">Delete chat</Button>} />
       </div>}
     </Sheet>

@@ -123,7 +123,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
         <div className="relative ml-auto flex shrink-0 gap-2">
           <ActionMenu label="Add" icon={<Plus size={16} aria-hidden />} items={[
             you.can_write && { label: "A memory", to: `/context?space=${enc(path)}&add=1` },
-            you.can_write && (k.available ? { label: "Documents", to: `/knowledge?space=${enc(path)}` } : { label: "Documents", note: plan, ...(me.features.includes("plan") ? { to: "/billing" } : { run: () => setNotice(k.message) }) }),
+            you.can_write && (k.available ? { label: "Documents", to: `/knowledge?space=${enc(path)}&add=1` } : { label: "Documents", note: plan, ...(me.features.includes("plan") ? { to: "/billing" } : { run: () => setNotice(k.message) }) }),
             you.can_write && (own ? { label: "Move things here", run: () => setPicking(true) } : { label: "Move things here", to: "/context?space=~" })]} />
           <ActionMenu label="More" items={[
             own && { label: space.description ? "Edit description" : "Add a description", run: (b) => { more.current = b; setDescribing(true); } },
@@ -169,7 +169,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
           <span className="text-[15px] font-medium">Documents ({k.documents}){k.updated_at ? <span className="font-normal text-graphite">, updated <Ago iso={k.updated_at} /></span> : null}</span><ChevronRight size={18} aria-hidden className="shrink-0 text-graphite" /></Link> : null}
         {failed.length ? <ul id="source-errors" className="scroll-mt-6 divide-y divide-rule">{failed.map((s) => (
           <li key={s.id} className="flex items-center justify-between gap-3 px-4 py-2 text-sm text-danger"><span className="min-w-0 break-words">{s.name}: {s.state === "disabled" ? "stopped" : s.state === "paused" ? "paused" : s.last_run?.errors[0] ? s.last_run.errors[0].message : s.last_run?.outcome === "failed" ? "the last update failed" : "not up to date"}</span>
-            <Link to={`/knowledge?space=${enc(s.space)}`} aria-label={`Look at ${s.name}`} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-end underline underline-offset-2">Look</Link></li>))}</ul> : null}
+            <Link to={`/knowledge/sources?space=${enc(s.space)}`} aria-label={`Look at ${s.name}`} className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-end underline underline-offset-2">Look</Link></li>))}</ul> : null}
         {d.skills.length ? <Fold id="skills" title={`Skills (${d.skills.length})`}>{d.skills.map((s) => <li key={s.id}><Link to={`/skills/${s.id}`} className="flex min-h-11 flex-wrap items-center gap-x-2 px-4 text-[15px] text-iris hover:bg-paper/60">{s.name}
           {s.confirmed ? null : <span className="text-[13px] text-graphite">not accepted yet</span>}</Link></li>)}</Fold> : null}
         {d.sub_spaces.length ? <Fold id="inside" title={`Spaces inside (${d.sub_spaces.length})`}>{d.sub_spaces.map((s) => <li key={s.path}><Link to={`/spaces/${s.path}`} className="block min-h-11 py-2 pr-4 hover:bg-paper/60" style={{ paddingLeft: `${1 + 1.25 * d.sub_spaces.filter((x) => s.path.startsWith(`${x.path}/`)).length}rem` }}>

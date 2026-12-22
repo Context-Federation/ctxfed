@@ -96,7 +96,7 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
     ...(data?.memories.some((m) => m.writable) ? [{ label: "Select several", icon: ListChecks, run: () => setSelecting(true) }] : []),
     { label: "Map", icon: Network, to: "/map" }, { label: "History", icon: History, to: "/timeline" },
     ...(me.counts.skills ? [{ label: "Skills", icon: ScrollText, to: "/skills" }] : []),
-    ...(me.features.includes("knowledge") && !me.counts.documents ? [{ label: "Add documents", icon: FileText, to: "/knowledge" }] : []),
+    ...(me.features.includes("knowledge") && !me.counts.documents ? [{ label: "Add documents", icon: FileText, to: "/knowledge?add=1" }] : []),
     ...(me.features.includes("library") && !me.counts.chats ? [{ label: "Keep your chats", icon: MessagesSquare, to: "/chats" }] : []),
     { label: "Bring things in", icon: Import, to: "/settings/import" }];
 

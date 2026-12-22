@@ -492,10 +492,12 @@ describe("web API", () => {
       expect(runs.runs.length).toBe(2);
       expect((await call(rob, r, "DELETE", `/knowledge/sources/${source.id}`)).status).toBe(403);
       expect(await (await call(sarah, s, "DELETE", `/knowledge/sources/${source.id}`)).json()).toMatchObject({ ok: true, message: "Removed, with its 4 documents and its saved credential." });
-      // Without a key, sources are off and say why.
+      // Without a key, sources are off. How to set them up is for the server's admin (e2e/flows.e2e.ts), not for an owner.
       cf.sources!.stop(); cf.sources = undefined;
-      expect(await (await call(sarah, s, "GET", "/knowledge/sources?space=novapay")).json()).toMatchObject({ enabled: false, message: expect.stringContaining("CF_SOURCES_KEY") });
-      expect((await call(sarah, s, "POST", "/knowledge/sources", { space: "novapay", kind: "github", config: { repo: "a/b" } })).status).toBe(403);
+      expect(await (await call(sarah, s, "GET", "/knowledge/sources?space=novapay")).json()).toMatchObject({ enabled: false, visible: false, message: expect.not.stringContaining("CF_SOURCES_KEY") });
+      const refused = await call(sarah, s, "POST", "/knowledge/sources", { space: "novapay", kind: "github", config: { repo: "a/b" } });
+      expect(refused.status).toBe(403);
+      expect(await refused.text()).not.toContain("CF_SOURCES_KEY");
     } finally { server.close(); }
   });
 });

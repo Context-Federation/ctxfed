@@ -495,8 +495,8 @@ test("in Context the keyboard is never left nowhere, and Documents opens where t
   // The only document is in novapay: that is where the tab opens, and the list comes before the ways to add more.
   await app.getByRole("link", { name: "Documents" }).click();
   await expect(app.getByRole("combobox", { name: "Space" })).toHaveValue("novapay");
-  const doc = await app.getByRole("button", { name: /Deployment runbook/ }).boundingBox(), add = await app.getByText("Files", { exact: true }).boundingBox();
-  expect(doc!.y).toBeLessThan(add!.y);
+  await expect(app.getByRole("button", { name: /Deployment runbook/ })).toBeInViewport();
+  await expect(app.getByLabel("Files")).toHaveCount(0);           // adding is behind its button
 });
 
 test("everything that left the menu is within two taps", async ({ app, world }) => {

@@ -104,7 +104,7 @@ export function DockBar({ children }: { children: ReactNode }) {
 export function PageStart() {
   const { pathname, hash } = useLocation();
   const how = useNavigationType();
-  const page = pathname.replace(/^\/knowledge\/.*/, "/knowledge").replace(/^\/sessions\/.*/, "/chats").replace(/\/+$/, "");
+  const page = pathname.replace(/^\/knowledge\/(?!sources$).*/, "/knowledge").replace(/^\/sessions\/.*/, "/chats").replace(/\/+$/, "");
   const last = useRef(page);
   useEffect(() => {
     if (last.current === page) return;

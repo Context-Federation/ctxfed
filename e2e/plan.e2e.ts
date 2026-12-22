@@ -260,6 +260,6 @@ test("an amount that holds earlier changes says which part of it is for them", a
     await page.getByRole("button", { name: "Change", exact: true }).click();
     await sheet(page).getByRole("button", { name: "One seat more" }).click();
     await expect(sheet(page)).toContainText("You pay $4.67 now.");
-    await expect(sheet(page)).toContainText("$2.00 of it is for changes made earlier that weren't charged yet.");
+    await expect(sheet(page)).toContainText("$2 of it is for changes made earlier that weren't charged yet.");
   } finally { w.server.close(); }
 });

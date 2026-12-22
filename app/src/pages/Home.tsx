@@ -98,7 +98,7 @@ export function Home({ me, onChange }: { me: Me; onChange: () => void }) {
             : <Lines brief={brief} spaces={sharing(me)} onOpen={(id) => void edit(id)} />}
         </section></>}
 
-      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} words={{ text, set: setText }} onClose={() => setOpen(null)}
+      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} words={{ text, set: setText }} onClose={() => setOpen(null)} onOpen={(m) => void edit(m.id)}
         onDone={(msg, _id, _where, undo) => { setOpen(null); tell({ text: msg, focus: true }, undo); changed(); }} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => setOpen(null)} />
     </div>

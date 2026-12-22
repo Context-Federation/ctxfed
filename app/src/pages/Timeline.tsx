@@ -106,7 +106,7 @@ export function Timeline({ me, onChange }: { me: Me; onChange: () => void }) {
       {next ? <div className="mt-6"><Button onClick={() => void load(next)} disabled={loading}>{loading ? "Loading…" : "Show older"}</Button></div> : null}
 
       <PastSheet id={past} plan={me.features.includes("plan")} onClose={panel.close} onOpen={panel.open} />
-      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} onClose={() => panel.close()}
+      <Editor me={me} item={moving ? null : open?.item ?? null} entities={open?.entities ?? []} onClose={() => panel.close()} onOpen={(m) => panel.open(m.id)}
         onDone={(msg, _id, _where, undo) => { panel.close(() => tell({ text: msg, focus: true }, undo)); void load(); onChange(); }} onMove={(id) => setMoving([id])} />
       <MoveSheet ids={moving} onClose={() => setMoving(null)} onMoved={() => panel.close()} />
     </div>

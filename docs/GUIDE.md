@@ -119,11 +119,12 @@ address opens Context filtered to Personal.
 
 - **People**: tap the row to see everyone and what they can do. Owners invite by email there, change what someone can do
   (**Can read**, **Can add and edit**, **Owner**; more when the space around it gives them more), remove people, and copy or cancel a waiting invitation. Nobody else sees
-  email addresses or invitations. Removing somebody also takes back every invitation that would let them in again.
+  email addresses or invitations. Removing somebody also takes back every invitation that would let them in again,
+  and those they sent themselves: an invitation counts only while its sender is an owner.
 - **Add**: a memory, documents, or things you already have in Personal (ticked by you, then the Move sheet says who will
   see them). Never suggested: things already waiting to move, you and memories mainly about you, and your family.
 - **More**: the description (owners; AI tools read it when they choose where to save), map, history, a new space inside it,
-  leave and delete (its name typed out).
+  leave and delete (its name typed out). Chats kept there move to the Personal space of the person who saved them.
 
 For its first two weeks an owner also sees three first steps, each done on the page: move in what you already know, invite
 people, let your AI tools use it.
@@ -246,7 +247,8 @@ ctxfed sessions handoff <ses_id>          # a summary to paste into any other AI
 ```
 
 Secrets are replaced on your computer before anything is sent, and again on the server. ChatGPT and Claude exports
-can be uploaded under Settings, Bring things in. Format: [the session library spec](https://github.com/Context-Federation/specs).
+can be uploaded under Settings, Bring things in. A chat stays in the space it went to first: once you can't save there any
+more, or with a key that may not, the sync says so and adds nothing to it. Format: [the session library spec](https://github.com/Context-Federation/specs).
 
 ## Shared skills
 
@@ -406,6 +408,12 @@ In hosted mode, use Documents, Sources, Connect a source, or the JSON API: `GET 
 kind (memories, skills, documents, sessions, original files, imports) while the disk is fuller than that, with a clear
 message (HTTP 507 on the web API). Reading, exporting and deleting always work, and sources wait. Products add budgets
 of their own with the `beforeStore` hook, which hears of each write with its kind, person and size.
+
+### Time on the server
+
+Everything runs on one thread, so what one person can ask of it is limited: 300 requests a minute to the web app's API
+(`apiRateLimit`) and from each connection (`mcpRateLimit`), 2,000 characters for one source of a record, 500 spaces in one tree.
+Products limit how much a person keeps with `beforeTool` and `beforeImport`.
 
 ### When an account is deleted
 

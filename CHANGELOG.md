@@ -7,6 +7,21 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Security
+- An invitation counts only while the person who sent it owns the space: removing an owner, or making them less, cancels
+  what they sent and says so. Before, somebody they had invited could still become an owner. A waiting invitation shows its
+  role and who sent it (spec §4.7.2).
+- A chat that is in a shared space gets nothing new once its author can't save there any more, or with a key that lost
+  the space (`skipped_reason`; session library §5.3). When a space is deleted, its chats go to the Personal space of
+  whoever saved them; those left by spaces deleted before go there with the next clean-up.
+- An imported file is built field by field, so nothing in it can break other people's pages. What it brings is always from
+  the person who imported it, on that day, and can be taken back (spec §11.1).
+- The card that stands for a person (`me`) can't be moved, ended, deleted or merged. One that was moved to a shared space,
+  ended or deleted before comes back to its person at start-up (spec §4.7.4, fixture F35).
+- Leaving a space answers the same for one you can't see and one that doesn't exist.
+- One account can't take everybody's time: a source holds at most 2,000 characters (`max_source_chars`) and a record's
+  sources 8,000; a search reads the first 1,000 characters (200 in the app's filter); a tree holds 500 spaces; and one
+  person may ask the web app's API 300 times a minute (`apiRateLimit`).
+- `CFHooks.beforeTool` gets each new thing with the space the person picked for it, so a product can check that space's owner.
 - Uploaded PDF, HTML and skill ZIP files are read by a separate process with limits on time and memory, one at a time,
   so a small file can't hold up or crash the server. Text handling (HTML, chunks, redaction) takes time in line with length.
 - Role, plan and room on the server are checked before an upload is read.

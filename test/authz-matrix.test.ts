@@ -12,7 +12,9 @@ import { createHookKey, listHookKeys } from "../src/hosted/hookkeys.js";
 import { Past } from "../src/hosted/back.js";
 import { pendingFor } from "../src/hosted/review.js";
 import { lookAtMove, moveOutcomes } from "../src/hosted/moving.js";
+import { takeOutOfSpaces } from "../src/hosted/people.js";
 import { createHostedApp } from "../src/hosted/server.js";
+import { linkIdentity } from "../src/hosted/signin.js";
 import { ended } from "../src/policy.js";
 import type { Connection, Memory } from "../src/types.js";
 
@@ -200,7 +202,7 @@ beforeAll(async () => {
   const server = createServer();
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  hosted = createHostedApp(cf, { baseUrl: new URL(base), purge: false, appIsAdmin: (u: string) => u === "zoe" });
+  hosted = createHostedApp(cf, { baseUrl: new URL(base), purge: false, apiRateLimit: 100_000, appIsAdmin: (u: string) => u === "zoe" });
   hosted.finish();
   server.on("request", hosted.app);
   close = () => server.close();
@@ -267,4 +269,41 @@ describe("access matrix", () => {
       expect(ok.status, `${min} on ${w} should be allowed: ${ok.text.slice(0, 200)}`).toBeLessThan(300);
     }
   });
+
+  // Mia is in NovaPay and Eve in nothing; neither can see the restricted Board. Asking for it by name, in the address or in
+  // what is sent, has to answer exactly like a space nobody ever made.
+  it("a space somebody can't see looks like one that doesn't exist, on every route", async () => {
+    const leave: Row = { method: "DELETE", route: "/spaces/:path/members/:user", what: "leaving", min: "owner", url: at("/members/me"), where: spaces };
+    let tried = 0;
+    for (const row of [...ROWS, leave]) {
+      if (row.make || !(row.where ?? []).includes("board")) continue;
+      const url = row.url ? row.url("", "board") : row.route, body = row.body?.("", "board");
+      const other = (x: string) => x.replaceAll("board", "bored");
+      if (other(url) === url && other(JSON.stringify(body ?? "")) === JSON.stringify(body ?? "")) continue;
+      for (const user of ["mia", "eve"]) {
+        const hidden = await call(user, row.method, url, body), none = await call(user, row.method, other(url), body && JSON.parse(other(JSON.stringify(body))));
+        expect({ ...hidden, text: other(hidden.text) }, `${user}: ${row.method} ${row.route} ${row.what ?? ""}`).toEqual(none);
+        tried++;
+      }
+    }
+    expect(tried).toBeGreaterThan(20);
+  });
+
+  // An invitation to own a space is as good as owning it, so it ends with the ownership of the person who sent it.
+  for (const [how, out] of [
+    ["taken out on the space's page", () => call("sarah", "DELETE", `/spaces/${enc("novapay")}/members/rob`, undefined)],
+    ["taken out under Plan and people", async () => { expect(takeOutOfSpaces(cf, "sarah", "rob@x.dev")).toMatchObject({ withdrawn: 1 }); return { status: 200, text: "" }; }],
+    ["made an editor", () => call("sarah", "PUT", `/spaces/${enc("novapay")}/members/rob`, { role: "editor" })]] as const)
+    it(`an owner who is ${how} brings nobody in any more`, async () => {
+      for (const u of ["rob", "eve"]) linkIdentity(cf, u, { issuer: "https://i", subject: u, email: `${u}@x.dev`, emailVerified: true });
+      addMember(cf, "novapay", "rob", "owner");
+      expect((await call("rob", "POST", `/spaces/${enc("novapay")}/invites`, { email: "eve@x.dev", role: "owner" })).status).toBe(200);
+      expect((await call("eve", "GET", "/me", undefined)).text).toContain('"invitations":[{');
+      expect((await out()).status).toBe(200);
+      const before = snapshot(), r = await call("eve", "POST", `/invitations/${enc("novapay")}`, { answer: "accept" });
+      expect(r.status, r.text).toBeGreaterThanOrEqual(400);
+      expect(snapshot()).toBe(before);
+      expect((await call("eve", "GET", "/context", undefined)).text).not.toMatch(CANARY);
+      cf.store.setMember(cf.store.spaces().find((s) => s.slug === "novapay" && !s.parent)!.id, "rob", "editor");
+    });
 });

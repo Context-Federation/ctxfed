@@ -4,7 +4,7 @@
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { isConfirmedRule, type Connection, type Entity, type Link, type Memory } from "../types.js";
-import { ENDED_REASON, Policy, REPLACED_BY } from "../policy.js";
+import { ended, ENDED_REASON, Policy, REPLACED_BY } from "../policy.js";
 import { tokens } from "../text.js";
 import { isCurrent, nowIso } from "../util.js";
 import { NEAR_DUPLICATE } from "../write.js";
@@ -168,8 +168,6 @@ export function keepMemory(cf: CF, user: string, keepId: string, dropId: string)
   if (no) throw new Error(no);
   if (isConfirmedRule(drop) && !isConfirmedRule(keep)) throw new Error("The one you'd keep isn't in force yet. Accept it first, or keep the other one.");
   if (isConfirmedRule(drop) && access.byId.get(drop.space)?.kind === "shared" && keep.space !== drop.space) throw new Error(`The rule you'd keep doesn't apply in ${access.path(drop.space)}, so the people there would lose it.`);
-  const now = nowIso();
-  cf.store.tx(() => {
-    cf.store.put("memory", { ...drop, valid_to: now, updated_at: now, extensions: { ...drop.extensions, [ENDED_REASON]: "duplicate", [REPLACED_BY]: keep.id } });
-  });
+  const gone = ended(drop, nowIso(), { user, client: "web" });
+  cf.store.tx(() => cf.store.put("memory", { ...gone, extensions: { ...gone.extensions, [ENDED_REASON]: "duplicate", [REPLACED_BY]: keep.id } }));
 }

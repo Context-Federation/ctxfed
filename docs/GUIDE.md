@@ -86,13 +86,17 @@ Ending or changing a memory can always be taken back, by anyone who may write it
 
 - **Undo** is in the message right after **End it** and after **Save changes**.
 - **Use this version**, under Earlier versions in a memory's panel (More), makes an earlier text count again. It is saved
-  as a new version in place of the current one, which joins the history: no version is ever rewritten or removed.
-- **Bring it back** is on everything that ended in **History** (Context, More), whose rows open the memory itself.
+  as a new version in place of the current one, which joins the history: no version is ever rewritten or removed. Each
+  wording is listed once.
+- **Bring it back** is on everything that ended in **History** (Context, More), whose rows open the memory itself
+  and say who ended it.
 
 It is done at once when nothing else happens. When something does, the panel says it before the button: which newer memory
-ends for it, who will see words they can't see now, or that an owner has to accept it. A rule in a shared space brought
-back by someone who isn't an owner is a suggestion that waits under Needs you, as any other. If something changed since
-the page was loaded, nothing is done and the page shows what is there now. AI tools can't bring anything back: they can
+ends for it, what a rule would be for then, who will see words they can't see now, or that an owner has to accept it. For a
+rule in a shared space, someone who isn't an owner has **Suggest it again** instead: it waits under Needs you, which tells the
+owner when the rule ended, and History says so until it is answered. What nobody had accepted when it ended waits again too.
+If something changed since the page was loaded, nothing is done and the panel shows what is there now. Another memory with
+the same words is never touched: when you have it already, or it waits already, that is said instead. AI tools can't bring anything back: they can
 only suggest it as something new. **Delete for good** is the exception: it says that it is final, and it is.
 
 `GET /api/v1/memories/<id>/history` returns the versions, each with `back` (what bringing it back would do, and `seen`)
@@ -357,7 +361,7 @@ In hosted mode, use Documents, Sources, Connect a source, or the JSON API: `GET 
   one, whoever asks. Only the person who entered it can make it read more; another owner enters their own. When that
   person stops being an owner of the space, or deletes their account (which deletes the credential), the source pauses
   until another owner takes it over: Resume for a public repository, or Enter your token (or API key) on the
-  Sources page. Replace token does the same for one that expired. The documents stay. A source that failed is named
+  Sources page. A repository that went private gets its token there too: Add a token. Replace token does the same for one that expired. The documents stay. A source that failed is named
   at the top of the Documents page.
 - **GitHub**: `repo`, `ref` (default branch), `include` and `exclude` globs (`**` matches any number of folders).
   By default: READMEs, `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` files, and Markdown under `docs/`, `adr/` and `rfc/`.

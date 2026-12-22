@@ -274,7 +274,7 @@ describe("imports (§6.1)", () => {
     const up = await put(sarah, s.csrf, "deploy.md", RUNBOOK + "Token: AKIAIOSFODNN7EXAMPLE\n");
     const upBody = await up.json() as { ok: boolean; change: string; id: string; redactions: number; message: string };
     expect(upBody).toMatchObject({ ok: true, change: "added", redactions: 1 });
-    expect(upBody.message).toContain("rotate");
+    expect(upBody.message).toContain("We took out 1 password or key before saving. Change it where it is used, because it was in a file.");
     expect(await (await put(sarah, s.csrf, "deploy.md", RUNBOOK + "Token: AKIAIOSFODNN7EXAMPLE\n")).json()).toMatchObject({ change: "unchanged" });
     const office = await put(sarah, s.csrf, "slides.pptx", "PK");
     expect(office.status).toBe(403);

@@ -15,7 +15,7 @@ import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
 import { schemaVersions } from "../migrations.js";
 import { timeline } from "./timeline.js";
-import { type Back, bringBack, Past, undoEdit } from "./back.js";
+import { type Back, bringBack, Past, type Same, undoEdit } from "./back.js";
 import { moveSuggestions, STALE_DAYS, setSpaceDescription, spaceOverview } from "./overview.js";
 import { mountLibraryApi } from "./api-library.js";
 import { mountKnowledgeApi } from "./api-knowledge.js";
@@ -297,14 +297,14 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   // what bringing it back would do (`back`), for people who may write there.
   router.get("/memories/:id/history", (req, res) => {
     const user = me(res), past = new Past(cf, user), { access } = past, id = String(req.params.id);
-    const versions: { id: string; kind: string; text: string; detail: string | null; from: string; space: string; created_at: string; ended_at: string | null; in_force: boolean; back?: Back; why?: string }[] = [];
+    const versions: { id: string; kind: string; text: string; detail: string | null; from: string; space: string; created_at: string; ended_at: string | null; in_force: boolean; back?: Back; why?: string; same?: Same }[] = [];
     const top = cf.store.get(id) as Memory | undefined, seen = new Set<string>();
     for (let cur = top; cur && cur.id.startsWith("mem_") && access.readable.has(cur.space) && !seen.has(cur.id) && versions.length < 50; cur = cur.supersedes ? cf.store.get(cur.supersedes) as Memory | undefined : undefined) {
       seen.add(cur.id);
       // Of one that counts now, its earlier versions can take its place; of one that ended, only itself.
       const x = access.writable.has(cur.space) && (isCurrent(top!) ? cur.id !== id : cur.id === id) ? past.offer(cur.id, isCurrent(top!) ? id : undefined) : undefined;
       versions.push({ id: cur.id, kind: cur.kind, text: cur.text, detail: cur.detail ?? null, from: writerLabel(cf, access, cur), space: access.path(cur.space),
-                      created_at: cur.created_at, ended_at: cur.valid_to ?? null, in_force: isCurrent(cur) && cur.state === "confirmed", ...(x ? "why" in x ? { why: x.why } : { back: x } : {}) });
+                      created_at: cur.created_at, ended_at: cur.valid_to ?? null, in_force: isCurrent(cur) && cur.state === "confirmed", ...(x ? "why" in x ? { why: x.why, ...(x.same ? { same: x.same } : {}) } : { back: x } : {}) });
     }
     if (!versions.length) return fail(res, 404, "That memory is gone.", "not_found");
     const newer = isCurrent(top!) ? undefined : past.newest(top!);

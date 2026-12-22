@@ -82,12 +82,17 @@ const gone = () => new CFError("rate_limited", "The upload stopped before the fi
 
 /** An upload's bytes, as long as they arrive in time: at most `CONVERT_LIMITS.bodyMs` for all of it. */
 export async function* inTime(body: AsyncIterable<Uint8Array | string>): AsyncGenerator<Uint8Array | string> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new ReadError("too_slow", "The file took too long to arrive. Try again on a faster connection.")), CONVERT_LIMITS.bodyMs); });
-  late.catch(() => undefined);
+  // Only the piece being waited for is told, so nothing is kept for the ones before it: an upload can have millions.
+  let late: ReadError | undefined, tell: (e: Error) => void = () => undefined;
+  const timer = setTimeout(() => { late = new ReadError("too_slow", "The file took too long to arrive. Try again on a faster connection."); tell(late); }, CONVERT_LIMITS.bodyMs);
   const it = body[Symbol.asyncIterator]();
   try {
-    for (;;) { const n = await Promise.race([it.next(), late]); if (n.done) return; yield n.value; }
+    for (;;) {
+      if (late) throw late;
+      const n = await new Promise<IteratorResult<Uint8Array | string>>((resolve, reject) => { tell = reject; it.next().then(resolve, reject); });
+      if (n.done) return;
+      yield n.value;
+    }
   } finally { clearTimeout(timer); }
 }
 

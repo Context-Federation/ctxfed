@@ -240,7 +240,7 @@ describe("the runner and who may do what (§3.4, §7.2, §7.4, §7.5)", () => {
     expect((await sources.update("sarah", v.id, { every_minutes: 15 })).schedule).toEqual({ every_minutes: 15 });
     expect(() => sources.syncNow("mia", v.id)).toThrow(/doesn't exist/);
     await expect(sources.remove("rob", v.id)).rejects.toMatchObject({ code: "forbidden_space" });
-    expect(await sources.remove("sarah", v.id)).toEqual({ documents: 6 });
+    expect(await sources.remove("sarah", v.id)).toEqual({ credential: false, documents: 6 });
     expect(cf.knowledge.source(v.id)).toBeUndefined();
     expect(docsOf(cf, v.id)).toEqual([]);
     void up;
@@ -479,9 +479,10 @@ describe("web API", () => {
       expect(add.status).toBe(201);
       const { source } = await add.json() as { source: { id: string } };
       await cf.sources!.idle();
-      const again = await (await call(rob, r, "GET", "/knowledge/sources?space=novapay")).json() as { can_manage: boolean; sources: { documents: number; last_run: { outcome: string } }[] };
+      const again = await (await call(rob, r, "GET", "/knowledge/sources?space=novapay")).json() as { can_manage: boolean; owners: string[]; sources: { documents: number; last_run: { outcome: string } }[] };
       expect(again.can_manage).toBe(false);
       expect(again.sources[0]).toMatchObject({ documents: 4, last_run: { outcome: "ok" } });
+      expect(again.owners).toEqual(["Sarah Chen"]);                       // who can do what an editor can't
       expect(JSON.stringify(again)).not.toContain("TESTONLY");
       expect(JSON.stringify(again)).not.toContain("cursor");
       const synced = await (await call(rob, r, "POST", `/knowledge/sources/${source.id}/sync?wait=1`)).json() as { report: { outcome: string; full_listing: boolean } };
@@ -491,7 +492,7 @@ describe("web API", () => {
       const runs = await (await call(rob, r, "GET", `/knowledge/sources/${source.id}/runs`)).json() as { runs: unknown[] };
       expect(runs.runs.length).toBe(2);
       expect((await call(rob, r, "DELETE", `/knowledge/sources/${source.id}`)).status).toBe(403);
-      expect(await (await call(sarah, s, "DELETE", `/knowledge/sources/${source.id}`)).json()).toMatchObject({ ok: true, message: "Removed, with its 4 documents and its saved credential." });
+      expect(await (await call(sarah, s, "DELETE", `/knowledge/sources/${source.id}`)).json()).toMatchObject({ ok: true, message: "Removed, with its 4 documents and its saved key." });
       // Without a key, sources are off. How to set them up is for the server's admin (e2e/flows.e2e.ts), not for an owner.
       cf.sources!.stop(); cf.sources = undefined;
       expect(await (await call(sarah, s, "GET", "/knowledge/sources?space=novapay")).json()).toMatchObject({ enabled: false, visible: false, message: expect.not.stringContaining("CF_SOURCES_KEY") });

@@ -48,7 +48,7 @@ export interface SourceProfile {
    * credential is bound to it, so changing it always takes a new credential (§3.4).
    */
   target(config: Record<string, unknown>): string;
-  /** A short summary of the scope for lists ("novapay/api, main, 11 patterns"). */
+  /** A short summary of the scope for lists ("novapay/api, branch main"). */
   summary(config: Record<string, unknown>): string;
   /** A default name for a new source. */
   defaultName(config: Record<string, unknown>): string;

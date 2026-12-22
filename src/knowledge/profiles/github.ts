@@ -7,6 +7,7 @@
 //   an hour); private ones need a fine-grained token with read-only Contents and Metadata.
 import { headingOf } from "../chunk.js";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { ReadError, readText } from "../normalise.js";
 import { matchesAny } from "../glob.js";
 import { SourceError, type UpstreamItem } from "../types.js";
@@ -74,7 +75,7 @@ export const github: SourceProfile = {
 
   needsCredential: (c) => cfgOf(c).private === true,
   target: (c) => `github.com/${cfgOf(c).repo.toLowerCase()}`,
-  summary: (c) => { const g = cfgOf(c); return `${g.repo}${g.ref ? ` at ${g.ref}` : ""}, ${g.include.length} pattern${g.include.length === 1 ? "" : "s"}`; },
+  summary: (c) => { const g = cfgOf(c); return [g.repo, g.ref ? `branch ${g.ref}` : "", isDeepStrictEqual(g.include, GITHUB_DEFAULT_INCLUDE) ? "" : `only ${g.include.slice(0, 3).join(", ")}${g.include.length > 3 ? ` and ${g.include.length - 3} more` : ""}`].filter(Boolean).join(", "); },
   defaultName: (c) => cfgOf(c).repo,
 
   async check(ctx) {

@@ -30,6 +30,20 @@ export function oneLine(s: string): string {
 
 export const normText = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
+interface Said { space: string; kind: string; text: string }
+/** Finds memories of the same space and kind with the same words (§7.3). A text is only read in full, once, when another begins the same way. */
+export function sameWords<T extends Said>(all: Iterable<T>): (m: Said) => T[] {
+  const key = (m: Said) => `${m.space}|${m.kind}|${normText(m.text.slice(0, 200)).slice(0, 40)}`;
+  const group = (xs: Iterable<T>, by: (m: T) => string) => { const g = new Map<string, T[]>(); for (const m of xs) { const k = by(m), there = g.get(k); if (there) there.push(m); else g.set(k, [m]); } return g; };
+  const starts = group(all, key), whole = new Map<string, Map<string, T[]>>();
+  return (m) => {
+    const k = key(m), there = starts.get(k);
+    if (!there) return [];
+    let words = whole.get(k); if (!words) whole.set(k, words = group(there, (o) => normText(o.text)));
+    return words.get(normText(m.text)) ?? [];
+  };
+}
+
 export function cutAtSentence(s: string, max: number): string {
   if (s.length <= max) return s;
   const cut = s.slice(0, max);

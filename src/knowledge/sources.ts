@@ -294,7 +294,7 @@ export class Sources {
   }
 
   /** Deletes a source with its documents and credential (owners; §7.5, §11.1). */
-  async remove(user: string, id: string): Promise<{ documents: number }> {
+  async remove(user: string, id: string): Promise<{ documents: number; credential: boolean }> {
     const src = this.sourceFor(user, id, "owner");
     this.cf.hooks.beforeSource?.({ action: "delete", user, space: src.space, kind: src.kind });
     const documents = this.cf.knowledge.documentCount(id);
@@ -302,7 +302,7 @@ export class Sources {
     if (src.credential) await this.opts.credentials.delete(src.credential.id);
     this.cf.knowledge.deleteSource(id, user);
     log("INFO", "source removed", { event: "source_removed", source: id, kind: src.kind, user });
-    return { documents };
+    return { documents, credential: !!src.credential };
   }
 
   /** Asks for a run now (editors and owners). Resolves when it is queued; `wait` resolves with the run report. */

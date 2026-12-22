@@ -154,6 +154,15 @@ describe("files are read by a process with limits", { timeout: 60_000 }, () => {
     await expect(readOriginal("application/pdf", inTime(never()), LIMITS)).rejects.toMatchObject({ code: "too_slow" });
   });
 
+  it("an upload in millions of tiny pieces takes no memory for the pieces that were read", async () => {
+    const used = () => process.memoryUsage().heapUsed / 1048576, before = used();
+    let most = 0, n = 0;
+    const tiny = async function* () { for (let i = 0; i < 1_000_000; i++) yield "a"; };
+    for await (const _ of inTime(tiny())) if (++n % 100_000 === 0) most = Math.max(most, used() - before);
+    expect(n).toBe(1_000_000);
+    expect(most).toBeLessThan(150);                                      // it was about 1 KB for each piece
+  });
+
   it("asks to try again when the process can't start, instead of blaming the file", async () => {
     const node = process.execPath;
     process.execPath = "/nowhere/node";

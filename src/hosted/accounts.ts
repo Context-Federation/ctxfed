@@ -4,6 +4,7 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { ulid } from "ulid";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
+import { ENDED_BY, REOPENED } from "../policy.js";
 import { log } from "../log.js";
 import { CFError, type Role, type Space } from "../types.js";
 import { byPlace, isOurs, nameRefusal, SHORT_NAME, shortName, spaceWords, typedName } from "../names.js";
@@ -397,6 +398,7 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
     db.prepare("DELETE FROM pending_moves WHERE by_user = ?").run(user);
     // Their records in shared spaces stay, without a known author: someone who later gets the same id isn't them.
     db.prepare("UPDATE records SET json = json_remove(json, '$.provenance.actor.user') WHERE json_extract(json, '$.provenance.actor.user') = ?").run(user);
+    for (const x of [ENDED_BY, REOPENED]) db.prepare(`UPDATE records SET json = json_remove(json, '$.extensions."${x}".user') WHERE json_extract(json, '$.extensions."${x}".user') = ?`).run(user);
     tryRun("DELETE FROM credentials WHERE user = ?", user);
     tryRun("DELETE FROM invites WHERE user = ?", user);
     // Invitations waiting for them go too: one of those could open a new account the moment this one is gone.

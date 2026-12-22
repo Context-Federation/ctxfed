@@ -10,7 +10,7 @@ import { spacesForUser } from "./accounts.js";
 import { displayName } from "./signin.js";
 import { resolveCitation } from "../knowledge/tools.js";
 import { overlap, tokens } from "../text.js";
-import { isCurrent } from "../util.js";
+import { isCurrent, sameWords } from "../util.js";
 import { NEAR_DUPLICATE } from "../write.js";
 
 /** What the sign-out button calls the signed-in person: their email, or their name. */
@@ -122,12 +122,22 @@ export function pendingFor(cf: CF, user: string, only?: string) {
   const there = (space: string) => { let ms = inSpace.get(space); if (!ms) inSpace.set(space, ms = cf.store.memories([space])); return ms; };
   const wordsOf = (m: Memory) => { let w = words.get(m.id); if (!w) words.set(m.id, w = new Set(tokens(m.text))); return w; };
   const alike = (m: Memory) => there(m.space).find((o) => o.id !== m.id && o.state === "confirmed" && !o.valid_to && o.kind === m.kind && o.about[0] === m.about[0] && overlap(wordsOf(o), wordsOf(m)) >= NEAR_DUPLICATE);
+  // Words that were in force before: whoever answers may have ended them.
+  const past = new Map<string, ReturnType<typeof sameWords<Memory>>>();
+  const before = (m: Memory, replaces: { id: string }[]) => {
+    let find = past.get(m.space); if (!find) past.set(m.space, find = sameWords(there(m.space).filter((o) => o.state === "confirmed" && o.valid_to && !isCurrent(o))));
+    const last = find(m).sort((a, b) => b.valid_to!.localeCompare(a.valid_to!))[0];
+    if (!last) return null;
+    const chain = new Set<string>();
+    for (let id = m.supersedes; id && !chain.has(id); id = (cf.store.get(id) as Memory | undefined)?.supersedes ?? null) chain.add(id);
+    return { ended_at: last.valid_to!, version: replaces.some((o) => chain.has(o.id)) && chain.has(last.id) };
+  };
   const proposed = waitingMemories(cf, v).filter((m) => !only || m.id === only).map((m) => {
     // What accepting it ends: what it would replace, and what holds its place now.
     const replaces = policy.ends(m, there(m.space)).map((o) => ({ id: o.id, text: o.text }));
-    const context = proposalContext(cf, access, m, v.users, alike);
+    const context = proposalContext(cf, access, m, v.users, alike), earlier = before(m, replaces);
     return { id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: m.created_at, until: m.valid_to ?? null,
-             replaces, ...context, seen: seenOf(m, [m.valid_to ?? null, replaces, context.widening ?? null]) };
+             replaces, before: earlier, ...context, seen: seenOf(m, [m.valid_to ?? null, replaces, context.widening ?? null, earlier]) };
   });
   return { proposed, moves: only ? [] : waitingMoves(cf, v), conn: v.conn };
 }

@@ -46,7 +46,7 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
       if (role === "reader") { res.json({ enabled: true, visible: false, sources: [], kinds: [] }); return; }
       const src = cf.sources;
       res.json({
-        enabled: true, visible: true, can_manage: role === "owner", members: src.memberCount(s.id), space: access.path(s.id),
+        enabled: true, visible: true, can_manage: role === "owner", owners: cf.store.users().filter((u) => access.role(u.id, s.id) === "owner").map((u) => u.label ?? u.id).slice(0, 20), members: src.memberCount(s.id), space: access.path(s.id),
         min_every_minutes: src.minEvery, server_proposals: cf.serverProposals, schedules: SCHEDULE_CHOICES.filter((m) => m >= src.minEvery),
         kinds: [...src.profiles.values()].map((p) => ({ kind: p.kind, label: p.label, credential: p.credential ?? null })),
         sources: src.list(user, access.path(s.id)),
@@ -61,7 +61,7 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
       const view = await sources().add(user, { space: b.space as string, kind: b.kind as string, name: b.name as string,
         config: (b.config && typeof b.config === "object" ? b.config : {}) as Record<string, unknown>, secret: typeof b.secret === "string" ? b.secret : undefined,
         every_minutes: b.every_minutes as number | null | undefined });
-      res.status(201).json({ source: view, message: `Connected. The first sync has started; documents appear here as they are read.` });
+      res.status(201).json({ source: view, message: `Connected. Its documents appear under Documents as they are read.` });
     } catch (e) { send(res, e); }
   });
 
@@ -75,7 +75,7 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
       res.json({ source: view, message: input.state === "paused" ? "Paused. It won't sync until it's resumed." : input.state === "active" ? "Resumed."
         : input.propose === "on_change" ? "Turned on. After each sync, the assistant drafts memories from new and changed documents; they wait for you under Needs you."
         : input.propose !== undefined ? "Turned off. Nothing is drafted from this source."
-        : input.secret !== undefined ? "Saved. The new credential works, and the source is syncing now." : "Saved." });
+        : input.secret !== undefined ? "Saved. It works, and the documents are being read now." : "Saved." });
     } catch (e) { send(res, e); }
   });
 
@@ -103,7 +103,7 @@ export function mountSourcesApi(router: Router, cf: CF, me: (res: Response) => s
   router.delete("/knowledge/sources/:id", async (req, res) => {
     try {
       const r = await sources().remove(me(res), String(req.params.id));
-      res.json({ ok: true, message: `Removed, with its ${r.documents} document${r.documents === 1 ? "" : "s"} and its saved credential.` });
+      res.json({ ok: true, message: `Removed, with its ${r.documents} document${r.documents === 1 ? "" : "s"}${r.credential ? " and its saved key" : ""}.` });
     } catch (e) { send(res, e); }
   });
 }

@@ -59,7 +59,11 @@ All notable changes to this project are listed here. The format follows
   in History, whose rows now open the memory. Only for signed-in people who may write there, bound to what the page showed;
   a shared rule brought back by someone who isn't an owner waits for one, and what it would replace or show to others is said
   first (spec §7.5 and §8.1, fixture F34). `POST /api/v1/memories/:id/reopen`; `undo` in the answers of `PATCH /memories/:id`
-  and `POST /items/:id/end`; `GET /memories/:id/history` returns `space`, `in_force`, `back`, `why` and `newer`.
+  and `POST /items/:id/end`; `GET /memories/:id/history` returns `space`, `in_force`, `back`, `why`, `same` and `newer`.
+  It ends exactly what the page named and touches no other memory with the same words. History calls a suggestion one, says
+  who it waits for and who ended a memory (`waits`, `again`, `by`); Needs you says when the same words were in force before.
+- Back on a phone closes the panels of History and Add documents. Adding files says in the panel what arrived and what didn't,
+  and tries again only what can work. A GitHub source that needs a token has a button for it, and paused sources say so.
 - The edit panel shows and saves a memory's longer note (`detail`), which used to be dropped by an edit.
 - **Share with other people** (`/app/share`): one screen with a name, email addresses and Create, for a family, a team or a
   company. The space keeps the name as typed (Apollo Labs) beside its short name (`apollo-labs`). `POST /api/v1/spaces` takes

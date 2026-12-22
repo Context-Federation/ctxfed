@@ -176,7 +176,9 @@ describe("web sign-in with a provider", () => {
     for (const path of ["/signin/nobody", "/signin/nobody?return=/app/", "/signin/__proto__"]) {
       const r = await fetch(h.base + path, { redirect: "manual", headers: { accept: "text/html" } });
       expect(r.status, path).toBe(404);
-      expect(await r.text()).toContain("Page not found");
+      const page = await r.text();
+      expect(page).toContain("Go to the sign-in page to choose how to sign in.");
+      expect(page).toMatch(/<a class="btn" href="\/login"[^>]*>Sign in</);
     }
     h.close();
   });

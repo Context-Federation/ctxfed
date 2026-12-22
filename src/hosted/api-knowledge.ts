@@ -172,5 +172,5 @@ export function summary(r: RunReport) {
   const message = change === "added" ? "Added." : change === "updated" ? "Updated: a new version replaced the old text." : change === "unchanged" ? "Already here, unchanged."
     : d?.message ?? "The file could not be read.";
   return { ok: change !== "skipped" && change !== "failed", change, id, redactions: d?.redactions ?? 0, ...(d?.code ? { error: d.code } : {}), message:
-    `${message}${d?.redactions ? ` ${d.redactions} secret${d.redactions === 1 ? " was" : "s were"} replaced with [REDACTED]; rotate ${d.redactions === 1 ? "it" : "them"} where it came from.` : ""}` };
+    `${message}${d?.redactions ? ` We took out ${d.redactions} ${d.redactions === 1 ? "password or key" : "passwords or keys"} before saving. Change ${d.redactions === 1 ? "it where it is" : "them where they are"} used, because ${d.redactions === 1 ? "it was" : "they were"} in a file.` : ""}` };
 }

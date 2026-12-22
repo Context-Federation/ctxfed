@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
+import { pendingFor } from "../src/hosted/review.js";
 import { safeReturn } from "../src/hosted/sessions.js";
 import { createHostedApp } from "../src/hosted/server.js";
 import type { Memory } from "../src/types.js";
@@ -42,7 +43,7 @@ async function csrfOf(cookie: string): Promise<string> {
 }
 
 const decide = (id: string, action: string, csrf: string, cookie: string) => fetch(`${base}/api/v1/review/${id}`, { method: "POST",
-  headers: { cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: JSON.stringify({ action }) });
+  headers: { cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: JSON.stringify({ action, seen: pendingFor(cf, "sarah").proposed.find((p) => p.id === id)?.seen }) });
 
 async function propose(text: string, space = "~") {
   const r = await cf.callTool(agent("sarah", ["~", "novapay"]), "remember", { memories: [{ kind: "rule", text, space }] });

@@ -163,6 +163,25 @@ export class Policy {
     }
   }
 
+  /**
+   * Takes this person's own confirmation back while nothing happened to the memory since: it waits again, and what it had
+   * ended (`confirm` gave both the same moment) is current again. False when that is no longer possible, or not theirs.
+   */
+  unconfirm(m: Memory): boolean {
+    const by = m.provenance.confirmed_by, at = by?.at;
+    if (!this.who.person || m.state !== "confirmed" || !isCurrent(m) || !at || by?.via !== "review_ui" || by.user !== this.who.user || m.updated_at !== at
+      || !this.edits(m.space) || this.retireRecordRefusal(m)) return false;
+    const chain: Memory[] = [], seen = new Set([m.id]);
+    for (let id = m.supersedes; id && !seen.has(id);) { seen.add(id); const o = this.store.get(id) as Memory | undefined; if (!o) break; chain.push(o); id = o.supersedes; }
+    const slot = this.store.memories([m.space]).filter((o) => o.kind === m.kind && o.about[0] === m.about[0] && !seen.has(o.id));
+    const ended = [...chain, ...slot].filter((o) => o.id !== m.id && o.valid_to === at && o.updated_at === at);
+    if (ended.some((o) => !this.edits(o.space) || this.retireRecordRefusal(o))) return false;
+    const now = nowIso();
+    this.store.put("memory", { ...m, state: "proposed", updated_at: now, provenance: { ...m.provenance, confirmed_by: null } });
+    for (const o of ended) this.store.put("memory", { ...o, valid_to: null, updated_at: now });
+    return true;
+  }
+
   /** Whether this person may confirm a waiting move of `rec` to the space `to`. */
   mayConfirmMove(rec: AnyRecord | undefined, to: string): boolean {
     const dest = this.access.byId.get(to);

@@ -158,7 +158,7 @@ describe("moving at once", () => {
   });
 
   it("an editor's rule waits for an owner, and the page said so; taking it back puts it in force for the editor again", async () => {
-    const { api, write, look, move, undo, at } = await world();
+    const { cf, api, write, look, move, undo, at } = await world();
     const rule = await write("bob", "Review every migration.", { kind: "rule" });
     expect(at(rule).state).toBe("confirmed");
     expect((await look("bob", [rule], "novapay")).rules).toEqual({ in_force: 0, wait: 1, owners: ["Sarah Chen"], yours: false });
@@ -170,7 +170,7 @@ describe("moving at once", () => {
     expect(at(rule)).toEqual({ space: "~", state: "confirmed", by: "bob" });
     // Once an owner accepted it, it is the space's: no way back for the editor.
     const again = await move("bob", [rule], "novapay");
-    expect((await api("sarah", `/review/${rule}`, { action: "confirm" })).status).toBe(200);
+    expect((await api("sarah", `/review/${rule}`, { action: "confirm", seen: pendingFor(cf, "sarah").proposed.find((p) => p.id === rule)!.seen })).status).toBe(200);
     const back = await undo("bob", again.body.undo);
     expect(back.status).toBe(409);
     expect(back.body).toMatchObject({ reason: "accepted", by: ["Sarah Chen"], message: "Nothing was moved. Only an owner of novapay (Sarah Chen) can move its rules out." });
@@ -178,9 +178,9 @@ describe("moving at once", () => {
   });
 
   it("a rule the owner turned down is gone, and Undo says so", async () => {
-    const { api, write, move, undo } = await world();
+    const { cf, api, write, move, undo } = await world();
     const rule = await write("bob", "Review every migration.", { kind: "rule" }), r = await move("bob", [rule], "novapay");
-    expect((await api("sarah", `/review/${rule}`, { action: "reject" })).status).toBe(200);
+    expect((await api("sarah", `/review/${rule}`, { action: "reject", seen: pendingFor(cf, "sarah").proposed.find((p) => p.id === rule)!.seen })).status).toBe(200);
     expect(await undo("bob", r.body.undo)).toMatchObject({ status: 409, body: { reason: "gone" } });
   });
 
@@ -332,7 +332,7 @@ describe("an AI tool can't confirm a move", () => {
     // Accepting a rule in Review is about the rule, not about a move of it that also waits.
     const mine = (await tool("bob", { memories: [{ kind: "rule", text: "Ask before spending money." }] })).structuredContent.created[0].id as string;
     await ask(mine);
-    expect((await api("bob", `/review/${mine}`, { action: "confirm" })).status).toBe(200);
+    expect((await api("bob", `/review/${mine}`, { action: "confirm", seen: pendingFor(cf, "bob").proposed.find((p) => p.id === mine)!.seen })).status).toBe(200);
     expect(at(mine)).toEqual({ space: "~", state: "confirmed", by: "bob" });
     expect([await eves(), cf.store.pendingMoves().length]).toEqual([0, 1]);
   });

@@ -178,18 +178,22 @@ describe("the review (§9.5)", () => {
       { kind: "decision", text: "The platform team took over the expense API.", about: ["expense-api"], space: "acme", source: cite() },
       { kind: "fact", text: "Expense API docs live in the README.", about: ["expense-api"], space: "acme", source: cite() },
     ]);
-    const review = (await (await fetch(`${base}/api/v1/review`, { headers: { cookie } })).json()) as { proposed: { id: string; citation?: unknown }[] };
+    const review = (await (await fetch(`${base}/api/v1/review`, { headers: { cookie } })).json()) as { proposed: { id: string; citation?: unknown; seen: string }[] };
+    const seen = review.proposed.map((x) => x.seen), first = review.proposed.find((x) => x.id === r.created[0].id)!.seen;
     expect(review.proposed.find((x) => x.id === r.created[0].id)?.citation).toBeTruthy();
-    const bad = await post(`/review/${r.created[0].id}`, { action: "confirm", text: "key AKIAIOSFODNN7EXAMPLE" });
+    const bad = await post(`/review/${r.created[0].id}`, { action: "confirm", text: "key AKIAIOSFODNN7EXAMPLE", seen: first });
     expect(bad.status).toBe(400);
-    expect((await post(`/review/${r.created[0].id}`, { action: "confirm", text: "The platform team reviews deploys." })).status).toBe(200);
+    expect((await post(`/review/${r.created[0].id}`, { action: "confirm", text: "The platform team reviews deploys.", seen: first })).status).toBe(200);
     expect((cf.store.get(r.created[0].id) as Memory)).toMatchObject({ text: "The platform team reviews deploys.", state: "confirmed" });
-    const all = await post(`/review/documents/${doc}`, { action: "confirm", except: [r.created[2].id] });
+    // Nothing the page didn't show is decided with the rest.
+    expect((await post(`/review/documents/${doc}`, { action: "confirm", seen: [] })).status).toBe(409);
+    expect((cf.store.get(r.created[1].id) as Memory).state).toBe("proposed");
+    const all = await post(`/review/documents/${doc}`, { action: "confirm", except: [r.created[2].id], seen });
     expect(((await all.json()) as { count: number }).count).toBeGreaterThanOrEqual(1);
     expect((cf.store.get(r.created[1].id) as Memory).state).toBe("confirmed");
     expect((cf.store.get(r.created[2].id) as Memory).state).toBe("proposed");
-    expect((await post(`/review/documents/${doc}`, { action: "reject" })).status).toBe(200);
-    expect((await post(`/review/documents/${doc}`, { action: "reject" })).status).toBe(404);
+    expect((await post(`/review/documents/${doc}`, { action: "reject", seen })).status).toBe(200);
+    expect((await post(`/review/documents/${doc}`, { action: "reject", seen })).status).toBe(404);
   });
 });
 

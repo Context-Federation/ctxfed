@@ -1,6 +1,7 @@
 // What waits for a person's review (spec §8.1, §9.4), for the web app's Review page and the brief.
 // - Rules written by an agent start as proposed and are not obeyed until confirmed.
 // - Moves that widen who can see a record wait for an editor of both spaces.
+import { createHash } from "node:crypto";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import { Policy } from "../policy.js";
@@ -78,6 +79,10 @@ function proposalContext(cf: CF, access: Access, m: Memory) {
   return out;
 }
 
+/** What an answer in the app is bound to: everything about a suggestion that the page shows or that decides what accepting
+ *  it does. Different when any of it changed since. */
+const seenOf = (m: Memory, shown: unknown[]) => createHash("sha256").update(JSON.stringify([m.id, m.kind, m.text, m.detail ?? null, m.space, m.about, m.scope, m.key ?? null, shown])).digest("base64url");
+
 export function pendingFor(cf: CF, user: string) {
   const conn = webConnection(cf, user);
   const access = new Access(cf.store, conn);
@@ -85,8 +90,13 @@ export function pendingFor(cf: CF, user: string) {
   const proposed = cf.store.memories(access.readable)
     .filter((m: Memory) => m.state === "proposed" && !m.valid_to && cf.mayDecide(user, m))
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((m) => ({ id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: m.created_at,
-                   ...proposalContext(cf, access, m) }));
+    .map((m) => {
+      // What accepting it ends: the memory it would replace.
+      const replaces = policy.replaces(m).filter((o) => o.state === "confirmed").map((o) => ({ id: o.id, text: o.text }));
+      const context = proposalContext(cf, access, m);
+      return { id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), by: writerLabel(cf, access, m), at: m.created_at,
+               replaces, ...context, seen: seenOf(m, [replaces, context.widening ?? null]) };
+    });
   const moves = cf.store.pendingMoves().flatMap((mv) => {
     const rec = cf.store.get(mv.record);
     if (!rec || !policy.mayConfirmMove(rec, mv.to_space)) return [];

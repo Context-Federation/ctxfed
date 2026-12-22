@@ -1,6 +1,7 @@
 // The space overview (GET /api/v1/spaces/:path/overview), its description edit, and the graph's space filter:
 // what each member sees, that nothing from a sub-space they can't read is counted or named, the checklist's ticks
 // from real state, and a product's plan refusal shown as unavailable rather than an error.
+import { pendingFor } from "../src/hosted/review.js";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
@@ -139,7 +140,7 @@ describe("space overview", () => {
     expect(s.review).toBe(false);
     const o = (await api("sarah", overview)).body;
     expect(o.review.items.find((i: { id: string }) => i.id === id)).toMatchObject({ what: "proposal", from_document: true });
-    expect((await api("sarah", `/review/${id}`, { method: "POST", body: { action: "confirm" } })).status).toBe(200);
+    expect((await api("sarah", `/review/${id}`, { method: "POST", body: { action: "confirm", seen: pendingFor(cf, "sarah").proposed.find((p) => p.id === id)!.seen } })).status).toBe(200);
     s = await steps();
     expect(s.review).toBe(true);
     // Personal spaces have no checklist.

@@ -9,7 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setPassword } from "../src/hosted/accounts.js";
 import { createHookKey, listHookKeys } from "../src/hosted/hookkeys.js";
-import { lookAtMove } from "../src/hosted/moving.js";
+import { pendingFor } from "../src/hosted/review.js";
+import { lookAtMove, moveOutcomes } from "../src/hosted/moving.js";
 import { createHostedApp } from "../src/hosted/server.js";
 import type { Connection } from "../src/types.js";
 
@@ -76,6 +77,12 @@ interface Row {
   skipAllowed?: string;
 }
 const seenBy = (user: string, id: string, to: string) => lookAtMove(cf, user, [id]).spaces.find((s) => s.path === to)!.seen;
+/** Sarah's own tool asked to move this to novapay: the waiting move, and what her page shows for it. */
+const asked = (record: string) => {
+  let m = cf.store.pendingMoves().find((x) => x.record === record);
+  if (!m) { cf.store.addPendingMove({ id: `mov_matrix${++n}`, record, to_space: cf.store.spaces().find((s) => s.slug === "novapay" && !s.parent)!.id, by_user: "sarah", created_at: "2026-12-01T00:00:00.000Z" }); m = cf.store.pendingMoves().find((x) => x.record === record)!; }
+  return { id: m.id, seen: moveOutcomes(cf, "sarah", [{ ids: [record], to: "novapay" }])[0].dest.seen };
+};
 const enc = encodeURIComponent;
 const spaces: Where[] = ["team", "board"];
 const at = (rest: string) => (_: string, w: Where) => `/spaces/${enc(PATH[w])}${rest}`;
@@ -93,7 +100,9 @@ const ROWS: Row[] = [
   { method: "GET", route: "/memories/:id/history", min: "reader", make: fact },
   { method: "POST", route: "/items/:id/end", min: "editor", make: fact },
   { method: "DELETE", route: "/items/:id", min: "editor", make: fact },
-  { method: "POST", route: "/review/:id", min: "owner", make: rule, body: () => ({ action: "confirm" }) },
+  { method: "POST", route: "/review/:id", min: "owner", make: rule, body: (id) => ({ action: "confirm", seen: pendingFor(cf, "sarah").proposed.find((p) => p.id === id)!.seen }) },
+  { method: "POST", route: "/review/:id", what: "a move an AI tool asked for", min: "owner", make: fact, where: ["personal"], url: (id) => `/review/${asked(id).id}`, body: (id) => ({ action: "confirm", seen: asked(id).seen }) },
+  { method: "POST", route: "/review/:id", what: "taking an accepted rule back", min: "owner", make: confirmedRule, body: () => ({ action: "undo" }) },
   { method: "POST", route: "/review/source-changed/:id", min: "owner", make: fact, body: () => ({ action: "still_true" }), skipAllowed: "nothing changed; see drafting-freshness.test.ts" },
   { method: "POST", route: "/review/documents/:doc", min: "owner", make: doc, body: () => ({ action: "reject" }), skipAllowed: "no proposals; see proposals.test.ts" },
   { method: "POST", route: "/bulk", min: "editor", soft: true, make: async (w) => `${await fact(w)},${await entity(w)}`, body: (ids) => { const [id, about] = ids.split(","); return { ids: [id], add_about: [about] }; } },

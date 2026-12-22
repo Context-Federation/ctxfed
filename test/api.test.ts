@@ -82,7 +82,7 @@ describe("web app API", () => {
     const review = await api(sarah, "/review");
     const rule = review.body.proposed[0];
     expect(rule.text).toBe("Always answer in British English.");
-    expect((await api(sarah, `/review/${rule.id}`, { method: "POST", body: { action: "confirm" } })).status).toBe(200);
+    expect((await api(sarah, `/review/${rule.id}`, { method: "POST", body: { action: "confirm", seen: rule.seen } })).status).toBe(200);
     expect((await api(sarah, "/review")).body.proposed).toHaveLength(0);
     expect((await api(sarah, "/brief")).body.markdown).toContain("Always answer in British English.");
     expect((await api(sarah, "/graph")).body.nodes.length).toBeGreaterThan(1);
@@ -92,7 +92,7 @@ describe("web app API", () => {
   it("keeps a proposed rule as a preference instead", async () => {
     const { cf, sarah, api, close } = await setup();
     const rule = (await api(sarah, "/review")).body.proposed[0];
-    const r = await api(sarah, `/review/${rule.id}`, { method: "POST", body: { action: "as_preference" } });
+    const r = await api(sarah, `/review/${rule.id}`, { method: "POST", body: { action: "as_preference", seen: rule.seen } });
     expect(r.status).toBe(200);
     expect((await api(sarah, "/review")).body.proposed).toHaveLength(0);
     const pref = cf.store.get(r.body.id) as { kind: string; state: string; supersedes: string; text: string };
@@ -211,9 +211,11 @@ describe("security review", () => {
     expect(move.body).toMatchObject({ matched: 2, moved: { done: 0, proposed: 2 } });
     const group = move.body.review_group as string;
     const review = (await api(sarah, "/review")).body;
-    expect(review.moves.filter((m: { group?: string }) => m.group === group)).toHaveLength(2);
-    expect((await api(rob, `/review/${group}`, { method: "POST", body: { action: "confirm" } })).status).toBe(404);
-    expect((await api(sarah, `/review/${group}`, { method: "POST", body: { action: "confirm", except: [review.moves[0].id] } })).body).toEqual({ ok: true });
+    const ask = review.moves.find((m: { id: string }) => m.id === group);
+    expect(ask).toMatchObject({ to: "team", by: null, more: { count: 1, names: ["Rob Diaz"] }, invited: 0 });
+    expect(ask.items).toHaveLength(2);
+    expect((await api(rob, `/review/${group}`, { method: "POST", body: { action: "confirm", seen: ask.seen } })).status).toBe(404);
+    expect((await api(sarah, `/review/${group}`, { method: "POST", body: { action: "confirm", seen: ask.seen, except: [ask.items[0].move] } })).body).toEqual({ ok: true });
     const after = (await api(sarah, "/context")).body.memories.filter((m: { id: string }) => ids.includes(m.id)).map((m: { space: string }) => m.space).sort();
     expect(after).toEqual(["team", "~"]);
     const dossier = await api(sarah, `/dossier?topic=${encodeURIComponent("space:team")}`);

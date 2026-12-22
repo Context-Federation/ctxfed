@@ -69,6 +69,9 @@ function alsoSaved(r: AnyRecord): MoveItem["saved"] {
   return out;
 }
 
+const describe = (r: AnyRecord): MoveItem => ({ id: r.id, what: isMemory(r) ? "memory" : isEntity(r) ? "subject" : "link", text: text(r),
+  detail: (isMemory(r) ? r.detail : isEntity(r) ? r.description : null) ?? null, aliases: isEntity(r) ? r.aliases ?? [] : [], saved: alsoSaved(r) });
+
 /** One person's view of their spaces and tools at one moment. */
 class View {
   readonly access: Access;
@@ -202,10 +205,16 @@ export function lookAtMove(cf: CF, user: string, ids: string[], opts: { offer?: 
     .sort((a, b) => Number(a.path.startsWith("~")) - Number(b.path.startsWith("~")) || a.path.localeCompare(b.path));
   const memories = records.filter(isMemory).length;
   return { ids: records.map((r) => r.id), memories, others: records.length - memories,
-           items: records.map((r) => ({ id: r.id, what: isMemory(r) ? "memory" : isEntity(r) ? "subject" : "link", text: text(r),
-             detail: (isMemory(r) ? r.detail : isEntity(r) ? r.description : null) ?? null, aliases: isEntity(r) ? r.aliases ?? [] : [], saved: alsoSaved(r) })),
+           items: records.map(describe),
            from: [...new Set(records.map((r) => r.space))].map((s) => ({ path: access.path(s), others: view.people(view.audience(s)).count })).sort((a, b) => a.path.localeCompare(b.path)),
            offers, spaces };
+}
+
+/** What moving each of these to its space would mean, for the answers to moves that already wait (§8.1). Its `seen` binds
+ *  an answer to what the page showed. */
+export function moveOutcomes(cf: CF, user: string, moves: { ids: string[]; to: string }[]): { dest: Destination; items: MoveItem[] }[] {
+  const view = new View(cf, user);
+  return moves.map(({ ids, to }) => { const records = view.read(ids); return { dest: view.destination(view.access.byPath(to)!, records).dest, items: records.map(describe) }; });
 }
 
 /** One way back: what to send to POST /bulk to undo a move. `restore`: rules that were in force before it. */

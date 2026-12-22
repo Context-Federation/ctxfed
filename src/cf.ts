@@ -433,6 +433,14 @@ export class CF {
     return true;
   }
 
+  /** Takes back a confirmation this person just gave (web app, "Undo"): the memory waits again. */
+  undoConfirm(byUser: string, id: string): boolean {
+    const m = this.store.get(id) as Memory | undefined;
+    if (!m || !id.startsWith("mem_") || !this.mayDecide(byUser, m)) return false;
+    const access = new Access(this.store, { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" });
+    return this.store.tx(() => new Policy(this.store, access, { user: byUser, person: true }).unconfirm(m));
+  }
+
   /**
    * A `remember` call by a person in the web app that is decided in the same step (a move by hand, §8.1): the product's
    * hooks first, as for any call, then `decide` in one transaction. `write` makes the call's changes; whatever `decide`

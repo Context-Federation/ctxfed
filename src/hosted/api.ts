@@ -5,10 +5,10 @@
 import express, { type Express, type Request, type Response, type Router } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { Access } from "../access.js";
-import type { CF } from "../cf.js";
+import { CF } from "../cf.js";
 import { CFError, type Connection, type Entity, type Memory } from "../types.js";
 import { isCurrent } from "../util.js";
-import { spacesForUser } from "./accounts.js";
+import { invitesForUser, spacesForUser } from "./accounts.js";
 import { mountSettingsApi, type SettingsApiOptions } from "./api-settings.js";
 import { graphData } from "./graph.js";
 import { active, count, health } from "../metrics.js";
@@ -37,7 +37,7 @@ import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, m
 import { clientLabel, pendingFor, writerLabel } from "./review.js";
 import { Policy } from "../policy.js";
 import { listHookKeys } from "./hookkeys.js";
-import { lookAtMove, moveNow } from "./moving.js";
+import { lookAtMove, moveNow, moveOutcomes } from "./moving.js";
 import { markSourceChecked, sourceChanged } from "../knowledge/freshness.js";
 import type { Sessions, WebSession } from "./sessions.js";
 import { primaryEmail } from "./signin.js";
@@ -93,6 +93,25 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     return r as { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { text?: string }[] };
   };
 
+  /** The newest moment one of this person's AI tools read their context. */
+  const lastRead = (user: string) => [
+    ...(opts.provider?.listConnections(user) ?? []).map((c) => ({ name: c.client_name || clientLabel(cf, c.client_id), at: c.last_read_at })),
+    ...listHookKeys(cf, user).map((k) => ({ name: `Claude Code on ${k.label}`, at: k.last_used })),
+  ].filter((t): t is { name: string; at: string } => !!t.at).sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+
+  /** The moves that wait for this person, one entry for each question: what an AI tool asked for in one go is one. */
+  const asksOf = (user: string, moves: ReturnType<typeof pendingFor>["moves"]) => {
+    const groups = new Map<string, typeof moves>();
+    for (const m of moves) groups.set(m.group ?? m.id, [...(groups.get(m.group ?? m.id) ?? []), m]);
+    const list = [...groups], outcomes = moveOutcomes(cf, user, list.map(([, ms]) => ({ ids: ms.map((m) => m.record), to: ms[0].to })));
+    return list.map(([id, ms], i) => {
+      const { dest, items } = outcomes[i], byId = new Map(items.map((x) => [x.id, x]));
+      return { id, to: ms[0].to, by: ms[0].by === user ? null : cf.store.user(ms[0].by)?.label ?? "someone",
+               more: dest.more, fewer: dest.fewer, invited: dest.invited, rules: dest.rules, one_way: dest.one_way, seen: dest.seen,
+               items: ms.flatMap((m) => { const x = byId.get(m.record); return x ? [{ ...x, move: m.id, from: m.from }] : []; }) };
+    });
+  };
+
   router.get("/me", (_req, res) => {
     const user = me(res);
     const u = cf.store.user(user)!;
@@ -108,14 +127,13 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
                 waiting: { rules: pending.proposed.filter((p) => p.kind === "rule").length, memories: pending.proposed.filter((p) => p.kind !== "rule").length,
                            moves: pending.moves.length, skills: skillsWaiting, sources: changedSources },
                 skills: skillRecords(cf.store, access.readable).filter((s) => isCurrent(s)).length, duplicates: duplicateSuggestions(cf, user).length + memoryDuplicates(cf, user).length,
+                // One for each question on the Needs you page: what the badge on Home says. Tidying up isn't one.
+                decisions: pending.proposed.length + new Set(pending.moves.map((m) => m.group ?? m.id)).size + skillsWaiting,
+                documents: cf.knowledge.usage(access.readable).documents, chats: opts.library?.list(user, { limit: 1 }).sessions.length ?? 0,
                 setup: (opts.provider?.listConnections(user) ?? []).filter((c) => !c.last_read_at && !c.untracked).length },
-      // First-run checklist on Home: connect a tool, see it read, save something from a tool, a second tool, the library.
-      onboarding: (() => {
-        const conns = opts.provider?.listConnections(user) ?? [];
-        const fromTools = cf.store.memories(access.readable).filter((m) => m.provenance.actor.kind === "agent" && !["web", "review_ui", "assistant", "library"].includes(m.provenance.actor.client)).length;
-        return { connected: conns.length, setup_done: conns.filter((c) => !!c.last_read_at || c.untracked).length, saved_from_tools: fromTools,
-                 devices: opts.library ? opts.library.devices(user).length : null };
-      })(),
+      // For the one next step on Home.
+      invitations: invitesForUser(cf, user), last_read: lastRead(user),
+      tools: (opts.provider?.listConnections(user) ?? []).length + listHookKeys(cf, user).length,
       spaces: spacesForUser(cf, user).map((s) => ({ path: s.path, writable: s.writable, description: s.description, personal: s.path.startsWith("~") })),
       features: [...(opts.features ?? []), "knowledge", ...(opts.library ? ["library"] : [])], links: opts.linksFor?.(user) ?? [], admin: opts.isAdmin?.(user) ?? false,
     });
@@ -132,7 +150,24 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     }
     const focus = typeof req.query.focus === "string" && req.query.focus.trim() ? req.query.focus.trim().slice(0, 200) : undefined;
     const r = await tool(res, "get_context_brief", focus ? { focus } : {});
-    res.json({ markdown: String((r.structuredContent as { markdown?: string } | undefined)?.markdown ?? r.content?.[0]?.text ?? "") });
+    const b = r.structuredContent as { markdown?: string; focus?: { id: string; type: string; label: string; space: string } | null; omitted?: { count: number };
+      sections?: { name: string; items: { id: string; kind?: string; text: string; space: string }[] }[] } | undefined;
+    // For Home: the same memories in the same order, as a person reads them. What only tells a tool how to use the server
+    // (spaces to save to, skills by name) is left out, and every line can be opened and changed by its id.
+    const user = me(res), meId = cf.store.user(user)!.me, access = new Access(cf.store, conn(cf, user));
+    const label = (id?: string) => { const e = id && id !== meId ? cf.store.get(id) as Entity | undefined : undefined; return e && access.readable.has(e.space) ? e.label : null; };
+    const groups: Record<"rules" | "you" | "now" | "more", { id: string; kind: string; text: string; space: string; about: string | null }[]> = { rules: [], you: [], now: [], more: [] };
+    const add = (to: keyof typeof groups, m: Memory | undefined, text?: string) => {
+      if (m && !Object.values(groups).some((g) => g.some((x) => x.id === m.id))) groups[to].push({ id: m.id, kind: m.kind, text: text ?? m.text, space: access.path(m.space), about: text ? null : label(m.about[0]) });
+    };
+    const role = b?.sections?.some((s) => s.name === "owner") ? cf.store.memories(access.readable).find((m) => m.kind === "fact" && m.key === "role" && m.about[0] === meId && m.state === "confirmed" && isCurrent(m)) : undefined;
+    add("you", role);
+    for (const s of b?.sections ?? []) if (["rules", "focus", "preferences", "active"].includes(s.name)) for (const i of s.items) {
+      const m = i.id.startsWith("mem_") ? cf.store.get(i.id) as Memory | undefined : undefined, now = m?.kind === "status" || m?.kind === "handoff";
+      // For a space, one line holds the status and the next step of one project.
+      add(m?.kind === "rule" ? "rules" : now ? "now" : s.name === "preferences" ? "you" : "more", m, now && b?.focus?.type === "space" ? i.text : undefined);
+    }
+    res.json({ markdown: String(b?.markdown ?? r.content?.[0]?.text ?? ""), focus: b?.focus ?? null, sections: groups, omitted: b?.omitted?.count ?? 0 });
   });
 
   // Everything current this person can read, optionally filtered. Small enough to filter here for a person's context.
@@ -148,6 +183,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const meId = cf.store.user(user)!.me;
     const inSpace = (id: string) => !space || access.path(id) === space || access.path(id).startsWith(`${space}/`);
     const label = (id: string) => (id === meId ? "You" : byId.get(id)?.label ?? "");
+    const asked = new Map(pendingFor(cf, user).moves.map((m) => [m.record, m.to]));
     const memories = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m))
       .filter((m) => (!kind || m.kind === kind) && inSpace(m.space) && (!about || m.about.includes(about) || m.scope.includes(about)))
       .filter((m) => !q || matchesQuery(q, `${m.text} ${m.about.map(label).join(" ")}`))
@@ -156,7 +192,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       .map((m) => ({
         id: m.id, kind: m.kind, text: m.text, detail: m.detail, space: access.path(m.space), state: m.state,
         writable: access.writable.has(m.space), about: m.about.filter((a) => byId.has(a)).map((a) => ({ id: a, label: label(a), me: a === meId })),
-        from: writerLabel(cf, access, m), created_at: m.created_at, updated_at: m.updated_at,
+        from: writerLabel(cf, access, m), created_at: m.created_at, updated_at: m.updated_at, ...(asked.has(m.id) ? { move_to: asked.get(m.id) } : {}),
       }));
     const counts = new Map<string, number>();
     for (const m of cf.store.memories(access.readable).filter((x: Memory) => isCurrent(x))) for (const a of m.about) counts.set(a, (counts.get(a) ?? 0) + 1);
@@ -269,7 +305,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const p = pendingFor(cf, me(res));
     // Confirmed memories whose cited passage changed or went (Knowledge Library §9.5), for the people who can act on them.
     const source_changed = sourceChanged(cf, new Access(cf.store, conn(cf, me(res))), { limit: 200 }).filter((x) => x.writable);
-    res.json({ proposed: p.proposed, moves: p.moves, skills: skillsForReview(cf, me(res)), source_changed });
+    res.json({ proposed: p.proposed, moves: asksOf(me(res), p.moves), skills: skillsForReview(cf, me(res)), source_changed });
   });
   // "Still true": checked against the document as it is now; the citation moves to the current passage. Never automatic.
   router.post("/review/source-changed/:id", json, (req, res) => {
@@ -280,14 +316,22 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
   router.post("/review/:id", json, async (req, res) => {
     const user = me(res);
     const id = String(req.params.id);
-    const action = (req.body as Record<string, unknown> | undefined)?.action;
+    const body = (req.body ?? {}) as Record<string, unknown>, action = body.action;
+    // "Undo", right after accepting: it waits again, and what it had replaced is back.
+    if (action === "undo") {
+      if (!cf.undoConfirm(user, id)) return fail(res, 409, "This changed since, so it can't be undone here. Open it in Context to change it.", "changed");
+      res.json({ ok: true }); return;
+    }
     const { proposed, moves } = pendingFor(cf, user);
+    // An answer counts for what the page showed (§8.1). Checked in the same step as the answer itself: nothing awaits in between.
+    const changed = (seen: string) => body.seen !== seen && !!fail(res, 409, "This changed since you looked, so nothing was decided. Check it, then answer again.", "changed");
     // A review group (one bulk move, spec §5.4.4.1): confirmed or rejected as a whole; `except` lists the moves the
     // person deselected, which stay where they are.
     if (id.startsWith("rvg_")) {
       if (!moves.some((m) => m.group === id)) return fail(res, 404, "Those moves are no longer waiting for review.", "not_found");
-      const except = (req.body as { except?: unknown }).except;
+      const except = body.except;
       const ex = Array.isArray(except) ? except.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
+      if (action === "confirm" || action === "reject") { if (changed(asksOf(user, moves.filter((m) => m.group === id))[0].seen)) return; }
       if (action === "confirm") { const ok = cf.confirm(user, id, ex); res.json({ ok }); return; }
       if (action === "reject") { cf.rejectMove(user, id); res.json({ ok: true }); return; }
       return fail(res, 400, "action is confirm or reject");
@@ -295,7 +339,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const rule = proposed.find((p) => p.id === id);
     const move = moves.find((m) => m.id === id);
     if (!rule && !move) return fail(res, 404, "That item is no longer waiting for review.", "not_found");
-    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (changed(rule ? rule.seen : asksOf(user, [move!])[0].seen)) return;
     if (action === "confirm") {
       // The person may change the wording first (Knowledge Library §9.5): their own write, then their confirmation.
       if (rule && (body.text !== undefined || body.detail !== undefined)) {
@@ -329,7 +373,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       count(cf.store.db, "saving", "review_rule_to_preference");
       res.json({ ok: true, id: sc.created?.[0]?.id ?? null }); return;
     }
-    fail(res, 400, "action is confirm, reject, keep_existing or as_preference");
+    fail(res, 400, "action is confirm, reject, undo, keep_existing or as_preference");
   });
   // Every proposal drafted from one document at once (Knowledge Library §9.5): confirm (rules excluded: one by one) or
   // reject, except the memory ids in `except`, which stay waiting.
@@ -337,6 +381,10 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const b = (req.body ?? {}) as Record<string, unknown>;
     if (b.action !== "confirm" && b.action !== "reject") return fail(res, 400, "action is confirm or reject");
     const ex = Array.isArray(b.except) ? b.except.filter((x): x is string => typeof x === "string").slice(0, 1000) : [];
+    // Only what the page showed: a suggestion that came in or changed since waits for its own look.
+    const seen = new Set(Array.isArray(b.seen) ? b.seen : []);
+    const cited = pendingFor(cf, me(res)).proposed.filter((p) => !ex.includes(p.id) && (b.action === "reject" || p.kind !== "rule") && CF.citedDocuments(cf.store.get(p.id) as Memory).includes(String(req.params.doc)));
+    if (cited.some((p) => !seen.has(p.seen))) return fail(res, 409, "These changed since you looked, so nothing was decided. Check them, then answer again.", "changed");
     const n = cf.decideDocument(me(res), String(req.params.doc), b.action, ex);
     if (!n) return fail(res, 404, "Nothing from that document is waiting for you.", "not_found");
     res.json({ ok: true, count: n });

@@ -207,7 +207,7 @@ export interface PlanInfo { plan: { id: string; label: string; price?: string; c
   /** Someone else's Team plan covers you: their name. */
   covered_by?: string | null;
   /** Something that doesn't work just now, in a full sentence. */
-  notice?: string | null }
+  notice?: string | null; /** Where to do something about it. */ notice_link?: { to: string; label: string } | null }
 /** The people on the page "Plan and people" (GET /team), for a plan with seats: those with a seat, and those in the spaces this person owns.
  *  `seat`: "unpaid" when there are more people with a seat than seats paid for. `label`: null while they haven't joined anything. */
 export interface TeamPerson { label: string | null; email: string | null; seat: "yes" | "unpaid" | null; spaces: { path: string; name: string; waiting: boolean }[] }

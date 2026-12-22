@@ -59,7 +59,7 @@ test("the owner invites someone, copies the invitation, and cancels it, all on t
   await expect(row.getByRole("button", { name: "Copy invitation for ana@example.com" })).toBeFocused();
   expect(world.cf.store.db.prepare("SELECT email, role FROM space_invites").all()).toEqual([{ email: "ana@example.com", role: "reader" }]);
   await sheet.getByRole("button", { name: "Copy invitation for ana@example.com" }).click();
-  expect(await app.evaluate(() => navigator.clipboard.readText())).toBe(`I've shared novapay with you on Context Federation. Sign in at ${world.base} with this email address and press Join.`);
+  expect(await app.evaluate(() => navigator.clipboard.readText())).toBe(`I've shared novapay with you on Context Federation. Sign in at ${world.base} with ana@example.com and press Join.`);
   await sheet.getByRole("button", { name: "Cancel the invitation for ana@example.com" }).click();
   await expect(sheet.getByText("The invitation for ana@example.com is cancelled.")).toBeInViewport();
   await expect(sheet.getByText("ana@example.com", { exact: true })).toHaveCount(0);

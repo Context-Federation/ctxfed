@@ -78,8 +78,9 @@ one) and Settings.
   its answer), your old chats (a ChatGPT or Claude export, where chats are kept) and a Context Federation file. You see what
   would be saved and where, and untick what you don't want; nothing is saved before that. Answers and chats go to Personal.
   An answer in another form than asked for becomes separate notes, always information and never rules; rules in a sorted
-  answer wait for you to accept them. Passwords and keys are never saved. Undo, for 15 minutes, takes back what was added
-  and not changed since.
+  answer wait for you to accept them. Who has to do with whom stands under their name; other names for somebody in an answer
+  aren't kept. Passwords and keys are never saved. Undo, for 15 minutes, takes back what was added and not changed since,
+  and spaces a file made that are empty again.
 
 Someone who shares nothing sees no roles, members or space pickers. Addresses from before (`/app/review`,
 `/app/connections#claude-code`, `/app/settings#import`, …) keep working.
@@ -94,7 +95,7 @@ address opens Context filtered to Personal.
 
 - **People**: tap the row to see everyone and what they can do. Owners invite by email there, change what someone can do
   (**Can read**, **Can add and edit**, **Owner**; more when the space around it gives them more), remove people, and copy or cancel a waiting invitation. Nobody else sees
-  email addresses or invitations.
+  email addresses or invitations. Removing somebody also takes back every invitation that would let them in again.
 - **Add**: a memory, documents, or things you already have in Personal (ticked by you, then the Move sheet says who will
   see them). Never suggested: things already waiting to move, you and memories mainly about you, and your family.
 - **More**: the description (owners; AI tools read it when they choose where to save), map, history, a new space inside it,
@@ -153,8 +154,8 @@ you create it, not after. When a name could be mistaken for another space's, the
 (novapay-2). Words the app uses itself (Personal, Only you, Everything) can't be a name. Separate areas inside it (engineering, go-to-market, and leadership for only the people you add) are
 there if you open them, and off. Either all of it is made or nothing is.
 
-The server sends no email: **Copy invitation** gives you the text to send, with the space's name and where to sign in and
-nothing about what is in it. The person signs in with that address and presses Join. While `CF_SIGNUP=off`, a waiting
+The server sends no email: **Copy invitation** gives you the text to send, with the space's name, where to sign in and with
+which address, and nothing about what is in it. The person signs in with that address and presses Join. While `CF_SIGNUP=off`, a waiting
 invitation from an owner also lets that verified address open an account, for 30 days after it was written (`CF_SPACE_INVITES`,
 below). Whom those new people invite in turn counts towards the same owner's number.
 

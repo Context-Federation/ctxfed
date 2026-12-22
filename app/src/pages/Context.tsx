@@ -156,13 +156,13 @@ export function Context({ me, onChange }: { me: Me; onChange: () => void }) {
                         <input type="checkbox" checked={selected.has(m.id)} disabled={!m.writable} onChange={() => pick([m.id], !selected.has(m.id))}
                           aria-label={`Select: ${m.text}`} className="mt-1 h-5 w-5 accent-[var(--color-iris)]" />
                         <span className="hidden pt-1 sm:block"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
-                        <span><span className="font-serif text-[17px] leading-snug">{m.text}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]"><span className="font-serif text-[17px] leading-snug">{m.text}</span>
                           <span className="mt-1 flex flex-wrap gap-x-3 text-[12px] text-graphite"><span className="sm:hidden">{kindName(m.kind)}</span>
                             {shares ? <span>{spaceName(m.space)}</span> : null}{!m.writable ? <span>You can read it, not change it</span> : null}</span></span>
                       </label>) : (
                     <button id={`m-${m.id}`} onClick={() => setEditing(m)} className="group grid w-full grid-cols-[1fr_20px] gap-1 px-4 py-4 text-left hover:bg-paper/60 sm:grid-cols-[116px_1fr_20px] sm:gap-4">
                       <span className="pt-1 col-start-1"><KindMark kind={m.kind} label={kindName(m.kind)} /></span>
-                      <span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
                         <span className="font-serif text-[17px] leading-snug group-hover:text-iris">{m.text}</span>
                         <span className="mt-1 flex flex-wrap gap-x-3 text-[13px] text-graphite">
                           {m.state === "proposed" ? <span className="font-medium text-k-rule">{m.yours_to_accept ? "Waiting for you" : `Waiting for an owner of ${spaceName(m.space)}`}</span> : null}

@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { api, type LibDevice, type Me, type SessionEntry, type SessionInfo } from "../api";
 import { Button, Confirm, CopyField, inputCls, LoadError, Notice, plural, Sheet, spaceName } from "../components/ui";
 import { ContextTabs } from "../components/Nav";
-import { useMessages } from "../components/Messages";
+import { useChanges, useMessages } from "../components/Messages";
 
 const TOOL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", "gemini-cli": "Gemini CLI", chatgpt: "ChatGPT", claude: "Claude", gemini: "Gemini", cursor: "Cursor", "copilot-cli": "Copilot CLI", opencode: "OpenCode" };
 const toolName = (t: string) => TOOL[t] ?? t;
@@ -25,6 +25,7 @@ export function Chats({ me }: { me: Me }) {
     api.get<{ devices: LibDevice[] }>("/devices").then((d) => setDevices(d.devices), () => setDevices([]));
   };
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q, tool]); // eslint-disable-line react-hooks/exhaustive-deps
+  useChanges(load);
   const more = async () => { if (!data?.next_cursor) return; const p = new URLSearchParams({ cursor: data.next_cursor, ...(q ? { q } : {}), ...(tool ? { tool } : {}) });
     const r = await api.get<NonNullable<typeof data>>(`/sessions?${p}`); setData({ ...r, sessions: [...data.sessions, ...r.sessions] }); };
   const empty = data && !data.sessions.length && !q && !tool;

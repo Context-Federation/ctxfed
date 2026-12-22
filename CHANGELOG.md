@@ -24,6 +24,9 @@ All notable changes to this project are listed here. The format follows
   doesn't fit, the footer says how many and what `max_tokens` to ask for (`omitted.rules`, fixture F32). It names who
   wrote shared information, labels descriptions, decisions and links as information, drops invisible characters, and
   no longer slows down with thousands of memories.
+- Removing somebody takes back every invitation that would let them in again, also one nobody sees because they were in
+  already. `takeOutOfSpaces` finds a person by any of their verified addresses and stays quick with hundreds of spaces.
+- A pasted answer shows its connections in words and leaves out other names for people, so nothing is saved unseen.
 - Removing a member says which spaces inside they still see and can remove them there too (`?inside=1`).
 - An answer in the review decides only what the page listed. The page names everything that accepting ends, the end date
   and who stops seeing what is moved; a move that waits is dropped once its memory has ended or was replaced; and a waiting
@@ -80,9 +83,11 @@ All notable changes to this project are listed here. The format follows
 - **Bring things in** (`/app/settings/import`): what another AI knows about you, old ChatGPT or Claude chats, and a Context
   Federation file on one page. Any answer can be pasted: one that isn't in the form asked for becomes separate notes, as
   information and never as rules. Everything is shown before it is saved, can be left out line by line, and has See them and
-  Undo afterwards (`POST /api/v1/data/apply/:id` takes `leave` and returns `undo`; `POST /api/v1/data/undo/:id`).
+  Undo afterwards (`POST /api/v1/data/apply/:id` takes `leave` and returns `undo`; `POST /api/v1/data/undo/:id`). A file
+  that can't be read, or can't be saved in full, says why; choosing is a step the browser's Back and Forward know.
 - For products: `appPlanFor` (a line on the "Plan and people" row in Settings), and `peopleOf`, `inviteToSpaces` and
-  `takeOutOfSpaces` for the people in the spaces somebody owns, by the same rules as a space's own page.
+  `takeOutOfSpaces` for the people in the spaces somebody owns, by the same rules as a space's own page. The page reads
+  `notice_link` from `GET /plan`, `ends` from `POST /plan/cancel` and the error code `card` when another card may help.
 
 ### Changed
 - Billing and Team are one page, "Plan and people" (`/app/billing`), for products that have plans. What a change costs is

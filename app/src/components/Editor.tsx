@@ -142,7 +142,7 @@ export function Editor({ me, item, entities, defaultAbout = "", defaultSpace = "
               </div>
               <Versions history={history} />
               <Confirm title="Delete this for good?" action="Delete" onConfirm={() => run(() => api.remove(m.id), "Deleted.")}
-                body={<><p className="font-serif text-[16px] text-ink">"{m.text}"</p><p className="mt-2">It's removed from your context and its history. This can't be undone.</p></>}
+                body={<><p className="font-serif text-[16px] text-ink [overflow-wrap:anywhere]">"{m.text}"</p><p className="mt-2">It's removed from your context and its history. This can't be undone.</p></>}
                 trigger={<Button type="button" className="text-danger" disabled={busy}>Delete for good</Button>} />
             </div>
           </details></> : null}
@@ -158,7 +158,7 @@ function Versions({ history }: { history: Version[] | null }) {
       {history === null ? <p className="mt-1 text-[13px] text-graphite">Loading…</p> : (
         <ol className="mt-2 space-y-3">{history.slice(1).map((v) => (
           <li key={v.id} className="border-l-2 border-rule pl-3">
-            <p className="font-serif text-[15px] text-graphite">{v.text}</p>
+            <p className="font-serif text-[15px] text-graphite [overflow-wrap:anywhere]">{v.text}</p>
             <p className="text-[12px] text-graphite">{v.from}, {day(v.created_at)}{v.ended_at ? ` to ${day(v.ended_at)}` : ""}</p>
           </li>))}</ol>)}</div>);
 }

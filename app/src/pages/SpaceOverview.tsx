@@ -102,7 +102,7 @@ function SpacePage({ path, me, onChange }: { path: string; me: Me; onChange: () 
   const step = { invite: waitingFor.length ? !sent && created : isNew && !others.length, move: isNew && !moved && left > 0 };
   const inviteRow = waitingFor.length
     ? <StepRow key="invite" data-step="invite" title={created ? `Send this to ${who(waitingFor.map((i) => i.email))}` : `${waitingFor.length} invited, none joined yet`}
-        note={sent ? "Copied. Now paste it in a message to them." : created ? `${waitingFor.length} invited, none joined yet. We don't send emails.` : who(waitingFor.map((i) => i.email))}><CopyInvitation names={[name]} primary={step.invite} onCopied={() => setSent(true)} /></StepRow>
+        note={sent ? "Copied. Now paste it in a message to them." : created ? `${waitingFor.length} invited, none joined yet. We don't send emails.` : who(waitingFor.map((i) => i.email))}><CopyInvitation names={[name]} to={waitingFor.length === 1 ? waitingFor[0].email : undefined} primary={step.invite} onCopied={() => setSent(true)} /></StepRow>
     : step.invite ? <StepRow key="invite" data-step="invite" title="Invite people"><Button variant={step.move ? "quiet" : "primary"} onClick={() => { setPeople(true); focusInvite(); }}>Invite</Button></StepRow> : null;
   const moveRow = isNew && (left || moved)
     ? <StepRow key="move" data-step="move" done={moved} title={moved ? "You moved things in" : "Move in what you already know"}>

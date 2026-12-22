@@ -38,14 +38,14 @@ export const USE_LINE = "I use Context Federation as my memory across AI tools. 
 
 const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download everything in Settings.";
 /** Why part of a file can't be saved here, for a person. */
-const whyNot = (reason: string) => /^(no space|space not|you can't write)/.test(reason) ? "they belong to a space you can't add to here" : /secret/.test(reason) ? "they look like passwords or keys"
-  : /wasn't imported|not imported/.test(reason) ? "what they are about can't be saved here either" : "the file has a mistake there";
+const whyNot = (reason: string, one: boolean) => /^(no space|space not|you can't write)/.test(reason) ? `${one ? "it belongs" : "they belong"} to a space you can't add to here` : /secret/.test(reason) ? one ? "it looks like a password or key" : "they look like passwords or keys"
+  : /wasn't imported|not imported/.test(reason) ? `what ${one ? "it is" : "they are"} about can't be saved here either` : "the file has a mistake there";
 
 export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opts: SettingsApiOptions) {
   const json = express.json({ limit: "64kb" });
   const big = express.json({ limit: "6mb" });
   const me = (res: Response) => (res.locals.session as WebSession).user;
-  const fail = (res: Response, status: number, message: string) => res.status(status).json({ error: "invalid_input", message });
+  const fail = (res: Response, status: number, message: string, error = "invalid_input") => res.status(status).json({ error, message });
   const ok = (res: Response, message: string, extra: Record<string, unknown> = {}) => res.json({ ok: true, message, ...extra });
   // Owners of a shared space, their own role or one from a parent (a sub-space that isn't restricted inherits them).
   const owner = (user: string, path: string) => {
@@ -269,7 +269,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }), users = cf.store.userIds();
     const into = Object.entries(report.into).map(([path, count]) => { const s = access.byPath(path); return { path, name: path === "~" ? "Personal" : path.startsWith("~/") ? `Personal, ${path.slice(2)}` : s ? access.called(s.id) : path, count, others: s ? [...access.audience(s.id, users)].filter((u) => u !== user).length : 0 }; });
     const cant = report.skipped.filter((x) => !x.id.startsWith("spc_"));
-    res.json({ id: refusal ? null : keep(cf, user, { kind: "bundle", bundle: req.body.bundle }), report: { ...report, made: undefined }, into, refusal: refusal ?? null, cant: { count: cant.length, why: [...new Set(cant.map((x) => whyNot(x.reason)))] } });
+    res.json({ id: refusal ? null : keep(cf, user, { kind: "bundle", bundle: req.body.bundle }), report: { ...report, made: undefined }, into, refusal: refusal ?? null, cant: { count: cant.length, why: [...new Set(cant.map((x) => whyNot(x.reason, cant.length === 1)))] } });
   });
   const counted = ({ created: c }: { created: { entities: number; memories: number; links: number } }) => [c.memories ? `${c.memories.toLocaleString("en")} ${c.memories === 1 ? "memory" : "memories"}` : "",
     c.entities ? `${c.entities.toLocaleString("en")} ${c.entities === 1 ? "person or project" : "people or projects"}` : "",
@@ -292,7 +292,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
       // All of it, or nothing: a full plan says so before anything is saved, and the preview is still there to untick more.
       const refusal = await opts.beforeImport?.(user, { dry_run: true, spaces_created: [], into: {}, made: [], created: { entities: ctx.entities.length, memories: ctx.memories.length, links: ctx.links.length },
         merged: { entities: 0, memories: 0, links: 0 }, proposed_rules: 0, skipped: [] });
-      if (refusal) return fail(res, 403, refusal);
+      if (refusal) return fail(res, 403, refusal, "limit");
       if (!useUp(cf, user, id)) return fail(res, 410, "This was saved already.");
       const r = await importPaste(cf, user, ctx, p.tool), keys = r.skipped.filter((x) => /looks like a credential/.test(x.reason)), no = r.skipped.filter((x) => !keys.includes(x));
       return ok(res, [counted(r) ? `Saved ${counted(r)} to Personal.` : "Nothing new was saved.", r.merged ? `${r.merged} ${r.merged === 1 ? "was" : "were"} here already.` : "", waits(r.proposed_rules),

@@ -27,7 +27,7 @@ test("a name, two addresses and one button: the space is there, and says what to
   await expect(app.getByText("Send this to tom@example.com and ada@example.com")).toBeInViewport();
   await expect(app.getByText("2 invited, none joined yet. We don't send emails.")).toBeVisible();
   await app.getByRole("button", { name: "Copy invitation" }).click();
-  expect(await app.evaluate(() => navigator.clipboard.readText())).toBe(`I've shared Apollo Labs with you on Context Federation. Sign in at ${world.base} with this email address and press Join.`);
+  expect(await app.evaluate(() => navigator.clipboard.readText())).toBe(`I've shared Apollo Labs with you on Context Federation. Sign in at ${world.base} with the email address I invited and press Join.`);
   await expect(app.getByText("Copied. Now paste it in a message to them.", { exact: true }).first()).toBeVisible();
   await expect(app.getByText("Send this to tom@example.com and ada@example.com")).toBeVisible();      // still says to whom
   expect(shared(world)).toEqual(["apollo-labs", "novapay"]);

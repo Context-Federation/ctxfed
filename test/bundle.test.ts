@@ -206,6 +206,24 @@ describe("the data page", () => {
     expect(acme()).toEqual(["Acme closes at five."]);
     expect((await post(`/data/undo/${saved.undo}`)).message).toBe("Undone. Nothing from it is left.");
     expect(acme()).toEqual([]);
+
+    // Files that aren't ours, in words about what to do; what can't be saved here, with the reason.
+    for (const bundle of [{ hello: 1 }, [], null, "x"]) expect(await post("/data/import", { bundle }), JSON.stringify(bundle)).toMatchObject({ status: 422, message: expect.stringContaining("That isn't a Context Federation file.") });
+    expect(await post("/data/import", { bundle: { ...shared, spec_version: "9.0" } })).toMatchObject({ status: 422, message: expect.stringContaining("different version") });
+    const mine = shared.memories.find((m) => m.space !== shared.memories.find((x) => x.text === "Acme closes at five.")!.space)!;
+    const odd = await post("/data/import", { bundle: { ...shared, memories: [{ ...mine, id: "mem_01NEW", text: "Water the fern." }, { ...mine, id: "mem_01KEY", text: "AKIAIOSFODNN7EXAMPLE wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }] } });
+    expect(odd.cant.count).toBe(1); expect(odd.cant.why).toHaveLength(1); expect(odd.cant.why[0]).toMatch(/password|key/);
+    expect(odd.into.map((x: { name: string }) => x.name).join()).toMatch(/^Personal/);
+
+    // A space the file made goes with Undo when nothing else is in it.
+    const personal = shared.spaces.find((x) => x.kind === "personal" && !x.parent) ?? shared.spaces[0], spaces = () => cf.store.spaces().map((x) => x.slug), before = spaces();
+    const extra = { ...personal, id: "spc_01GARDEN", slug: "garden", name: "Garden", parent: personal.id, path: "~/garden" };
+    const made = await post("/data/import", { bundle: { ...shared, spaces: [...shared.spaces, extra], memories: [{ ...mine, id: "mem_01MAFTT9XNAK1GGWV5RXF13FRN", space: extra.id, text: "The fern likes shade." }], entities: [], links: [] } });
+    const put = await post(`/data/apply/${made.id}`);
+    expect(made.into).toEqual([{ path: "~/garden", name: "Personal, garden", count: 1, others: 0 }]);
+    expect(spaces()).toContain("garden");
+    await post(`/data/undo/${put.undo}`);
+    expect(spaces()).toEqual(before);
     server.close();
   });
 

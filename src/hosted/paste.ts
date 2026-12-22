@@ -9,7 +9,9 @@ import type { Connection, ToolResult } from "../types.js";
 import { CFError, LIMITS } from "../types.js";
 import { isCurrent, normText, stripUnseen } from "../util.js";
 import { forget } from "../write.js";
+import { Access } from "../access.js";
 import { spacesForUser } from "./accounts.js";
+import { settleGrants } from "./grants.js";
 
 /** They answer with JSON the person pastes back. */
 export const PASTE_PROMPT = `I'm moving my personal context to Context Federation. From everything you know about me (your memory, my custom instructions and our past conversations), write it out as JSON in exactly this shape, inside a single code block, with no other text:
@@ -37,12 +39,14 @@ How to fill it in:
 
 const MAX = { entities: 500, memories: 2000, links: 1000 };
 const MAX_NOTES = 300;
+/** Pieces of an answer that can't be read, before the rest of it is taken as words: each one costs a repair. */
+const MAX_BROKEN = 200;
 /** More than any answer, and little enough to read while others wait. */
 const MAX_CHARS = 1_000_000;
 const KINDS = new Set(["rule", "preference", "fact", "decision", "status", "handoff"]);
 
 export interface PastedContext {
-  entities: { handle: string; type: string; label: string; description?: string; aliases?: string[] }[];
+  entities: { handle: string; type: string; label: string; description?: string }[];
   /** `chat`: the AI talking ("Let me know if…"), so it isn't ticked at first. */
   memories: { kind: string; text: string; about: string[]; detail?: string; chat?: boolean }[];
   links: { from: string; type: string; to: string }[];
@@ -53,6 +57,7 @@ export interface PastedContext {
 
 export class PasteError extends Error {}
 
+const KNOWS_NOTHING = "That AI hasn't remembered anything about you. Try another one, or write one thing yourself.";
 const CUT_OFF = "The answer stops before its first note is complete. Ask the AI to go on, then paste all of it.";
 const STOPS = "The answer stops in the middle, so what came after this is missing. Ask the AI to go on, and bring in the rest after this.";
 
@@ -129,34 +134,52 @@ const isObject = (v: unknown): v is Json => !!v && typeof v === "object" && !Arr
 
 /** The AI talking around its answer, in English: shown, but not ticked. */
 const CHAT = /^(sure|of course|certainly|absolutely|here['’]s|here (is|are)|let me know|would you like|do you want|if you['’]d like|i hope this|feel free|is there anything)\b/i;
+/** The AI saying that it knows nothing: not something about the person. */
+const knowsNothing = (t: string) => t.length <= 240 && (/^no (saved |stored )?memor(y|ies)\b/i.test(t) || (/^(.{0,60}\b)?(I|[Tt]here)\b/.test(t) && /\b(no|not|nothing|don['’]t|haven['’]t|isn['’]t|aren['’]t)\b/i.test(t)
+  && /\b(memory|memories|information|details|anything)\b/i.test(t) && /\b(saved|stored|remember|about you|yet|conversations?|chats?)\b/i.test(t)));
+
+/** A list's own mark at the start of a line: which kind of list, how far in, and the rest. */
+const MARK = /^([ \t>]*)([-*•‣◦–]|\d{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]*)?/;
+/** The line under a table's first row: |---|:--| */
+const RULED = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+(?:\s*:?-{2,}:?\s*)?$/;
+/** A few words that say little by themselves. Chinese, Japanese and Thai put no spaces between theirs. */
+const short = (t: string) => t.length <= 40 && t.split(" ").length <= 4 && !/[.!?:;…。！？：；，]/.test(t) && (t.length <= 8 || !/[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Thai}]/u.test(t));
 
 /**
- * An answer in its own words, as separate notes: one per bullet or line. A short bullet keeps its heading, because
- * "nuts" says nothing without "Allergies". Nothing in here is read as an instruction or a rule.
+ * An answer in its own words, as separate notes: one per bullet or line. A short one keeps its heading, because "nuts"
+ * says nothing without "Allergies", but only in the list right under it (or the one line there). Nothing in here is read
+ * as an instruction or a rule.
  */
-export function plainNotes(text: string): { text: string; chat?: boolean }[] {
-  const out: { text: string; chat?: boolean }[] = [], seen = new Set<string>();
-  let head = "";
-  for (const typed of text.split("\n")) {
-    if (out.length > MAX_NOTES) break;
-    const line = typed.replace(/\s+/g, " ").trim();
-    const heading = /^#{1,6} /.test(line) || /^\*\*[^*]+\*\*:?$/.test(line);
+export function plainNotes(raw: string): { text: string; chat?: boolean }[] {
+  const out: { text: string; chat?: boolean }[] = [], seen = new Set<string>(), lines = stripUnseen(raw).split("\n");
+  /** `list`: the kind and place of the first item under it; null until something came. */
+  let head = null as { text: string; list: { mark: string; at: number } | null } | null, table = false;
+  for (let n = 0; n < lines.length && out.length <= MAX_NOTES; n++) {
+    const typed = lines[n], line = typed.replace(/\s+/g, " ").trim();
+    if (!line) { table = false; continue; }
+    if (line.includes("|") && RULED.test(lines[n + 1] ?? "")) { table = true; head = null; continue; }    // the names of its columns
+    table &&= line.includes("|");
+    const m = MARK.exec(typed), mark = m ? /\d/.test(m[2]) ? "1" : m[2] : "", at = m?.[1].length ?? 0;
+    const heading = /^#{1,6} /.test(line) || /^\*\*[^*]+\*\*[:：]?$/.test(line);
     const t = line.replace(/^[ >]*(?:#{1,6} |[-*•‣◦–] |\d{1,3}[.)] )?(?:\[[ xX]\] )?/, "").replace(/\*\*|__|`/g, "")
       .replace(/^\||\|$/g, "").replace(/ ?\| ?/g, ", ").trim();
     if (!/[\p{L}\p{N}]/u.test(t)) continue;
-    const chat = CHAT.test(t);
-    if (heading || (t.endsWith(":") && t.length <= 60)) { head = chat ? "" : t.replace(/:$/, ""); continue; }
-    let rest = head && t.split(" ").length <= 4 && !/[.!?:]/.test(t) ? `${head}: ${t}` : t;
+    const chat = CHAT.test(t) || knowsNothing(t), ends = /[:：]$/.test(t);
+    if (heading || (ends && t.length <= 60)) { head = chat ? null : { text: t.replace(/[:：]$/, ""), list: null }; continue; }
+    if (table || line.startsWith("|") || (head?.list && (head.list.mark !== mark || at < head.list.at))) head = null;
+    let rest = head && short(t) ? `${head.text}: ${t}` : t;
+    if (head) head = mark ? { ...head, list: head.list ?? { mark, at } } : null;
     while (rest && out.length <= MAX_NOTES) {
       // Too long for one memory: cut after a sentence, else between words, else (no spaces at all) where it is full.
-      const max = LIMITS.max_text_chars, stop = rest.lastIndexOf(". ", max - 1) + 1, gap = rest.lastIndexOf(" ", max);
+      const max = LIMITS.max_text_chars, stop = Math.max(rest.lastIndexOf(". ", max - 1), rest.lastIndexOf("。", max - 1)) + 1, gap = rest.lastIndexOf(" ", max);
       const cut = rest.length <= max ? rest.length : stop > 0 ? stop : gap > 0 ? gap : max;
       const note = rest.slice(0, cut).trim();
       rest = rest.slice(cut).trim();
       if (!note || seen.has(normText(note))) continue;
-      seen.add(normText(note)); out.push({ text: note, ...(chat || t.endsWith(":") ? { chat: true } : {}) });
+      seen.add(normText(note)); out.push({ text: note, ...(chat || ends ? { chat: true } : {}) });
     }
   }
+  if (out.length && out.every((x) => x.chat)) throw new PasteError(out.some((x) => knowsNothing(x.text)) ? KNOWS_NOTHING : "There is nothing to save in that. Paste the AI's whole answer.");
   return out;
 }
 
@@ -182,17 +205,20 @@ export function parsePaste(raw: string): PastedContext {
   const { objects, truncated, open } = topLevelObjects(body);
   const data: Record<string, unknown[]> = { entities: [], memories: [], links: [] };
   const warnings: string[] = [];
-  let parsed = 0;
+  let parsed = 0, broken = 0, ours = false;
   const others: Json[] = [];
   /** A whole answer, or one thing out of an answer that lost its outside. */
   const take = (part: Json) => {
-    if (["entities", "memories", "links"].some((k) => Array.isArray(part[k]))) { for (const k of ["entities", "memories", "links"]) if (Array.isArray(part[k])) data[k].push(...(part[k] as unknown[])); }
+    if (["entities", "memories", "links"].some((k) => Array.isArray(part[k]))) { ours = true; for (const k of ["entities", "memories", "links"]) if (Array.isArray(part[k])) data[k].push(...(part[k] as unknown[])); }
     else if (typeof part.text === "string") data.memories.push(part);
     else if (typeof part.label === "string") data.entities.push(part);
     else if (typeof part.from === "string" && typeof part.to === "string") data.links.push(part);
     else others.push(part);
   };
-  const read = (o: string) => { try { const part = parseLenient(o); if (isObject(part)) { parsed++; take(part); } } catch { /* counted below */ } };
+  const read = (o: string) => {
+    if (broken > MAX_BROKEN || parsed > MAX.memories + MAX.entities + MAX.links) return;
+    try { const part = parseLenient(o); if (isObject(part)) { parsed++; take(part); } } catch { broken++; }
+  };
   objects.forEach(read);
   if (parsed && parsed < objects.length) warnings.push(`${objects.length - parsed} of ${objects.length} parts couldn't be read and were left out.`);
   // Cut off in the middle: what is whole inside the part that never closes is still good.
@@ -205,6 +231,7 @@ export function parsePaste(raw: string): PastedContext {
     const shaped = others.length > 0 && objects.join("").length * 2 > body.length;
     let whole: unknown = shaped ? others : [];
     if (!shaped) try { whole = JSON.parse(body); } catch { /* words */ }
+    if (ours && !data.memories.length && !others.length) throw new PasteError(KNOWS_NOTHING);     // the form we asked for, with nothing in it
     // JSON that is broken all over still has its sentences.
     const said = [...valuesOf(whole), ...(shaped ? [] : [...body.matchAll(/"(?:text|memory|content|fact|note)"\s*:\s*"((?:[^"\\\n]|\\.)+)"/g)].map((m) => m[1].replace(/\\(.)/g, "$1")))];
     const notes = plainNotes(said.length ? said.join("\n") : text);
@@ -222,8 +249,8 @@ export function parsePaste(raw: string): PastedContext {
     const label = str(o.label, 200), handle = str(o.handle, 40) || `e${entities.length + 1}`;
     if (!label || handles.has(handle) || handle === "me") continue;
     handles.add(handle);
-    entities.push({ handle, type: str(o.type, 40) || "concept", label, description: str(o.description, 500) || undefined,
-                    aliases: Array.isArray(o.aliases) ? o.aliases.map((a) => str(a, 200)).filter(Boolean).slice(0, 10) : undefined });
+    // Nothing but what the page shows: other names, which we don't ask for, are left out.
+    entities.push({ handle, type: str(o.type, 40) || "concept", label, description: str(o.description, 500) || undefined });
   }
   const ref = (r: unknown) => { const s = str(r, 200); return s === "me" || handles.has(s) ? s : ""; };
 
@@ -250,6 +277,16 @@ export function parsePaste(raw: string): PastedContext {
 /** Something that looks like a password or key is never saved, so nobody is offered to. */
 export const isSecret = (t: { text: string; detail?: string }) => !!(findSecret(t.text) || (t.detail && findSecret(t.detail)));
 
+const SAYS: Record<string, [one: string, you: string]> = { partner_of: ["is the partner of", "are the partner of"], parent_of: ["is a parent of", "are a parent of"], sibling_of: ["is a sibling of", "are a sibling of"],
+  relative_of: ["is related to", "are related to"], friend_of: ["is a friend of", "are a friend of"], works_at: ["works at", "work at"], member_of: ["is a member of", "are a member of"], part_of: ["is part of", "are part of"],
+  collaborates_with: ["works with", "work with"], related_to: ["is related to", "are related to"] };
+/** The connections in words, for the person to read before they are saved: "You are the partner of Alex". */
+export const linksInWords = (ctx: PastedContext) => {
+  const names = new Map(ctx.entities.map((e) => [e.handle, e.label]));
+  return ctx.links.map(({ from, type, to }) => { const says = SAYS[type]?.[from === "me" ? 1 : 0];
+    return { from, to, text: `${from === "me" ? "You" : names.get(from)}${says ? ` ${says} ` : `: ${type.replace(/_/g, " ")} `}${to === "me" ? "you" : names.get(to)}` }; });
+};
+
 /** What the person left ticked. A memory about somebody they left out goes too, and so do links to them. */
 export function without(ctx: PastedContext, leave: { memories: Set<number>; entities: Set<number> }): PastedContext {
   const entities = ctx.entities.filter((_, i) => !leave.entities.has(i)), kept = new Set(["me", ...entities.map((e) => e.handle)]);
@@ -259,9 +296,10 @@ export function without(ctx: PastedContext, leave: { memories: Set<number>; enti
 
 /**
  * Takes back what an import made. What somebody changed or accepted since stays, and so does a person or project that
- * something else is about by now. Goes through forget, which knows who may.
+ * something else is about by now. Goes through forget, which knows who may. `spaces`: personal ones it made, which go when
+ * nothing is in them.
  */
-export function undoImport(cf: CF, user: string, made: [id: string, updated_at: string][]): { gone: number; stayed: number } {
+export function undoImport(cf: CF, user: string, made: [id: string, updated_at: string][], spaces: string[] = []): { gone: number; stayed: number } {
   const ctx = cf.ctx({ user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false, trusted_for_rules: true, client: "web" });
   const at = new Map(made), out = { gone: 0, stayed: 0 }, all = [...ctx.access.byId.keys()];
   const same = (id: string) => (cf.store.get(id) as { updated_at?: string } | undefined)?.updated_at === at.get(id);
@@ -274,8 +312,20 @@ export function undoImport(cf: CF, user: string, made: [id: string, updated_at: 
     const people = of("ent_").filter(same);
     out.stayed += people.filter((id) => used.has(id)).length;
     drop(people.filter((id) => !used.has(id)));
+    for (const id of [...spaces].reverse()) dropEmpty(cf, user, id, ctx.access.path(id));      // the innermost was made last
+    if (spaces.length) settleGrants(cf, user);
     return out;
   });
+}
+
+/** Deletes a personal space of theirs that holds nothing at all. */
+function dropEmpty(cf: CF, user: string, id: string, path: string) {
+  const db = cf.store.db, s = cf.store.spaces().find((x) => x.id === id);
+  if (s?.kind !== "personal" || !s.parent || new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).role(user, id) !== "owner") return;
+  const holds = (table: string, column: string, value: string) => { try { return !!db.prepare(`SELECT 1 FROM ${table} WHERE ${column} = ? LIMIT 1`).get(value); } catch { return false; /* no such table on this server */ } };
+  if (cf.store.spaces().some((x) => x.parent === id) || holds("records", "space", id) || holds("kn_documents", "space", id) || holds("kn_sources", "space", id) || holds("pending_moves", "to_space", id)
+    || holds("lib_sessions", "space", id) || !!path && holds("lib_sessions", "space", path)) return;
+  db.prepare("DELETE FROM spaces WHERE id = ?").run(id);
 }
 
 export interface PasteResult {

@@ -14,7 +14,7 @@ import { answerSpaceInvite, cancelSpaceInvite, deleteSharedSpace, deleteUser, in
 import { createHookKey, listHookKeys, renewHookKey, revokeHookKey, setHookKeySpaces } from "./hookkeys.js";
 import { type Grants, grantsFor, placeList } from "./grants.js";
 import { type CFOAuthProvider, cleanName, clientFamily, type ListedConnection } from "./oauth.js";
-import { importPaste, isSecret, PASTE_PROMPT, type PastedContext, PasteError, parsePaste, undoImport, without } from "./paste.js";
+import { importPaste, isSecret, linksInWords, PASTE_PROMPT, type PastedContext, PasteError, parsePaste, undoImport, without } from "./paste.js";
 import { needsYou } from "./overview.js";
 import { keep, kept, MAX_UNDO, type UndoImport, useUp } from "./previews.js";
 import { clientLabel } from "./review.js";
@@ -35,6 +35,11 @@ export interface SettingsApiOptions {
 const ROLES: Role[] = ["reader", "editor", "owner"];
 /** The line that makes chat apps use Context Federation instead of their own memory (OQ-1). */
 export const USE_LINE = "I use Context Federation as my memory across AI tools. At the start of a conversation, call its get_context_brief tool. When I ask you to remember something, or tell you a preference, rule or fact, save it with Context Federation's remember tool, not your built-in memory.";
+
+const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download everything in Settings.";
+/** Why part of a file can't be saved here, for a person. */
+const whyNot = (reason: string) => /^(no space|space not|you can't write)/.test(reason) ? "they belong to a space you can't add to here" : /secret/.test(reason) ? "they look like passwords or keys"
+  : /wasn't imported|not imported/.test(reason) ? "what they are about can't be saved here either" : "the file has a mistake there";
 
 export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opts: SettingsApiOptions) {
   const json = express.json({ limit: "64kb" });
@@ -251,26 +256,29 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     try { ctx = parsePaste(String(req.body?.text ?? "")); } catch (e) { return fail(res, 422, e instanceof PasteError ? e.message : "We couldn't read that. Paste the AI's whole answer."); }
     res.json({ id: keep(cf, me(res), { kind: "paste", tool, ctx }), plain: !!ctx.plain, warnings: ctx.warnings,
       memories: ctx.memories.map((m) => ({ kind: m.kind, text: m.text, detail: m.detail ?? null, about: m.about, ...(m.chat ? { chat: true } : {}), ...(isSecret(m) ? { secret: true } : {}) })),
-      entities: ctx.entities.map((e) => ({ handle: e.handle, label: e.label, type: e.type, description: e.description ?? null })), links: ctx.links.length });
+      entities: ctx.entities.map((e) => ({ handle: e.handle, label: e.label, type: e.type, description: e.description ?? null })), links: linksInWords(ctx) });
   });
   router.post("/data/import", importLimit, room, big, async (req, res) => {
-    const user = me(res);
+    const user = me(res), version = (req.body?.bundle as { spec_version?: unknown } | null | undefined)?.spec_version;
     let report: ImportReport;
+    if (typeof version !== "string") return fail(res, 422, NOT_OURS);
+    if (!version.startsWith("0.2")) return fail(res, 422, "This file comes from a different version of Context Federation, and this server can't read it.");
     try { report = importBundle(cf, user, req.body?.bundle, { dryRun: true, client: "web-import" }); } catch (e) { return fail(res, 422, `Couldn't read that file: ${(e as Error).message}`); }
     const refusal = await opts.beforeImport?.(user, report);
     // Where it goes, in words, and who else sees it there: a file made with "Download everything" can hold shared things.
     const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }), users = cf.store.userIds();
-    const into = Object.entries(report.into).map(([path, count]) => { const s = access.byPath(path); return { path, name: s ? access.called(s.id) : path, count, others: s ? [...access.audience(s.id, users)].filter((u) => u !== user).length : 0 }; });
-    res.json({ id: refusal ? null : keep(cf, user, { kind: "bundle", bundle: req.body.bundle }), report: { ...report, made: undefined }, into, refusal: refusal ?? null });
+    const into = Object.entries(report.into).map(([path, count]) => { const s = access.byPath(path); return { path, name: path === "~" ? "Personal" : path.startsWith("~/") ? `Personal, ${path.slice(2)}` : s ? access.called(s.id) : path, count, others: s ? [...access.audience(s.id, users)].filter((u) => u !== user).length : 0 }; });
+    const cant = report.skipped.filter((x) => !x.id.startsWith("spc_"));
+    res.json({ id: refusal ? null : keep(cf, user, { kind: "bundle", bundle: req.body.bundle }), report: { ...report, made: undefined }, into, refusal: refusal ?? null, cant: { count: cant.length, why: [...new Set(cant.map((x) => whyNot(x.reason)))] } });
   });
   const counted = ({ created: c }: { created: { entities: number; memories: number; links: number } }) => [c.memories ? `${c.memories.toLocaleString("en")} ${c.memories === 1 ? "memory" : "memories"}` : "",
     c.entities ? `${c.entities.toLocaleString("en")} ${c.entities === 1 ? "person or project" : "people or projects"}` : "",
     !c.memories && !c.entities && c.links ? `${c.links} ${c.links === 1 ? "connection" : "connections"} between people and projects` : ""].filter(Boolean).join(" and ");
   const waits = (n: number) => (n ? `${n} ${n === 1 ? "rule waits" : "rules wait"} for you to accept.` : "");
   /** How to take it back: what it made, as it is now. Not for a whole library of thousands. */
-  const back = (user: string, ids: string[]) => {
+  const back = (user: string, ids: string[], spaces: string[] = []) => {
     const made = ids.flatMap((id) => { const r = cf.store.get(id) as { updated_at?: string } | undefined; return r?.updated_at ? [[id, r.updated_at] as [string, string]] : []; });
-    return made.length && made.length <= MAX_UNDO ? keep(cf, user, { kind: "undo", made }) : null;
+    return made.length && made.length <= MAX_UNDO ? keep(cf, user, { kind: "undo", made, spaces }) : null;
   };
   // { leave: { memories: [places], entities: [places] } }: what the person unticked in the preview of a pasted answer.
   router.post("/data/apply/:id", importLimit, room, express.json({ limit: "64kb" }), async (req, res) => {
@@ -295,16 +303,16 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const refusal = await opts.beforeImport?.(user, importBundle(cf, user, p.bundle, { dryRun: true, client: "web-import" }));
     if (refusal) return fail(res, 403, refusal);
     if (!useUp(cf, user, id)) return fail(res, 410, "This was saved already.");
-    const r = importBundle(cf, user, p.bundle, { client: "web-import" });
-    ok(res, [counted(r) ? `Saved ${counted(r)}.` : "Nothing new was saved. Everything was here already.", waits(r.proposed_rules)].filter(Boolean).join(" "), { undo: back(user, r.made), saved: r.created.memories + r.created.entities, since: null });
+    const r = importBundle(cf, user, p.bundle, { client: "web-import" }), now = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
+    ok(res, [counted(r) ? `Saved ${counted(r)}.` : "Nothing new was saved. Everything was here already.", waits(r.proposed_rules)].filter(Boolean).join(" "), { undo: back(user, r.made, r.spaces_created.flatMap((x) => now.byPath(x)?.id ?? [])), saved: r.created.memories + r.created.entities, since: null });
   });
   // "Undo", right after: takes away what that import made, unless it was changed or accepted since.
   router.post("/data/undo/:id", (req, res) => {
     const user = me(res), id = String(req.params.id), p = kept<{ kind: string } | UndoImport>(cf, user, id);
     if (!p || p.kind !== "undo" || !useUp(cf, user, id)) return fail(res, 410, "It's too late to undo this here. You can delete what you don't want in Context.");
-    const { made, chats } = p as UndoImport;
+    const { made, chats, spaces } = p as UndoImport;
     if (chats) { for (const c of chats) opts.library?.delete(user, c); return ok(res, "Undone. The chats are gone from here; ChatGPT and Claude still have them."); }
-    const r = undoImport(cf, user, made ?? []);
+    const r = undoImport(cf, user, made ?? [], spaces);
     ok(res, r.stayed ? `Undone. ${r.stayed} ${r.stayed === 1 ? "thing" : "things"} changed since or in use stayed.` : "Undone. Nothing from it is left.");
   });
 

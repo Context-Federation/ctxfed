@@ -9,7 +9,7 @@ const nowS = () => Math.floor(Date.now() / 1000);
 /** Undo for more than this is deleting a library: that isn't one tap. */
 export const MAX_UNDO = 5000;
 /** What an import made: things in the context with when each was last changed, or chats. */
-export type UndoImport = { kind: "undo"; made?: [id: string, updated_at: string][]; chats?: string[] };
+export type UndoImport = { kind: "undo"; made?: [id: string, updated_at: string][]; chats?: string[]; /** Personal spaces it made, the outer ones first. */ spaces?: string[] };
 
 export const keep = (cf: CF, user: string, payload: { kind: string; [more: string]: unknown }) => {
   const db = cf.store.db, undo = payload.kind === "undo", id = `${undo ? "undo" : "seen"}_${randomBytes(16).toString("base64url")}`;

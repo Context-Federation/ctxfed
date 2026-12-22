@@ -43,6 +43,13 @@ export function spaceWords(s: Pick<Space, "name" | "slug" | "kind">): string {
   return clear(name, s.slug) ? name : name ? `${name} (${s.slug})` : s.slug;
 }
 
+/** The same among spaces that are all somebody's own: the short name only where the typed ones don't tell them apart. */
+export function ownWords(all: Pick<Space, "name" | "slug" | "kind">[]): typeof spaceWords {
+  const times = new Map<string, number>(), key = (s: { name: string }) => bare(typedName(s.name));
+  for (const s of all) times.set(key(s), (times.get(key(s)) ?? 0) + 1);
+  return (s) => { const name = typedName(s.name); return times.get(key(s)) === 1 && !nameRefusal(name) && /^[ -~]+$/.test(latin(name)) && !/\([^)]*\)$/.test(name) ? name : spaceWords(s); };
+}
+
 /** Paths in the order of the tree: a space, then the ones inside it. As text, "novapay-2" would come between the two. */
 export function byPlace(a: string, b: string): number {
   const x = a.split("/"), y = b.split("/");

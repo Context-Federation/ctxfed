@@ -11,7 +11,8 @@ journey here.
 | Unit and integration | `npm test` | Tools, writes, search, spaces, OAuth, the web API, migrations, security, observability (vitest, ~140 tests) |
 | Retrieval benchmark | part of `npm test` (`test/retrieval.test.ts`) | 49 real-style questions against a seeded store; fails below recall@5 0.95, recall@1 0.80, MRR 0.85 |
 | Access matrix | part of `npm test` (`test/authz-matrix.test.ts`) | Every web API endpoint tried signed out, without CSRF, by an outsider and by each role below the one needed, in a shared, a restricted and a personal space: refused, nothing leaked, nothing changed. A new endpoint without a row fails |
-| Conformance | `npm run conformance` | Spec fixtures F1–F21 |
+| Hostile input | part of `npm test` (`test/hostile-input.test.ts`, `test/storage.test.ts`) | Files made to use up time or memory (PDF, HTML, ZIP, text): refused within limits while the server answers; a nearly full disk; checks before an upload is read. Needs `dist/` (built by `npm test`) |
+| Conformance | `npm run conformance` | Spec fixtures F1–F27, K1–K15, SK1–SK8 |
 | Browser | `npm run test:e2e` | Playwright, on desktop, iPhone, Android and iPad viewports (plus WebKit in CI) |
 
 ## Browser tests (`e2e/`)

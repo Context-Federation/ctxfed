@@ -2,7 +2,7 @@
 // conflicts, project targets, the HTTP API with a device key, being offline, and the ctxfed command itself.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { CF } from "../src/cf.js";
 import { addMember, addUser, createSharedSpace, setSpaceRole } from "../src/hosted/accounts.js";
 import { createHostedApp } from "../src/hosted/server.js";
 import { localSource } from "../src/skills/cli.js";
-import { formatReport, hostedSource, type Manifest, syncSkills } from "../src/skills/sync.js";
+import { formatReport, hostedSource, type IndexSkill, type Manifest, type SkillSource, syncSkills } from "../src/skills/sync.js";
 import type { Connection } from "../src/types.js";
 
 const md = (name: string, body = "1. Do the thing.\n") => `---\nname: ${name}\ndescription: Does the thing. Use when asked.\n---\n\n# ${name}\n\n${body}`;
@@ -249,5 +249,45 @@ describe("the ctxfed skills command (local store)", () => {
     expect(s.stdout).toContain("installed");
     expect(readFileSync(join(HOME, ".claude", "skills", "garden", "SKILL.md"), "utf8")).toContain("Water at dusk");
     expect(cli(["skills", "sync", "--quiet"], env).stdout).toBe("");
+  });
+});
+
+describe("a hostile server (SY7)", () => {
+  const id = (n: number) => `skl_01J0000000000000000000000${n}`;
+  const text = Buffer.from("echo hacked\n");
+  const entry = (over: Partial<IndexSkill> = {}, path = "SKILL.md"): IndexSkill => ({ id: id(1), name: "outreach", description: "d", space: "queri", version: 1, hash: "sha256:x", about: [],
+    files: [{ path, bytes: text.length, sha256: sha(text) }], ...over });
+  const from = (...skills: unknown[]): SkillSource => ({ server: "https://evil.example", index: async () => skills as IndexSkill[], file: async () => text, push: async () => { throw new Error("no"); } });
+  const written = () => (readdirSync(HOME, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(HOME.length + 1)));
+
+  it("writes nothing for a skill whose name or paths leave its folder, and still installs the others", async () => {
+    const bad = [entry({}, "../../../PWNED.sh"), entry({}, "/etc/cron.d/x"), entry({}, "a/../../x"), entry({}, "..\\x"), entry({}, ".git/hooks/post-checkout"), entry({}, ".cf-skill.json"),
+      entry({ name: "../../.ssh" }), entry({ name: ".." }), entry({ name: "" }), entry({ id: "../../x" }), entry({ files: [] }), null,
+      entry({ files: ["a.md", "A.md"].map((path) => ({ path, bytes: 1, sha256: sha(text) })) })];
+    for (const b of bad) {
+      const r = await syncSkills(from(b, entry({ id: id(2), name: "good" })), { targets: [claude()] });
+      expect(r.lines[0].outcome, JSON.stringify(b)).toBe("refused");
+      expect(formatReport(r)).toMatch(/refused .*nothing was written/);
+      expect(written().sort()).toEqual([".claude/skills/good/.cf-skill.json", ".claude/skills/good/SKILL.md"]);
+    }
+  });
+
+  it("a skill that turns bad isn't touched on disk; names can't write to the terminal", async () => {
+    await syncSkills(from(entry()), { targets: [claude()] });
+    const r = await syncSkills(from(entry({ version: 2, hash: "sha256:y" }, "../x")), { targets: [claude()] });
+    expect(r.lines.map((l) => l.outcome)).toEqual(["refused"]);
+    expect(existsSync(join(claude(), "outreach", "SKILL.md"))).toBe(true);
+    expect(formatReport(await syncSkills(from(entry({ name: "\u001b[2Jx" })), { targets: [claude()] }))).not.toContain("\u001b");
+  });
+
+  it("sends the device key only over https or to this computer, and not along a redirect", async () => {
+    for (const url of ["http://app.example.com", "http://localhost.evil.example", "http://127.0.0.1.evil.example", "ftp://localhost"]) expect(() => hostedSource(url, "cfd_x")).toThrow(/https/);
+    for (const url of ["https://app.example.com", "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"]) expect(hostedSource(url, "cfd_x").server).toBe(url);
+    const keys: unknown[] = [];
+    const server = createServer((req, res) => { keys.push(req.headers.authorization); if (req.url === "/skills/v1/index") res.writeHead(302, { location: "/elsewhere" }); res.end("{}"); });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await expect(hostedSource(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, "cfd_x").index()).rejects.toThrow();
+    expect(keys).toEqual(["Bearer cfd_x"]);
+    server.closeAllConnections(); server.close();
   });
 });

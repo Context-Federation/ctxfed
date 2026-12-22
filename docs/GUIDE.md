@@ -200,6 +200,8 @@ When the server can't be reached, what's installed stays as it is.
 **Limits.** 100 files, `SKILL.md` up to 64 KiB, 1 MiB per file, 5 MiB per version (512 KiB through `save_skill`
 over MCP; `ctxfed skills push` uploads over HTTP), 50 versions kept. A skill counts as one item, and its storage is
 its distinct file contents. Secrets are refused like everywhere else.
+Sync checks every name and path from the server again before it writes, reports a skill that breaks the rules as
+refused, and only talks to a server over https (http is fine for localhost).
 
 ## Knowledge library
 
@@ -223,13 +225,17 @@ In hosted mode, add files on the Knowledge page (pick a space, then Add files), 
   pdf.js loaded only when a PDF arrives). Each passage keeps the page it starts on: `search_knowledge` and
   `get_document` return `page`, and their text shows `[doc_...#c3, p. 4]`. Pages without text are skipped and counted.
   There is no OCR: a scan with no text layer at all is refused, saying so; run OCR on it first. Password-protected
-  PDFs are refused too. A PDF is held once in memory while it is read (up to 25 MB), then released page by page.
+  PDFs are refused too.
 - **HTML** becomes Markdown: headings, paragraphs, lists, links (http, https and mailto only), code blocks and tables
   are kept; scripts, styles, navigation, forms and embedded media are dropped. Nothing in the page runs or is fetched.
 - Files are read as a stream, up to 25 MB each and 1,000,000 characters of text (longer text is cut at a chunk
   boundary and marked as truncated); at most 10,000 documents per source.
+- PDF, HTML and skill ZIPs are read by a **separate process** with limits (memory 300 MB, a minute for a PDF, 15 seconds
+  for the others, 64 MB unpacked per PDF page), one file at a time with up to four waiting; past that, uploads are
+  refused for a moment (`rate_limited`). A file that breaks a limit is refused with the reason and the server carries on.
+- Role, plan (`beforeKnowledge` with `delta_bytes: 0`) and room on the server are checked before a file is read.
 - Secrets are replaced with `[REDACTED:kind:hash]` before anything is stored. Rotate any secret you find in a file.
-- Documents are split into chunks at headings (at most about 800 tokens each). A citation is `doc_...#c3` plus the
+- Documents are split into chunks at headings (at most about 800 tokens each, 10,000 per document). A citation is `doc_...#c3` plus the
   chunk's hash, so it still finds the passage after the document changes, or says it changed.
 - Search is lexical (SQLite FTS5 with BM25 over the chunks you can read only, so hidden spaces never affect scores or
   counts), and hybrid when semantic search is on (below).
@@ -261,6 +267,10 @@ In hosted mode, use Connect a source on the Knowledge page, or the JSON API: `GE
 - **Credentials** (a token or API key) are stored encrypted with AES-256-GCM under the server key `CF_SOURCES_KEY`
   (or a file named by `CF_SOURCES_KEY_FILE`), which is not in the database. Without a key, sources are off. Tokens are
   never shown again, logged, exported or returned. Products can plug in their own `CredentialStore`.
+- A saved credential is only used where it was given for: pointing a source at another host or repository needs a new
+  one, whoever asks. Only the person who entered it can make it read more; another owner enters their own. When that
+  person stops being an owner of the space, or deletes their account (which deletes the credential), the source pauses
+  until another owner takes it over.
 - **GitHub**: `repo`, `ref` (default branch), `include` and `exclude` globs (`**` matches any number of folders).
   By default: READMEs, `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` files, and Markdown under `docs/`, `adr/` and `rfc/`.
   Public repositories need no token; for a private one, make a fine-grained token for that repository only, with
@@ -290,6 +300,18 @@ In hosted mode, use Connect a source on the Knowledge page, or the JSON API: `GE
   credential or can't find the repository or team, or after three failed runs in a row; Sync now tries again.
 - Deleting a synced document by hand adds it to the source's `exclude` list, so the next sync doesn't bring it back.
 - Products gate sources with the `beforeSource` hook (add, change, run, delete), for example by plan.
+
+### Room on the server
+
+`cf.storage = { maxDiskUse: 0.85 }` (or `library.limits.maxDiskUse` in `createHostedApp`) refuses new data of every
+kind (memories, skills, documents, sessions, original files, imports) while the disk is fuller than that, with a clear
+message (HTTP 507 on the web API). Reading, exporting and deleting always work, and sources wait. Products add budgets
+of their own with the `beforeStore` hook, which hears of each write with its kind, person and size.
+
+### When an account is deleted
+
+`onUserDeleting({ user, emails })` in `CFHooks` runs first, in the same transaction, with the person's verified emails:
+delete the product's own rows there. `onDeleteUser` in `HostedOptions` runs afterwards, for work outside the database.
 
 ## Semantic search (optional)
 

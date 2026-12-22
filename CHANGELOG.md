@@ -6,6 +6,17 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Security
+- Uploaded PDF, HTML and skill ZIP files are read by a separate process with limits on time and memory, one at a time,
+  so a small file can't hold up or crash the server. Text handling (HTML, chunks, redaction) takes time in line with length.
+- Role, plan and room on the server are checked before an upload is read.
+- A saved source credential is only used for the host, account or repository it was given for: pointing a source elsewhere
+  needs a new one, and only its owner can widen what it reads.
+- Deleting an account deletes every source credential the person saved and pauses the sources that used them. Products hear
+  of it first, with the person's verified emails (`CFHooks.onUserDeleting`).
+- One storage brake for every kind of data (`CF.storage`, `CFHooks.beforeStore`); `library.limits.maxDiskUse` now sets it.
+- `ctxfed skills sync` checks names and paths from the server before it writes, and refuses plain http except to localhost.
+
 ## [0.1.1] - 2026-12-17
 
 ### Added

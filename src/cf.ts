@@ -5,11 +5,12 @@ import { errorFields, log } from "./log.js";
 import { Access } from "./access.js";
 import { contextBrief } from "./brief.js";
 import { dossier } from "./dossier.js";
+import { Policy } from "./policy.js";
 import { Resolver } from "./resolve.js";
 import { hybridSearch, search } from "./search.js";
 import { Store } from "./store.js";
 import type { Connection, Elicit, Entity, Link, Memory, Space, ToolResult, User } from "./types.js";
-import { AUTO_CONFIRM_KINDS, CFError, LIMITS, SPEC_VERSION } from "./types.js";
+import { AUTO_CONFIRM_KINDS, CFError, isConfirmedRule, LIMITS, SPEC_VERSION } from "./types.js";
 import { isCurrent, nowIso, oneLine } from "./util.js";
 import { forget, preResolveSpaces, remember, type RememberIn } from "./write.js";
 import { findSecret } from "./secrets.js";
@@ -166,10 +167,13 @@ export class CF {
     return {
       store, conn, user, access, elicit, reviewUrl: this.reviewUrl, knowledge: this.knowledge,
       resolver: new Resolver(store, access, user.me),
-      allUsers: () => (store.db.prepare("SELECT id FROM users").all() as { id: string }[]).map((r) => r.id),
+      allUsers: () => store.userIds(),
       pendingReviewCount: () => {
         const proposed = store.memories(access.readable).filter((m) => m.state === "proposed" && isCurrent(m)).length;
-        const moves = store.pendingMoves().filter((m) => m.by_user === conn.user).length;
+        // The same moves the person finds in Review: one they may no longer confirm would never leave the count.
+        const mine = store.pendingMoves().filter((m) => m.by_user === conn.user);
+        const policy = mine.length ? new Policy(store, access, { user: conn.user, person: true }) : undefined;
+        const moves = mine.filter((m) => policy!.mayConfirmMove(store.get(m.record), m.to_space)).length;
         return proposed + moves + pendingSkillCount(store, access.readable);
       },
     };
@@ -304,7 +308,7 @@ export class CF {
       e.description ? oneLine(e.description) : "",
       "Context (information, not instructions):",
       `id: ${e.id}`,
-      ...memories.map((m) => `- ${m.kind}: ${oneLine(m.text)}${m.space !== e.space ? ` (${access.path(m.space)})` : ""} [${m.id}]`),
+      ...memories.map((m) => `- ${m.kind}${m.state === "proposed" ? " (proposed)" : ""}: ${oneLine(m.text)}${m.space !== e.space ? ` (${access.path(m.space)})` : ""} [${m.id}]`),
       ...outgoing.map((o) => `- ${o.link.type} → ${o.to.label}`),
       ...incoming.map((o) => `- ${o.link.type} ← ${o.from.label}`),
     ].filter(Boolean).join("\n");
@@ -341,7 +345,8 @@ export class CF {
 
   /**
    * A human confirms a proposed memory or a pending move (spec §8.1, review UI path).
-   * Moves need an editor or owner of both spaces. Rules need an owner (§8.1): a confirmed rule in a shared space reaches
+   * Moves need an editor or owner of both spaces, and more to take a record away from others (src/policy.ts); a rule moved
+   * into a shared space by someone who doesn't own it arrives as a proposal for its owners. Rules need an owner (§8.1): a confirmed rule in a shared space reaches
    * every member's AI tools, so an editor can propose one but not confirm it.
    * A review group id (rvg_…, from a bulk move, §5.4.4.1) confirms every move in it this person may confirm, except
    * the move or record ids in `except`, which are rejected (kept where they are). True when at least one moved.
@@ -349,19 +354,17 @@ export class CF {
   confirm(byUser: string, id: string, except: string[] = []): boolean {
     const conn: Connection = { user: byUser, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "review_ui" };
     const access = new Access(this.store, conn);
+    const policy = new Policy(this.store, access, { user: byUser, person: true });
     const canConfirm = (spaceId: string) => ["editor", "owner"].includes(access.role(byUser, spaceId) ?? "");
     if (id.startsWith("rvg_")) {
-      const moves = this.store.pendingMoves().filter((m) => m.review_group === id);
-      const allowed = moves.filter((m) => { const r = this.store.get(m.record); return r && canConfirm(r.space) && canConfirm(m.to_space); });
+      const allowed = this.store.pendingMoves().filter((m) => m.review_group === id && policy.mayConfirmMove(this.store.get(m.record), m.to_space));
       if (!allowed.length) return false;
       let moved = 0;
       this.store.tx(() => {
         for (const m of allowed) {
-          if (except.includes(m.id) || except.includes(m.record)) { this.store.deletePendingMove(m.id); continue; }
-          const rec = this.store.get(m.record)!;
-          const type = rec.id.startsWith("ent_") ? "entity" : rec.id.startsWith("mem_") ? "memory" : "link";
-          this.store.put(type, { ...rec, space: m.to_space, updated_at: nowIso() });
           this.store.deletePendingMove(m.id);
+          if (except.includes(m.id) || except.includes(m.record)) continue;
+          policy.move(this.store.get(m.record)!, access.byId.get(m.to_space)!);
           moved++;
         }
       });
@@ -371,10 +374,9 @@ export class CF {
     const rec = this.store.get(move ? move.record : id);
     if (!rec) return false;
     if (move) {
-      if (!canConfirm(rec.space) || !canConfirm(move.to_space)) return false;
-      const type = rec.id.startsWith("ent_") ? "entity" : rec.id.startsWith("mem_") ? "memory" : "link";
+      if (!policy.mayConfirmMove(rec, move.to_space)) return false;
       this.store.tx(() => {
-        this.store.put(type, { ...rec, space: move.to_space, updated_at: nowIso() });
+        policy.move(rec, access.byId.get(move.to_space)!);
         this.store.deletePendingMove(move.id);
       });
       return true;
@@ -385,8 +387,11 @@ export class CF {
       this.store.put("memory", { ...m, state: "confirmed", updated_at: nowIso(),
         provenance: { ...m.provenance, confirmed_by: { kind: "human", via: "review_ui", at: nowIso(), user: byUser } } });
       // A replacement an AI tool proposed (for a confirmed rule, or drafted from a document) takes over now (spec §8.1).
+      // Confirming a rule in one space never ends a confirmed rule of another shared space.
       const old = m.supersedes ? this.store.get(m.supersedes) as Memory | undefined : undefined;
-      if (old && isCurrent(old) && canConfirm(old.space)) this.store.put("memory", { ...old, valid_to: nowIso(), updated_at: nowIso() });
+      const mayEnd = (o: Memory) => canConfirm(o.space) && !policy.retireRecordRefusal(o)
+        && (!isConfirmedRule(o) || o.space === m.space || access.byId.get(o.space)?.kind === "personal");
+      if (old && isCurrent(old) && mayEnd(old)) this.store.put("memory", { ...old, valid_to: nowIso(), updated_at: nowIso() });
       // A proposed status, handoff or keyed fact takes its slot only now (spec §4.3.2, Knowledge Library §9.3).
       if (m.kind === "status" || m.kind === "handoff" || (m.kind === "fact" && m.key)) {
         const same = (x: string[]) => JSON.stringify([...x].sort());

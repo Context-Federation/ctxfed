@@ -9,6 +9,7 @@ import { findSecret } from "../secrets.js";
 import type { Store } from "../store.js";
 import type { Connection, Entity, Provenance, Source } from "../types.js";
 import { CFError, PERSON_CLIENTS } from "../types.js";
+import { Policy, whoOf } from "../policy.js";
 import { isCurrent, newId, nowIso } from "../util.js";
 import { checkVersion, diffLines, type FileMeta, firstSentence, hunks, type Hunk, isUtf8, PERMISSION_FIELDS, SKILL_LIMITS, showInvisible, type Warning, warningsFor } from "./format.js";
 
@@ -20,6 +21,8 @@ export type VersionState = "proposed" | "confirmed" | "superseded" | "rejected";
 export interface SkillVersion {
   skill: string; version: number; hash: string; state: VersionState; files: FileMeta[]; frontmatter: Record<string, string>;
   base_version: number | null; note?: string; warnings: Warning[]; provenance: Provenance; created_at: string;
+  /** What the skill is about and where it applies, when this version changes that: taken over when it's confirmed. */
+  about?: string[]; scope?: string[];
 }
 
 // ---- storage helpers ----------------------------------------------------------------------------------------
@@ -153,7 +156,7 @@ export function saveSkill(ctx: Ctx, input: SaveSkillIn, opts: SaveOptions = {}) 
   const pending = proposedOf(vs);
   const summary = diffSummary(confirmed?.files, checked.files);
   const person = PERSON_CLIENTS.has(conn.client);
-  const actor: Provenance["actor"] = opts.actor ?? { kind: person ? "human" : "agent", client: conn.client };
+  const actor: Provenance["actor"] = { ...(opts.actor ?? { kind: person ? "human" : "agent", client: conn.client }), user: conn.user };
   const isOwner = access.role(conn.user, space.id) === "owner";
   const pendingOut = () => { const n = pendingSkillCount(store, access.readable); return n ? { pending_review: { count: n, ...(ctx.reviewUrl ? { url: ctx.reviewUrl } : {}) } } : {}; };
 
@@ -164,6 +167,8 @@ export function saveSkill(ctx: Ctx, input: SaveSkillIn, opts: SaveOptions = {}) 
              merged: true, warnings: same.warnings, diff_summary: summary, ...pendingOut() };
   }
   const warnings = warningsFor(checked.files, checked.frontmatter, confirmed?.frontmatter ?? null);
+  if (existing && confirmed && ((scope && JSON.stringify(scope) !== JSON.stringify(existing.scope)) || (about && JSON.stringify(about) !== JSON.stringify(existing.about))))
+    warnings.push({ code: "applies_changed", message: "This version also changes which people or projects the skill is about or applies to." });
   const confirmNow = !!opts.confirmNow && person && isOwner && actor.kind === "human";
   const number = Math.max(0, ...vs.map((v) => v.version)) + 1;
   const provenance: Provenance = { actor, sources: input.source ? [input.source] : [],
@@ -172,6 +177,7 @@ export function saveSkill(ctx: Ctx, input: SaveSkillIn, opts: SaveOptions = {}) 
     skill: existing?.id ?? newId("skl"), version: number, hash: checked.hash, state: confirmNow ? "confirmed" : "proposed",
     files: checked.files.map(({ data: _d, ...m }) => m), frontmatter: checked.frontmatter,
     base_version: input.base_version ?? confirmed?.version ?? null, ...(input.note ? { note: input.note } : {}), warnings, provenance, created_at: now,
+    ...(about ? { about } : {}), ...(scope ? { scope } : {}),
   };
   const out = { skill: { id: version.skill, name: checked.name, space: access.path(space.id) }, version: number, state: version.state as "proposed" | "confirmed",
                 merged: false, warnings, diff_summary: summary };
@@ -179,8 +185,9 @@ export function saveSkill(ctx: Ctx, input: SaveSkillIn, opts: SaveOptions = {}) 
 
   store.tx(() => {
     const rec: SkillRecord = existing
-      ? { ...existing, updated_at: now, ...(about ? { about } : {}), ...(scope ? { scope } : {}),
-          ...(confirmNow || !confirmed ? { name: checked.name, description: checked.description } : {}) }
+      // Where a confirmed skill applies changes only with the confirmation, like its files: a new scope could switch it off.
+      ? { ...existing, updated_at: now,
+          ...(confirmNow || !confirmed ? { name: checked.name, description: checked.description, ...(about ? { about } : {}), ...(scope ? { scope } : {}) } : {}) }
       : { id: version.skill, space: space.id, name: checked.name, description: checked.description, about: about ?? [], scope: scope ?? [],
           provenance, created_at: now, updated_at: now, valid_to: null, extensions: {} };
     putSkill(store, rec);
@@ -216,7 +223,8 @@ export function confirmSkill(store: Store, byUser: string, skillId: string, vers
     const old = confirmedOf(vs);
     if (old) putVersion(store, { ...old, state: "superseded" });
     putVersion(store, { ...v, state: "confirmed", provenance: { ...v.provenance, confirmed_by: { kind: "human", via, at: now, user: byUser } } });
-    putSkill(store, { ...s, name: v.frontmatter.name ?? s.name, description: (v.frontmatter.description ?? s.description).trim(), updated_at: now });
+    putSkill(store, { ...s, name: v.frontmatter.name ?? s.name, description: (v.frontmatter.description ?? s.description).trim(),
+      ...(v.about ? { about: v.about } : {}), ...(v.scope ? { scope: v.scope } : {}), updated_at: now });
   });
   return true;
 }
@@ -243,8 +251,9 @@ export function forgetSkill(ctx: Ctx, args: { ref: string; mode?: "end" | "delet
   const s = skillRecord(store, args.ref);
   if (!s || !access.readable.has(s.space)) throw new CFError("not_found", `"${args.ref}" matches no skill`);
   if (!access.writable.has(s.space)) throw new CFError("forbidden_space", `Space "${access.path(s.space)}" is not writable`);
-  if (confirmedOf(versions(store, s.id)) && !PERSON_CLIENTS.has(ctx.conn.client))
-    throw new CFError("conflict", "A confirmed skill can only be ended or deleted by a person, in the app (Skills) or at the terminal. To change it, save a new version with save_skill: it waits for confirmation.");
+  // The same people as for confirmed rules (Skills §4.1): in a shared space, its owners.
+  const no = confirmedOf(versions(store, s.id)) && new Policy(store, access, whoOf(ctx.conn)).retireRefusal(s.space, "skill");
+  if (no) throw new CFError("conflict", no);
   const now = nowIso();
   store.tx(() => { if (mode === "delete") store.delete(s.id); else if (isCurrent(s)) putSkill(store, { ...s, valid_to: now, updated_at: now }); });
   return { mode, affected: [{ id: s.id, kind: "skill" }], summary: `${mode === "end" ? "ended" : "deleted"} skill ${s.name}` };

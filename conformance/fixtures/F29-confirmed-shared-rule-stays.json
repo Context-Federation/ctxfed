@@ -1,0 +1,193 @@
+{
+  "id": "F29",
+  "title": "Confirmed shared rule stays",
+  "required": true,
+  "spec": [
+    "8.1",
+    "4.7.4"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "bob": {
+      "user": "bob",
+      "granted": [
+        "~",
+        "novapay/engineering"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "forget",
+      "as": "sarah",
+      "args": {
+        "ref": "$rule_eng"
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "conflict"
+        }
+      ]
+    },
+    {
+      "tool": "forget",
+      "as": "bob",
+      "args": {
+        "ref": "$rule_eng",
+        "mode": "delete"
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "conflict"
+        }
+      ]
+    },
+    {
+      "tool": "forget",
+      "as": "sarah",
+      "args": {
+        "ref": "$expense_api",
+        "mode": "delete",
+        "cascade": true
+      },
+      "expect": [
+        {
+          "path": "isError",
+          "equals": true
+        },
+        {
+          "path": "structuredContent.error.code",
+          "equals": "conflict"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "moves": [
+          {
+            "ref": "$rule_eng",
+            "space": "~"
+          },
+          {
+            "ref": "$rule_scoped",
+            "space": "~"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.moved",
+          "length": 0
+        },
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "conflict"
+        },
+        {
+          "path": "structuredContent.skipped[1].code",
+          "equals": "conflict"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "bulk": [
+          {
+            "select": {
+              "ids": [
+                "$rule_eng"
+              ]
+            },
+            "move_to": "~"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.bulk[0].moved.done",
+          "equals": 0
+        },
+        {
+          "path": "structuredContent.bulk[0].moved.proposed",
+          "equals": 0
+        },
+        {
+          "path": "structuredContent.bulk[0].skipped.by_code.conflict",
+          "equals": 1
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "memories": [
+          {
+            "kind": "preference",
+            "text": "Migrations are fine at any time.",
+            "space": "novapay/engineering",
+            "about": [
+              "expense-api"
+            ],
+            "supersedes": "$rule_eng"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "conflict"
+        },
+        {
+          "path": "structuredContent.ended",
+          "length": 0
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "bob",
+      "args": {
+        "focus": "expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "contains": "$rule_eng"
+        },
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "contains": "$rule_scoped"
+        }
+      ]
+    }
+  ],
+  "notes": "Sarah owns the space, but these are her AI tool's calls, not hers."
+}

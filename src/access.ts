@@ -62,9 +62,20 @@ export class Access {
     return best;
   }
 
-  /** Users who can read a space (ignoring connection grants). */
+  private audiences?: { users: string[]; bySpace: Map<string, Set<string>> };
+
+  /** Users who can read a space (ignoring connection grants). Kept per space while the same list of users is asked about. */
   audience(spaceId: string, users: string[]): Set<string> {
-    return new Set(users.filter((u) => this.role(u, spaceId)));
+    if (this.audiences?.users !== users) this.audiences = { users, bySpace: new Map() };
+    let a = this.audiences.bySpace.get(spaceId);
+    if (!a) this.audiences.bySpace.set(spaceId, a = new Set(users.filter((u) => this.role(u, spaceId))));
+    return a;
+  }
+
+  /** An entity's label for people: "(hidden entity)" when it exists in a space this connection can't read (§4.7.5). */
+  label(id: string | undefined): string | null {
+    const e = id ? this.store.get(id) as { label?: string; space: string } | undefined : undefined;
+    return !e ? null : this.readable.has(e.space) ? e.label ?? null : "(hidden entity)";
   }
 
   private isGranted(spaceId: string, grantedIds: string[]): boolean {

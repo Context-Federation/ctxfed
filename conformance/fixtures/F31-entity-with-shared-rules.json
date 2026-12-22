@@ -1,0 +1,150 @@
+{
+  "id": "F31",
+  "title": "Entity with shared rules",
+  "required": true,
+  "spec": [
+    "7.4",
+    "4.6"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "bob": {
+      "user": "bob",
+      "granted": [
+        "~",
+        "novapay/engineering"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "bob",
+      "args": {
+        "entities": [
+          {
+            "ref": "expense-api",
+            "aliases": [
+              "expenses"
+            ]
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.updated[0].id",
+          "equals": "$expense_api"
+        },
+        {
+          "path": "structuredContent.warnings",
+          "length_gte": 1
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "bob",
+      "args": {
+        "entities": [
+          {
+            "ref": "expense-api",
+            "label": "Archive"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "conflict"
+        },
+        {
+          "path": "structuredContent.updated",
+          "length": 0
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "bob",
+      "args": {
+        "entities": [
+          {
+            "ref": "expense-api",
+            "slug": "archive"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "conflict"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "bob",
+      "args": {
+        "moves": [
+          {
+            "ref": "expense-api",
+            "space": "~"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "conflict"
+        },
+        {
+          "path": "structuredContent.moved",
+          "length": 0
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "github.com/novapay/expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$expense_api"
+        },
+        {
+          "path": "structuredContent.sections[name=focus].items[*].id",
+          "contains": "$rule_scoped"
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "expenses"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.focus.id",
+          "equals": "$expense_api"
+        }
+      ]
+    }
+  ]
+}

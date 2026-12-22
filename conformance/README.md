@@ -13,7 +13,7 @@ python3 conformance/generate.py conformance/fixtures
 | File | Content |
 |---|---|
 | `fixtures/world.json` | The shared seed: users, spaces with members, entities, memories and links. Demo persona Sarah Chen / NovaPay. |
-| `fixtures/Fnn-*.json` | One fixture each, F1–F27 (files `F01`–`F27`), matching the table in spec §12. |
+| `fixtures/Fnn-*.json` | One fixture each, F1–F32 (files `F01`–`F32`), matching the table in spec §12. |
 | `fixtures/knowledge/Knn-*.json` | K1–K13, the [Knowledge Library](../knowledge-library.md) §13. |
 | `fixtures/skills/SKnn-*.json` | SK1–SK8, [Shared Skills](../skills.md) §10. |
 
@@ -61,7 +61,7 @@ Runners load the seed through a test-only hook, not through MCP, and MUST keep t
 | `{ "confirm": memId, "by": user, "expect_ok": bool }` | A human confirms a proposed memory through the review UI (§8.1). Test-only hook. |
 | `{ "reject": memId, "by": user, "expect_ok": bool }` | A human rejects a proposed memory through the review UI (§8.1, Knowledge Library §9.4): it is deleted, and a proposal citing a document is remembered as rejected. Test-only hook. |
 | `{ "confirm": skillId, "version": n, "by": user, "expect_ok": bool }` | A human confirms version `n` of a skill (Skills §4). Test-only hook. |
-| `{ "ingest": { "source": srcId, "items": [ … ], "full_listing": bool }, "by": user, "capture"?: {…}, "expect": [ … ] }` | Runs one sync of that source (Knowledge Library §7.2) against a fake upstream that returns `items` as the changes since the cursor, or as the complete listing when `full_listing` is true. An item is `{ item_id, title, mime, version, text }`, or `{ item_id, deleted: true }`. The result checked is the run report (Knowledge Library §7.3) itself, without a `structuredContent` wrapper. Test-only hook. |
+| `{ "ingest": { "source": srcId, "items": [ … ], "full_listing": bool }, "by": user, "capture"?: {…}, "expect": [ … ] }` | Runs one sync of that source (Knowledge Library §7.2) against a fake upstream that returns `items` as the changes since the cursor, or as the complete listing when `full_listing` is true. An item is `{ item_id, title, mime, version, text }`, or `{ item_id, deleted: true }`. A paged original (a PDF) gives `pages` (one text per page, `""` for a page without text) instead of `text`: its text is the pages with text, joined by a blank line (Knowledge Library §4.1). The result checked is the run report (Knowledge Library §7.3) itself, without a `structuredContent` wrapper. Test-only hook. |
 
 The result checked for a tool step is the `CallToolResult`: `{ isError, structuredContent, content }`.
 

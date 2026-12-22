@@ -5,7 +5,9 @@ export const MEMORY_KINDS: MemoryKind[] = ["rule", "preference", "fact", "decisi
 export type Role = "reader" | "editor" | "owner";
 
 export interface Provenance {
-  actor: { kind: "agent" | "human" | "import" | "system"; client: string; name?: string };
+  actor: { kind: "agent" | "human" | "import" | "system"; client: string; name?: string;
+    /** Whose connection wrote it: the record's author (§4.5). Missing on records from before 0.2 (2026-12-22). */
+    user?: string };
   sources: Source[];
   confirmed_by: null | { kind: "human"; via: "elicitation" | "review_ui" | "trusted_connection"; at: string; user?: string };
 }

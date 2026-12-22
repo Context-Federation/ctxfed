@@ -1,0 +1,151 @@
+{
+  "id": "F28",
+  "title": "Rule moved in by an editor",
+  "required": true,
+  "spec": [
+    "4.7.4",
+    "8.1"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "bob": {
+      "user": "bob",
+      "granted": [
+        "~",
+        "novapay/engineering"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "bob_trusted": {
+      "user": "bob",
+      "granted": [
+        "~",
+        "novapay/engineering"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": true
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "bob_trusted",
+      "args": {
+        "memories": [
+          {
+            "kind": "rule",
+            "text": "Tag every release before deploying it.",
+            "space": "~"
+          }
+        ]
+      },
+      "capture": {
+        "rule": "structuredContent.created[0].id"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created[0].state",
+          "equals": "confirmed"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "bob",
+      "args": {
+        "moves": [
+          {
+            "ref": "$rule",
+            "space": "novapay/engineering"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.moved[0].state",
+          "equals": "proposed"
+        }
+      ]
+    },
+    {
+      "confirm": "$rule",
+      "by": "bob",
+      "expect_ok": true
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "bob",
+      "args": {
+        "focus": "expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "contains": "$rule_eng"
+        },
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$rule"
+        },
+        {
+          "path": "",
+          "text_not_contains": "Tag every release before deploying it."
+        }
+      ]
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "sarah",
+      "args": {
+        "focus": "expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "not_contains": "$rule"
+        },
+        {
+          "path": "structuredContent.pending_review.count",
+          "equals": 1
+        }
+      ]
+    },
+    {
+      "confirm": "$rule",
+      "by": "bob",
+      "expect_ok": false
+    },
+    {
+      "confirm": "$rule",
+      "by": "sarah",
+      "expect_ok": true
+    },
+    {
+      "tool": "get_context_brief",
+      "as": "bob",
+      "args": {
+        "focus": "expense-api"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.sections[*].items[*].id",
+          "contains": "$rule"
+        }
+      ]
+    }
+  ],
+  "notes": "The first confirm answers the move, the later ones the rule itself, which arrived proposed."
+}

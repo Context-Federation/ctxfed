@@ -5,6 +5,7 @@ import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import type { Role, Space } from "../types.js";
 import { newId, nowIso } from "../util.js";
+import { withoutScope } from "../write.js";
 
 
 /** Lets the person with this (verified) email sign in as `user` with an identity provider. Used once, on first sign-in. */
@@ -183,10 +184,51 @@ export function answerSpaceInvite(cf: CF, user: string, path: string, accept: bo
 export function setSpaceRole(cf: CF, path: string, user: string, role: Role | null) {
   const s = findShared(cf, path);
   if (!s) throw new Error(`No shared space "${path}"`);
-  const owners = cf.store.members().filter((m) => m.space === s.id && m.role === "owner").map((m) => m.user);
-  if (owners.length === 1 && owners[0] === user && role !== "owner") throw new Error("A space needs at least one owner. Make someone else owner first.");
+  if (role !== "owner" && !otherOwner(cf, s.id, user)) throw new Error("A space needs at least one owner. Make someone else owner first.");
   if (role === null) cf.store.removeMember(s.id, user);
   else cf.store.setMember(s.id, user, role);
+}
+
+/** Whether someone besides this user owns the space, directly or through a parent it inherits from. When this user
+ *  isn't a direct owner, taking their role away changes nothing about that, so it is fine too. */
+function otherOwner(cf: CF, space: string, user: string): boolean {
+  const members = cf.store.members();
+  if (!members.some((m) => m.space === space && m.user === user && m.role === "owner")) return true;
+  const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
+  return [...new Set(members.map((m) => m.user))].some((u) => u !== user && access.role(u, space) === "owner");
+}
+
+/** Where a member of `space` also has a place of their own: direct memberships in spaces inside it that this viewer can see. */
+export function membershipsInside(access: Access, space: string, user: string, members = access.store.members()): string[] {
+  return members.filter((m) => m.user === user && m.space !== space && access.isDescendantOrSelf(m.space, space) && access.role(access.conn.user, m.space))
+    .map((m) => access.path(m.space)).sort();
+}
+
+/**
+ * Removes someone from a shared space, and with `inside` from the spaces inside it too, wherever `by` may: their
+ * membership of an inner space is their own, so it outlives the outer one. Invitations of theirs that are still open for
+ * the same spaces go too. `still_in` says where they can still read, as far as `by` can see.
+ */
+export function removeFromSpace(cf: CF, by: string, path: string, user: string, inside: boolean): { removed: string[]; still_in: string[] } {
+  const s = findShared(cf, path);
+  if (!s) throw new Error(`No shared space "${path}"`);
+  const access = () => new Access(cf.store, { user: by, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
+  let emails: string[] = [];
+  try { emails = (cf.store.db.prepare("SELECT DISTINCT email FROM identities WHERE user = ? AND email IS NOT NULL").all(user) as { email: string }[]).map((r) => r.email.toLowerCase()); }
+  catch { /* no provider sign-in on this server */ }
+  const removed: string[] = [];
+  cf.store.tx(() => {
+    const before = access();
+    const inner = !inside ? [] : cf.store.members()
+      .filter((m) => m.user === user && m.space !== s.id && before.isDescendantOrSelf(m.space, s.id) && (user === by || before.role(by, m.space) === "owner"));
+    setSpaceRole(cf, path, user, null);
+    removed.push(path);
+    for (const m of inner) if (otherOwner(cf, m.space, user)) { cf.store.removeMember(m.space, user); removed.push(before.path(m.space)); }
+    for (const p of removed) for (const e of emails) cancelSpaceInvite(cf, p, e);
+  });
+  const after = access();
+  const still = [...after.byId.values()].filter((x) => x.kind === "shared" && after.isDescendantOrSelf(x.id, s.id) && after.role(by, x.id) && after.role(user, x.id));
+  return { removed, still_in: still.map((x) => after.path(x.id)).sort() };
 }
 
 // ---- deleting an account ---------------------------------------------------------------
@@ -255,6 +297,8 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
     }
     db.prepare("DELETE FROM members WHERE user = ?").run(user);
     db.prepare("DELETE FROM pending_moves WHERE by_user = ?").run(user);
+    // Their records in shared spaces stay, without a known author: someone who later gets the same id isn't them.
+    db.prepare("UPDATE records SET json = json_remove(json, '$.provenance.actor.user') WHERE json_extract(json, '$.provenance.actor.user') = ?").run(user);
     tryRun("DELETE FROM credentials WHERE user = ?", user);
     tryRun("DELETE FROM invites WHERE user = ?", user);
     tryRun("DELETE FROM identities WHERE user = ?", user);
@@ -278,7 +322,8 @@ export function deleteUser(cf: CF, user: string): { deletedSpaces: string[] } {
 /**
  * Deletes a shared space, its sub-spaces and everything in them, for every member. Only an owner can.
  * Records elsewhere that pointed into it lose the reference (their content stays); connections and Claude Code keys
- * that were granted it stop seeing it.
+ * that were granted it stop seeing it. The spaces and records in the answer are the ones this owner could see: the space may
+ * hold restricted spaces they aren't in, which go too.
  */
 export function deleteSharedSpace(cf: CF, user: string, path: string): { spaces: string[]; records: number } {
   const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "admin" });
@@ -293,12 +338,14 @@ export function deleteSharedSpace(cf: CF, user: string, path: string): { spaces:
   const tryRun = (sql: string, ...args: (string | number)[]) => { try { db.prepare(sql).run(...args); } catch { /* table not created on this server */ } };
   const all = spaces.map((s) => s.id).filter((id) => !doomed.has(id));
   const gone = new Set((db.prepare(`SELECT id FROM records WHERE space IN (${ids.map(() => "?").join(",")})`).all(...ids) as { id: string }[]).map((r) => r.id));
+  const seen = ids.filter((id) => access.role(user, id));
+  const records = Number((db.prepare(`SELECT COUNT(*) AS n FROM records WHERE space IN (${seen.map(() => "?").join(",")})`).get(...seen) as { n: number }).n);
   const now = new Date().toISOString();
   cf.store.tx(() => {
     // Others' records that point into the space: drop the reference, keep the content.
     for (const m of cf.store.memories(all)) {
       if (m.about.some((x) => gone.has(x)) || m.scope.some((x) => gone.has(x)))
-        cf.store.put("memory", { ...m, about: m.about.filter((x) => !gone.has(x)), scope: m.scope.filter((x) => !gone.has(x)), updated_at: now });
+        cf.store.put("memory", { ...withoutScope(m, (x) => gone.has(x), now), updated_at: now });
     }
     for (const l of cf.store.links(all)) if (gone.has(l.from) || gone.has(l.to)) cf.store.delete(l.id);
     const q = ids.map(() => "?").join(",");
@@ -328,5 +375,5 @@ export function deleteSharedSpace(cf: CF, user: string, path: string): { spaces:
       }
     } catch { /* no hook keys yet */ }
   });
-  return { spaces: paths, records: gone.size };
+  return { spaces: seen.map((id) => access.path(id)), records };
 }

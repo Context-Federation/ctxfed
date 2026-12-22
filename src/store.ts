@@ -11,6 +11,9 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;");
     migrate(this.db, "core", CORE_MIGRATIONS, { file: path, log: (m) => console.error(m) });
+    // A bulk move used to store a skill it was given by id as a link, which hid the skill. Its versions are intact, so
+    // giving it its type back is all it needs. An id range on the primary key: free when there is nothing to repair.
+    this.db.exec("UPDATE records SET type = 'skill' WHERE id >= 'skl_' AND id < 'skl`' AND type <> 'skill'");
   }
 
   /** Runs fn in a transaction. Rolls back when fn throws or when rollback is true (dry runs). */
@@ -32,6 +35,9 @@ export class Store {
   }
   users(): User[] {
     return (this.db.prepare("SELECT json FROM users ORDER BY id").all() as { json: string }[]).map((r) => JSON.parse(r.json) as User);
+  }
+  userIds(): string[] {
+    return (this.db.prepare("SELECT id FROM users").all() as { id: string }[]).map((r) => r.id);
   }
   user(id: string): User | undefined {
     const r = this.db.prepare("SELECT json FROM users WHERE id = ?").get(id) as { json: string } | undefined;
@@ -57,9 +63,12 @@ export class Store {
 
   // records
   put(type: RecordType, r: AnyRecord) {
-    this.db
-      .prepare("INSERT OR REPLACE INTO records (id, type, space, json) VALUES (?, ?, ?, ?)")
+    // Never changes what a stored record is: a wrong type would hide it from every list.
+    const done = this.db
+      .prepare(`INSERT INTO records (id, type, space, json) VALUES (?, ?, ?, ?)
+                ON CONFLICT (id) DO UPDATE SET space = excluded.space, json = excluded.json WHERE type = excluded.type`)
       .run(r.id, type, r.space, JSON.stringify(r));
+    if (!done.changes) throw new Error(`Record ${r.id} is not a ${type}`);
   }
   get(id: string): AnyRecord | undefined {
     const r = this.db.prepare("SELECT json FROM records WHERE id = ?").get(id) as { json: string } | undefined;
@@ -78,6 +87,10 @@ export class Store {
   entities(spaces: Iterable<string>) { return this.list<Entity>("entity", spaces); }
   memories(spaces: Iterable<string>) { return this.list<Memory>("memory", spaces); }
   links(spaces: Iterable<string>) { return this.list<Link>("link", spaces); }
+  /** Every rule, in every space: for checks that must see rules the caller can't read. Never shown to anyone. */
+  rules(): Memory[] {
+    return (this.db.prepare("SELECT json FROM records WHERE type = 'memory' AND json_extract(json, '$.kind') = 'rule'").all() as { json: string }[]).map((r) => JSON.parse(r.json));
+  }
 
   /** Usage signals for `ctxfed doctor` (does the agent call the brief unprompted?). No content, only event names. */
   logUsage(event: string, client: string, detail?: string) {

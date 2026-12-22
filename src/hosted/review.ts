@@ -3,7 +3,8 @@
 // - Moves that widen who can see a record wait for an editor of both spaces.
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
-import type { Connection, Memory } from "../types.js";
+import { Policy } from "../policy.js";
+import { isConfirmedRule, type Connection, type Memory } from "../types.js";
 import { spacesForUser } from "./accounts.js";
 import { displayName } from "./signin.js";
 import { resolveCitation } from "../knowledge/tools.js";
@@ -69,15 +70,14 @@ function proposalContext(cf: CF, access: Access, m: Memory) {
   const near = cf.store.memories([m.space]).find((o) => o.id !== m.id && o.state === "confirmed" && !o.valid_to && o.kind === m.kind &&
     o.about[0] === m.about[0] && similarity(o.text, m.text) >= NEAR_DUPLICATE);
   out.possible_duplicate = near ? { id: near.id, text: near.text } : null;
-  const about = m.about[0] ? cf.store.get(m.about[0]) as { label?: string } | undefined : undefined;
-  out.about = about?.label ?? null;
+  out.about = access.label(m.about[0]);
   return out;
 }
 
 export function pendingFor(cf: CF, user: string) {
   const conn = webConnection(cf, user);
   const access = new Access(cf.store, conn);
-  const canConfirm = (space: string) => ["editor", "owner"].includes(access.role(user, space) ?? "");
+  const policy = new Policy(cf.store, access, { user, person: true });
   const proposed = cf.store.memories(access.readable)
     .filter((m: Memory) => m.state === "proposed" && !m.valid_to && cf.mayDecide(user, m))
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -85,10 +85,13 @@ export function pendingFor(cf: CF, user: string) {
                    ...proposalContext(cf, access, m) }));
   const moves = cf.store.pendingMoves().flatMap((mv) => {
     const rec = cf.store.get(mv.record);
-    if (!rec || !canConfirm(rec.space) || !canConfirm(mv.to_space)) return [];
+    if (!rec || !policy.mayConfirmMove(rec, mv.to_space)) return [];
     const r = rec as { id: string; text?: string; label?: string };
     const label = r.text ?? r.label ?? r.id;
     return [{ id: mv.id, record: rec.id, label, from: access.path(rec.space), to: access.path(mv.to_space), by: mv.by_user,
+              widens: policy.widens(rec, access.byId.get(mv.to_space)!),
+              // A rule moved by someone who doesn't own the space arrives there as a proposal for its owners (spec §4.7.4).
+              ...(isConfirmedRule(rec) && access.byId.get(mv.to_space)?.kind === "shared" && access.role(user, mv.to_space) !== "owner" ? { then_owner: true } : {}),
               ...(mv.review_group ? { group: mv.review_group } : {}) }];
   });
   return { proposed, moves, conn };

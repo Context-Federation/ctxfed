@@ -3,7 +3,8 @@
 // such as "AATS" and "Asociatia Artistilor Tineri in Strainatate".)
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
-import type { Connection, Entity, Link, Memory } from "../types.js";
+import { isConfirmedRule, type Connection, type Entity, type Link, type Memory } from "../types.js";
+import { Policy } from "../policy.js";
 import { tokens } from "../text.js";
 import { isCurrent, nowIso } from "../util.js";
 import { NEAR_DUPLICATE } from "../write.js";
@@ -39,6 +40,9 @@ function conn(cf: CF, user: string): Connection {
 
 export interface DuplicateSuggestion {
   reason: string;
+  /** The first item is seen by more people than the second: keeping it shows them the second one's names only when the
+   *  person asks for that (mergeEntities, `share`). */
+  widens: boolean;
   items: { id: string; label: string; type: string; space: string; aliases: string[]; memories: number; links: number }[];
 }
 
@@ -48,6 +52,7 @@ export function duplicateSuggestions(cf: CF, user: string): DuplicateSuggestion[
   const me = cf.store.user(user)?.me;
   const ents = cf.store.entities(access.writable).filter((e: Entity) => isCurrent(e) && e.id !== me);
   const dismissed = new Set((cf.store.db.prepare("SELECT a, b FROM merge_dismissed WHERE user = ?").all(user) as { a: string; b: string }[]).map((r) => `${r.a}|${r.b}`));
+  const users = cf.store.userIds();
   const mems = cf.store.memories(access.readable).filter((m: Memory) => isCurrent(m));
   const links = cf.store.links(access.readable).filter((l: Link) => isCurrent(l));
   const describe = (e: Entity) => ({ id: e.id, label: e.label, type: e.type, space: access.path(e.space), aliases: e.aliases,
@@ -58,10 +63,14 @@ export function duplicateSuggestions(cf: CF, user: string): DuplicateSuggestion[
     if (a.type !== b.type || dismissed.has(pair(a.id, b.id).join("|"))) continue;
     const reason = why(a, b);
     if (!reason) continue;
-    // Suggest keeping the one with more attached, then the longer (fuller) name.
+    // Only one that everyone who sees the other can see too may be kept, or those people would lose it.
+    const [aa, ab] = [access.audience(a.space, users), access.audience(b.space, users)];
+    const canA = [...ab].every((u) => aa.has(u)), canB = [...aa].every((u) => ab.has(u));
+    if (!canA && !canB) continue;
+    // Then suggest keeping the one with more attached, then the longer (fuller) name.
     const [da, db] = [describe(a), describe(b)];
-    const keepFirst = da.memories + da.links !== db.memories + db.links ? da.memories + da.links > db.memories + db.links : a.label.length >= b.label.length;
-    out.push({ reason, items: keepFirst ? [da, db] : [db, da] });
+    const keepFirst = canA !== canB ? canA : da.memories + da.links !== db.memories + db.links ? da.memories + da.links > db.memories + db.links : a.label.length >= b.label.length;
+    out.push({ reason, widens: canA !== canB, items: keepFirst ? [da, db] : [db, da] });
   }
   return out;
 }
@@ -75,18 +84,28 @@ export function dismissDuplicate(cf: CF, user: string, a: string, b: string) {
  * Merges `drop` into `keep`: the dropped name becomes an alias, memories and links that point at it (in spaces this
  * person can write) point at `keep`, and `drop` is ended with a pointer to `keep`, never deleted. Records in spaces
  * they can't write are left alone: they keep pointing at the ended entity, which still resolves.
+ * When more people see `keep` than `drop`, the dropped names and description are private to fewer people: they are copied
+ * only with `share`.
  */
-export function mergeEntities(cf: CF, user: string, keepId: string, dropId: string): { moved: number } {
+export function mergeEntities(cf: CF, user: string, keepId: string, dropId: string, opts: { share?: boolean } = {}): { moved: number; not_shared?: true } {
   const access = new Access(cf.store, conn(cf, user));
   const keep = cf.store.get(keepId) as Entity | undefined, drop = cf.store.get(dropId) as Entity | undefined;
   const ok = (e: Entity | undefined): e is Entity => !!e && e.id.startsWith("ent_") && isCurrent(e) && access.writable.has(e.space);
   if (!ok(keep) || !ok(drop) || keep.id === drop.id) throw new Error("Both must be current things you can edit.");
   if (keep.id === cf.store.user(user)?.me || drop.id === cf.store.user(user)?.me) throw new Error("You can't merge yourself.");
+  const users = cf.store.userIds();
+  const seeKeep = access.audience(keep.space, users), seeDrop = access.audience(drop.space, users);
+  if ([...seeDrop].some((u) => !seeKeep.has(u)))
+    throw new Error(`Some people who see "${drop.label}" in ${access.path(drop.space)} can't see ${access.path(keep.space)}, so they would lose it. Keep the one in ${access.path(drop.space)} instead.`);
+  // A merge moves the rules scoped to the dropped one: for confirmed rules of a shared space that's an owner's decision.
+  const policy = new Policy(cf.store, access, { user, person: true }, users);
+  for (const m of policy.guards(drop.id)) { const no = policy.retireRecordRefusal(m); if (no) throw new Error(`Confirmed rules apply to "${drop.label}". ${no}`); }
+  const wider = [...seeKeep].some((u) => !seeDrop.has(u)), copy = !wider || opts.share === true;
   const now = nowIso();
   let moved = 0;
   cf.store.tx(() => {
     const aliases = [...new Set([...keep.aliases, drop.label, ...drop.aliases].filter((x) => norm(x) !== norm(keep.label)))].slice(0, 50);
-    cf.store.put("entity", { ...keep, aliases, description: keep.description || drop.description, updated_at: now });
+    if (copy) cf.store.put("entity", { ...keep, aliases, description: keep.description || drop.description, updated_at: now });
     const swap = (ids: string[]) => [...new Set(ids.map((x) => (x === drop.id ? keep.id : x)))];
     for (const m of cf.store.memories(access.writable).filter((x: Memory) => isCurrent(x) && (x.about.includes(drop.id) || x.scope.includes(drop.id)))) {
       cf.store.put("memory", { ...m, about: swap(m.about), scope: swap(m.scope), updated_at: now }); moved++;
@@ -99,7 +118,7 @@ export function mergeEntities(cf: CF, user: string, keepId: string, dropId: stri
     }
     cf.store.put("entity", { ...drop, valid_to: now, updated_at: now, extensions: { ...drop.extensions, "dev.contextfederation/merged_into": keep.id } });
   });
-  return { moved };
+  return { moved, ...(copy ? {} : { not_shared: true as const }) };
 }
 
 export interface MemoryDuplicate {
@@ -121,7 +140,6 @@ export function memoryDuplicates(cf: CF, user: string): MemoryDuplicate[] {
     const k = `${m.space}|${m.kind}|${m.about[0] ?? ""}`;
     groups.set(k, [...(groups.get(k) ?? []), m]);
   }
-  const label = (id: string | undefined) => (id ? (cf.store.get(id) as Entity | undefined)?.label ?? id : "");
   const out: MemoryDuplicate[] = [];
   for (const ms of groups.values()) {
     const toks = ms.map((m) => new Set(tokens(m.text)));
@@ -132,7 +150,7 @@ export function memoryDuplicates(cf: CF, user: string): MemoryDuplicate[] {
       const sim = both / (a.size + b.size - both);
       if (sim < NEAR_DUPLICATE) continue;
       const [x, y] = ms[i].updated_at >= ms[j].updated_at ? [ms[i], ms[j]] : [ms[j], ms[i]];
-      const d = (m: Memory) => ({ id: m.id, kind: m.kind, text: m.text, space: access.path(m.space), about: label(m.about[0]), updated_at: m.updated_at });
+      const d = (m: Memory) => ({ id: m.id, kind: m.kind, text: m.text, space: access.path(m.space), about: access.label(m.about[0]) ?? "", updated_at: m.updated_at });
       out.push({ similarity: Math.round(sim * 100) / 100, items: [d(x), d(y)] });
     }
   }
@@ -145,6 +163,10 @@ export function keepMemory(cf: CF, user: string, keepId: string, dropId: string)
   const keep = cf.store.get(keepId) as Memory | undefined, drop = cf.store.get(dropId) as Memory | undefined;
   const ok = (m: Memory | undefined): m is Memory => !!m && m.id.startsWith("mem_") && isCurrent(m) && access.writable.has(m.space);
   if (!ok(keep) || !ok(drop) || keep.id === drop.id) throw new Error("Both must be current memories you can edit.");
+  const no = new Policy(cf.store, access, { user, person: true }).retireRecordRefusal(drop);
+  if (no) throw new Error(no);
+  if (isConfirmedRule(drop) && !isConfirmedRule(keep)) throw new Error("The one you'd keep isn't in force yet. Confirm it in Review first, or keep the other one.");
+  if (isConfirmedRule(drop) && access.byId.get(drop.space)?.kind === "shared" && keep.space !== drop.space) throw new Error(`The rule you'd keep doesn't apply in ${access.path(drop.space)}, so the people there would lose it.`);
   const now = nowIso();
   cf.store.tx(() => {
     cf.store.put("memory", { ...drop, valid_to: now, updated_at: now, extensions: { ...drop.extensions, "dev.contextfederation/ended_reason": "duplicate", "dev.contextfederation/replaced_by": keep.id } });

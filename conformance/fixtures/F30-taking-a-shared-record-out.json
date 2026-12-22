@@ -1,0 +1,164 @@
+{
+  "id": "F30",
+  "title": "Taking a shared record out",
+  "required": true,
+  "spec": [
+    "4.7.4",
+    "4.5"
+  ],
+  "seed": "world",
+  "connections": {
+    "sarah": {
+      "user": "sarah",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "bob": {
+      "user": "bob",
+      "granted": [
+        "~",
+        "novapay/engineering"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    },
+    "rob": {
+      "user": "rob",
+      "granted": [
+        "~",
+        "novapay"
+      ],
+      "default_write_space": "~",
+      "elicitation": false,
+      "trusted_for_rules": false
+    }
+  },
+  "steps": [
+    {
+      "tool": "remember",
+      "as": "bob",
+      "args": {
+        "moves": [
+          {
+            "ref": "$fact_pg_version",
+            "space": "~"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.moved",
+          "length": 0
+        },
+        {
+          "path": "structuredContent.skipped[0].code",
+          "equals": "conflict"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "sarah",
+      "args": {
+        "moves": [
+          {
+            "ref": "$fact_pg_version",
+            "space": "~"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.moved[0].state",
+          "equals": "proposed"
+        }
+      ]
+    },
+    {
+      "tool": "search",
+      "as": "rob",
+      "args": {
+        "query": "Payments API Postgres 16"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[record.id=$fact_pg_version].space",
+          "equals": "novapay/engineering"
+        }
+      ]
+    },
+    {
+      "confirm": "$fact_pg_version",
+      "by": "sarah",
+      "expect_ok": true
+    },
+    {
+      "tool": "search",
+      "as": "rob",
+      "args": {
+        "query": "Payments API Postgres 16"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.results[*].record.id",
+          "not_contains": "$fact_pg_version"
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "bob",
+      "args": {
+        "memories": [
+          {
+            "kind": "fact",
+            "text": "The payments sandbox resets at midnight.",
+            "about": [
+              "payments-api"
+            ],
+            "space": "novapay/engineering"
+          }
+        ]
+      },
+      "capture": {
+        "bobs": "structuredContent.created[0].id"
+      },
+      "expect": [
+        {
+          "path": "structuredContent.created",
+          "length": 1
+        }
+      ]
+    },
+    {
+      "tool": "remember",
+      "as": "bob",
+      "args": {
+        "moves": [
+          {
+            "ref": "$bobs",
+            "space": "~"
+          }
+        ]
+      },
+      "expect": [
+        {
+          "path": "structuredContent.moved[0].state",
+          "equals": "proposed"
+        }
+      ]
+    },
+    {
+      "confirm": "$bobs",
+      "by": "bob",
+      "expect_ok": true
+    }
+  ],
+  "notes": "The seeded fact has no known author (provenance.actor.user), so only an owner may take it out."
+}

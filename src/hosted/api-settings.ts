@@ -7,7 +7,7 @@ import { exportBundle, type ImportReport, importBundle } from "../bundle.js";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
 import type { Role } from "../types.js";
-import { answerSpaceInvite, cancelSpaceInvite, createSharedSpace, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, pendingSpaceInvites, setSpaceRole,
+import { answerSpaceInvite, cancelSpaceInvite, createSharedSpace, deleteSharedSpace, deleteUser, invitesForUser, inviteToSpace, membershipsInside, pendingSpaceInvites, removeFromSpace, setSpaceRole,
          sharedSpaceByPath, soleOwnerships, spaceMembers, spacesForUser } from "./accounts.js";
 import { createHookKey, listHookKeys, revokeHookKey } from "./hookkeys.js";
 import { type CFOAuthProvider, clientFamily } from "./oauth.js";
@@ -75,11 +75,14 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
   // ---- spaces ----------------------------------------------------------------------------------
   router.get("/spaces", (_req, res) => {
     const user = me(res);
-    const sp = cf.store.spaces();
+    const sp = cf.store.spaces(), all = cf.store.members();
+    const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" });
+    // Only what they can see: a count that included a restricted space inside would say that it exists and how busy it is.
     const itemsIn = (path: string) => {
       const root = sharedSpaceByPath(cf, path);
       if (!root) return 0;
-      const ids = [root.id]; for (let i = 0; i < ids.length; i++) ids.push(...sp.filter((x) => x.parent === ids[i]).map((x) => x.id));
+      const ids = sp.filter((x) => access.isDescendantOrSelf(x.id, root.id) && access.role(user, x.id)).map((x) => x.id);
+      if (!ids.length) return 0;
       return (cf.store.db.prepare(`SELECT COUNT(*) AS n FROM records WHERE space IN (${ids.map(() => "?").join(",")})`).get(...ids) as { n: number }).n;
     };
     const roleOf = (path: string) => { const s = sharedSpaceByPath(cf, path); return s ? cf.store.members().find((m) => m.space === s.id && m.user === user)?.role : undefined; };
@@ -88,7 +91,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
       const role = personal ? "owner" : roleOf(s.path) ?? (s.writable ? "editor" : "reader");
       const own = !personal && owner(user, s.path);
       return { path: s.path, description: s.description, personal, restricted: s.restricted, writable: s.writable, role, inherited: !personal && !roleOf(s.path),
-        members: own ? spaceMembers(cf, s.path).map((m) => ({ user: m.user, label: m.label, role: m.role, email: primaryEmail(cf, m.user) ?? null, you: m.user === user })) : undefined,
+        members: own ? spaceMembers(cf, s.path).map((m) => ({ user: m.user, label: m.label, role: m.role, email: primaryEmail(cf, m.user) ?? null, you: m.user === user, also_in: membershipsInside(access, sharedSpaceByPath(cf, s.path)!.id, m.user, all) })) : undefined,
         invites: own ? pendingSpaceInvites(cf, s.path).map((i) => ({ email: i.email, role: i.role })) : undefined,
         items: own ? itemsIn(s.path) : undefined };
     });
@@ -151,7 +154,13 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const path = String(req.params.path);
     const target = req.params.user === "me" ? me(res) : String(req.params.user);
     if (!owner(me(res), path) && target !== me(res)) return fail(res, 403, "Only owners can remove members.");
-    try { setSpaceRole(cf, path, target, null); ok(res, target === me(res) ? `You left ${path}.` : "Removed."); } catch (e) { fail(res, 400, (e as Error).message); }
+    // ?inside=1: from the spaces inside it too, where they have a membership of their own.
+    try {
+      const r = removeFromSpace(cf, me(res), path, target, req.query.inside === "1");
+      const you = target === me(res), who = cf.store.user(target)?.label ?? target;
+      const left = r.still_in.length ? ` ${you ? "You" : who} still ${you ? "see" : "sees"} ${r.still_in.slice(0, 5).join(", ")}${r.still_in.length > 5 ? ` and ${r.still_in.length - 5} more` : ""}.` : "";
+      ok(res, `${you ? "You left" : `Removed ${who} from`} ${r.removed.join(", ")}.${left}`, { still_in: r.still_in });
+    } catch (e) { fail(res, 400, (e as Error).message); }
   });
   router.post("/invitations/:path", json, (req, res) => {
     const path = String(req.params.path);

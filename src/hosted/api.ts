@@ -35,6 +35,7 @@ function matchesQuery(q: string, text: string): boolean {
 }
 import { dismissDuplicate, duplicateSuggestions, keepMemory, memoryDuplicates, mergeEntities } from "./merge.js";
 import { clientLabel, pendingFor } from "./review.js";
+import { Policy } from "../policy.js";
 import { markSourceChecked, sourceChanged } from "../knowledge/freshness.js";
 import type { Sessions, WebSession } from "./sessions.js";
 import { primaryEmail } from "./signin.js";
@@ -163,6 +164,12 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     res.json(g);
   });
 
+  // What was saved, and whether it is in force or waits in Review (a rule in a shared space, saved by a non-owner).
+  const saved = (sc: { created?: { id: string }[]; merged?: { id: string }[] }) => {
+    const id = sc.created?.[0]?.id ?? sc.merged?.[0]?.id ?? null;
+    return { id, state: id ? (cf.store.get(id) as Memory | undefined)?.state ?? null : null };
+  };
+
   router.post("/memories", json, async (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     if (typeof b.text !== "string" || typeof b.kind !== "string") return fail(res, 400, "Write something first.");
@@ -172,7 +179,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     const r = await tool(res, "remember", { memories: [item] });
     const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; merged?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
-    res.status(201).json({ id: sc.created?.[0]?.id ?? sc.merged?.[0]?.id ?? null });
+    res.status(201).json(saved(sc));
   });
 
   // Edit = a new version that supersedes the old one, so the history is kept and the AI tools see the change.
@@ -190,9 +197,9 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (text.trim() === old.text && kind === old.kind && JSON.stringify(about) === JSON.stringify(old.about)) { res.json({ id: old.id, unchanged: true }); return; }
     const r = await tool(res, "remember", { memories: [{ kind, text, about: about.length ? about : ["me"], scope: old.scope, space: access.path(old.space),
                                                           ...(old.key ? { key: old.key } : {}), supersedes: old.id }] });
-    const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; skipped?: { message: string }[] };
+    const sc = (r.structuredContent ?? {}) as { created?: { id: string }[]; merged?: { id: string }[]; skipped?: { message: string }[] };
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
-    res.json({ id: sc.created?.[0]?.id ?? null });
+    res.json(saved(sc));
   });
 
   // Split one memory that mixes subjects into several: the first part is the new version (history kept), the rest are new.
@@ -209,6 +216,9 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
       .filter((p) => p.text);
     if (parts.length < 2) return fail(res, 400, "Write at least two parts.");
     if (parts.length > 10) return fail(res, 400, "At most 10 parts.");
+    // Said before anything is saved: the parts would be there while the rule they replace stays.
+    const no = new Policy(cf.store, access, { user, person: true }).retireRecordRefusal(old);
+    if (no) return fail(res, 403, no, "forbidden_space");
     const space = access.path(old.space);
     const r = await tool(res, "remember", { memories: parts.map((p, i) => ({ kind: p.kind, text: p.text, about: i === 0 ? keepHidden(access, old, p.about.length ? p.about : ["me"]) : p.about.length ? p.about : ["me"], scope: old.scope, space,
       ...(old.key && i === 0 ? { key: old.key } : {}), ...(i === 0 ? { supersedes: old.id } : {}) })) });
@@ -332,10 +342,10 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (strs(b.add_about).length) item.add_about = strs(b.add_about);
     if (strs(b.remove_about).length) item.remove_about = strs(b.remove_about);
     const r = await tool(res, "remember", { bulk: [item], ...(b.dry_run === true ? { dry_run: true } : {}) });
-    const sc = (r.structuredContent ?? {}) as { bulk?: Record<string, unknown>[]; skipped?: { message: string }[] };
+    const sc = (r.structuredContent ?? {}) as { bulk?: Record<string, unknown>[]; skipped?: { message: string }[]; warnings?: { message: string }[] };
     if (r.isError) return fail(res, 400, String(r.content?.[0]?.text ?? "Couldn't do that.").replace(/^[a-z_]+: /, ""));
     if (sc.skipped?.length) return fail(res, 400, sc.skipped[0].message);
-    res.json(sc.bulk?.[0] ?? {});
+    res.json({ ...(sc.bulk?.[0] ?? {}), warnings: (sc.warnings ?? []).map((w) => w.message) });
   });
 
   router.get("/dossier", async (req, res) => {
@@ -391,7 +401,7 @@ export function mountApi(app: Express, cf: CF, sessions: Sessions, opts: ApiOpti
     if (b.action === "dismiss") { dismissDuplicate(cf, me(res), keep, drop); res.json({ ok: true }); return; }
     if (b.action === "keep_memory") { try { keepMemory(cf, me(res), keep, drop); res.json({ ok: true }); } catch (e) { fail(res, 400, (e as Error).message); } return; }
     if (b.action !== "merge") return fail(res, 400, "action is merge, keep_memory or dismiss");
-    try { res.json(mergeEntities(cf, me(res), keep, drop)); } catch (e) { fail(res, 400, (e as Error).message); }
+    try { res.json(mergeEntities(cf, me(res), keep, drop, { share: b.share === true })); } catch (e) { fail(res, 400, (e as Error).message); }
   });
 
   // Health for admins: requests, errors and tool calls per hour, busiest routes and tools, sign-ins. No content.

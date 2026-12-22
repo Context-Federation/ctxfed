@@ -1,14 +1,17 @@
 // remember and forget (spec §5.4.4–5.4.5, §7).
 import type { Ctx } from "./cf.js";
+import { createHash } from "node:crypto";
+import { recordType, Policy, whoOf } from "./policy.js";
 import { isId } from "./resolve.js";
 import { findSecret } from "./secrets.js";
-import type { AnyRecord, Entity, ErrorCode, Link, Memory, MemoryKind, Provenance, RecordType, Source, Space } from "./types.js";
-import { AUTO_CONFIRM_KINDS, CFError, isConfirmedRule, LIMITS, MEMORY_KINDS, PERSON_CLIENTS } from "./types.js";
+import type { AnyRecord, Connection, Entity, ErrorCode, Link, Memory, MemoryKind, Provenance, RecordType, Source, Space } from "./types.js";
+import { AUTO_CONFIRM_KINDS, CFError, isConfirmedRule, LIMITS, MEMORY_KINDS } from "./types.js";
 import type { DatabaseSync } from "node:sqlite";
+import type { Store } from "./store.js";
 import { count } from "./metrics.js";
 import { searchHits } from "./search.js";
 import { similarity } from "./text.js";
-import { isCurrent, newId, normText, nowIso } from "./util.js";
+import { clock, isCurrent, newId, normText, nowIso, stripUnseen } from "./util.js";
 
 /** Counts how saves go (kinds, duplicates, supersedes, hints), never content. */
 const saving = (db: DatabaseSync, name: string) => { try { count(db, "saving", name); } catch { /* no metrics table */ } };
@@ -55,7 +58,6 @@ export interface RememberIn {
 }
 
 const RECORD_TYPES: RecordType[] = ["memory", "entity", "link"];
-const typeOfId = (id: string): RecordType => (id.startsWith("ent_") ? "entity" : id.startsWith("mem_") ? "memory" : "link");
 
 /**
  * The records a bulk item selects (spec §5.4.4.1): current records matching every given filter, in writable spaces.
@@ -94,7 +96,8 @@ export function selectBulk(ctx: Ctx, sel: BulkSelect): { records: AnyRecord[]; s
   if (hasIds) {
     candidates = [];
     for (const id of [...new Set(sel.ids)]) {
-      const r = store.get(id);
+      // Only entities, memories and links can be selected; a skill's id matches nothing here.
+      const r = /^(ent|mem|lnk)_/.test(id) ? store.get(id) : undefined;
       if (!r || !access.readable.has(r.space) || !isCurrent(r as Memory)) { skip("not_found"); continue; }
       candidates.push(r);
     }
@@ -106,7 +109,7 @@ export function selectBulk(ctx: Ctx, sel: BulkSelect): { records: AnyRecord[]; s
     : undefined;
   const records: AnyRecord[] = [];
   for (const r of candidates) {
-    const type = typeOfId(r.id);
+    const type = recordType(r.id);
     if (!types.has(type) || !spaces.has(r.space)) continue;
     if (type === "memory") {
       const m = r as Memory;
@@ -118,6 +121,23 @@ export function selectBulk(ctx: Ctx, sel: BulkSelect): { records: AnyRecord[]; s
     records.push(r);
   }
   return { records, skipped };
+}
+
+/** A copy of an item with nothing invisible in these fields, so what a person confirms is what an AI tool reads (§8.2). */
+function seen<T extends object>(it: T, fields: (keyof T)[]): T {
+  const out = { ...it };
+  for (const f of fields) if (typeof out[f] === "string") out[f] = stripUnseen(out[f] as string) as T[typeof f];
+  return out;
+}
+
+/** Whether this is the person's first "helped" for this memory in a day (§7.6): one busy tool can't decide a shared
+ *  space's ranking. Remembered in the usage log as a digest, so the log says neither who nor which memory. */
+function firstHelpfulToday(store: Store, conn: Connection, id: string): boolean {
+  const mark = createHash("sha256").update(`helpful|${conn.user}|${id}`).digest("hex").slice(0, 32);
+  const since = new Date(clock.now().getTime() - 86_400_000).toISOString();
+  if (store.db.prepare("SELECT 1 FROM usage WHERE at >= ? AND event = 'helpful' AND detail = ?").get(since, mark)) return false;
+  store.logUsage("helpful", conn.client, mark);
+  return true;
 }
 
 class Skip extends Error {
@@ -156,6 +176,8 @@ export async function preResolveSpaces(ctx: Ctx, input: RememberIn): Promise<Map
 export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, string | Skip>) {
   const { access, store, resolver } = ctx;
   const now = nowIso();
+  const who = whoOf(ctx.conn), person = who.person;
+  const policy = new Policy(store, access, who);
   const report = {
     created: [] as Record<string, unknown>[], updated: [] as Record<string, unknown>[], merged: [] as Record<string, unknown>[],
     moved: [] as Record<string, unknown>[], ended: [] as Record<string, unknown>[], skipped: [] as Record<string, unknown>[],
@@ -168,7 +190,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
   const spaceHandles = new Map<string, string>();
   const skippedHandles = new Set<string>();
   const provenance = (src?: Source): Provenance => ({
-    actor: ctx.conn.system_actor ? { kind: "system", client: ctx.conn.client, name: ctx.conn.system_actor.name } : { kind: "agent", client: ctx.conn.client },
+    actor: { ...(ctx.conn.system_actor ? { kind: "system" as const, client: ctx.conn.client, name: ctx.conn.system_actor.name } : { kind: "agent" as const, client: ctx.conn.client, user: ctx.conn.user }) },
     sources: [src ?? input.source].filter(Boolean) as Source[],
     confirmed_by: null,
   });
@@ -203,23 +225,47 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     const hit = findSecret(v);
     if (hit) throw new Skip("secret_detected", `Field "${field}" looks like a credential (${hit}); not saved`);
   };
-  /** Moves a record (§4.7.4): at once, or proposed when more people would see it, then confirmed by a person (§8.1). */
+  const refused = new Set<string>();
+  /**
+   * Moves a record (§4.7.4): at once, or proposed when a person has to confirm it first (§8.1), because more people
+   * would see it or because an AI tool would take it away from others. The policy decides; confirming runs the same
+   * policy.move, so a page where a person moves their own things can propose and confirm in one request.
+   */
   const moveRecord = (rec: AnyRecord, to: Space, reviewGroup?: string): "done" | "proposed" => {
-    const users = ctx.allUsers();
-    const before = access.audience(rec.space, users), after = access.audience(to.id, users);
-    if ([...after].some((u) => !before.has(u))) {
+    const plan = policy.planMove(rec, to);
+    if (plan.refuse !== undefined) throw new Skip("conflict", plan.refuse);
+    if (plan.ask) {
       // One waiting move per record and destination: asking again doesn't queue it twice.
       const dup = store.pendingMoves().find((m) => m.record === rec.id && m.to_space === to.id && m.by_user === ctx.conn.user);
       if (dup) store.deletePendingMove(dup.id);
       store.addPendingMove({ id: newId("mov"), record: rec.id, to_space: to.id, by_user: ctx.conn.user, created_at: now, review_group: reviewGroup ?? null });
       return "proposed";
     }
-    store.put(typeOfId(rec.id), { ...rec, space: to.id, updated_at: now });
+    if (rec.space !== to.id) policy.move(rec, to);
     return "done";
   };
   const end = (m: Memory, reason: "slot_replaced" | "superseded") => {
     store.put("memory", { ...m, valid_to: now, updated_at: now });
     report.ended.push({ id: m.id, reason });
+  };
+
+  /**
+   * The memory a new one replaces, checked. `held`: it is a confirmed rule this writer can't retire, so it stays in force
+   * until someone who may confirms the replacement (spec §8.1). Only a rule can replace such a rule.
+   */
+  const replaced = (id: string, kind: MemoryKind, space: Space): { memory: Memory; held: boolean } => {
+    const old = store.get(id) as Memory | undefined;
+    if (!old || !id.startsWith("mem_") || !access.readable.has(old.space)) throw new Skip("not_found", `supersedes "${id}" matches no memory`);
+    if (!access.writable.has(old.space)) throw new Skip("forbidden_space", "The superseded memory's space is not writable");
+    if (!isConfirmedRule(old) || !isCurrent(old)) return { memory: old, held: false };
+    const shared = access.byId.get(old.space)?.kind === "shared";
+    // Ending a shared rule by replacing it somewhere else would take it from everyone there.
+    if (shared && old.space !== space.id) throw new Skip("conflict", `A rule that replaces a confirmed rule of ${access.path(old.space)} has to be saved in ${access.path(old.space)} too.`);
+    // A trusted connection counts as the person only for rules in their own personal spaces (old and new).
+    if (!shared && space.kind === "personal" && ctx.conn.trusted_for_rules) return { memory: old, held: false };
+    const no = policy.retireRefusal(old.space);
+    if (no && kind !== "rule") throw new Skip("conflict", person ? no : "Only a rule can replace a confirmed rule, and only the person can confirm that.");
+    return { memory: old, held: !!no };
   };
 
   // spaces
@@ -240,8 +286,10 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
   }));
 
   // entities
-  (input.entities ?? []).forEach((it, i) => run(`/entities/${i}`, it.handle, () => {
+  (input.entities ?? []).forEach((given, i) => run(`/entities/${i}`, given.handle, () => {
     const path = `/entities/${i}`;
+    const it = seen(given, ["label", "description"]);
+    if (Array.isArray(it.aliases)) it.aliases = it.aliases.map((a) => (typeof a === "string" ? stripUnseen(a) : a));
     const warn = (message: string) => report.warnings.push({ path, message });
     // Size caps (implementation limits, not in the spec): keep one call from storing megabytes.
     const tooLong = (v: unknown, n: number) => typeof v === "string" && v.length > n;
@@ -257,6 +305,20 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
       if (!access.writable.has(e.space)) throw new Skip("forbidden_space", `Space "${access.path(e.space)}" is not writable`);
       const changed: string[] = [];
       const next: Entity = { ...e, updated_at: now };
+      // Confirmed rules of a shared space apply through this entity: they reach people only while it's found by its names,
+      // so an AI tool can add names but not take any away (§7.4).
+      const guards = person ? [] : policy.guards(e.id);
+      if (guards.length) {
+        const why = `Confirmed rules of ${access.readable.has(guards[0].space) ? access.path(guards[0].space) : "another shared space"} apply to "${e.label}"`;
+        if ((it.label !== undefined && it.label !== e.label) || (it.slug !== undefined && e.slug !== undefined && it.slug !== e.slug))
+          throw new Skip("conflict", `${why}, so an AI tool can't rename it. Add the new name under aliases, or ask an owner to rename it in the app.`);
+        if (it.aliases) {
+          const gone = e.aliases.filter((a) => !it.aliases!.includes(a));
+          if (gone.length) warn(`${why}, so its other names stay: ${gone.slice(0, 5).join(", ")}${gone.length > 5 ? ` and ${gone.length - 5} more` : ""}. The new ones were added.`);
+          it.aliases = [...new Set([...e.aliases, ...it.aliases])];
+          if (it.aliases.length > 50) throw new Skip("invalid_input", "At most 50 aliases of 300 characters");
+        }
+      }
       for (const k of ["label", "slug", "description"] as const) if (it[k] !== undefined && it[k] !== e[k]) { (next as unknown as Record<string, unknown>)[k] = it[k]; changed.push(k); }
       if (it.type) { next.type = normType(it.type, warn); changed.push("type"); }
       if (it.aliases) { next.aliases = it.aliases; changed.push("aliases"); }
@@ -297,8 +359,9 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
   }));
 
   // memories
-  (input.memories ?? []).forEach((it, i) => run(`/memories/${i}`, it.handle, () => {
+  (input.memories ?? []).forEach((given, i) => run(`/memories/${i}`, given.handle, () => {
     const path = `/memories/${i}`;
+    const it = seen(given, ["text", "detail", "key"]);
     if (!MEMORY_KINDS.includes(it.kind)) throw new Skip("invalid_input", `kind must be one of ${MEMORY_KINDS.join(", ")}`);
     if (typeof it.text !== "string" || !it.text.trim()) throw new Skip("invalid_input", "text is required");
     if (it.text.length > LIMITS.max_text_chars) throw new Skip("invalid_input", `text is longer than ${LIMITS.max_text_chars} characters`);
@@ -321,8 +384,10 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     // they're missing; and a memory an AI tool drafts from a document always waits for a person.
     let src = it.source ?? input.source;
     if (src?.kind === "document") src = documentSource(ctx, src, (message) => report.warnings.push({ path, message }));
-    const person = PERSON_CLIENTS.has(ctx.conn.client) && !ctx.conn.system_actor;
-    const trusted = ctx.conn.trusted_for_rules && space.kind === "personal" && !ctx.conn.system_actor;
+    // Saving is the confirmation when someone writes a rule themselves where they may confirm it: in their own space, or
+    // in a shared space they own (§8.1). A trusted connection counts only for personal spaces.
+    const trusted = ctx.conn.trusted_for_rules && !ctx.conn.system_actor
+      && (space.kind === "personal" || (person && access.role(ctx.conn.user, space.id) === "owner"));
     const proposed = it.kind === "rule" ? !trusted : !AUTO_CONFIRM_KINDS.includes(it.kind) || (src?.kind === "document" && !person);
     // A person rejected this proposal from this document before (Knowledge Library §9.4): don't offer it again.
     if (src?.kind === "document" && proposed && src.id && ctx.knowledge.wasRejected(space.id, src.id, it.text.trim()))
@@ -331,6 +396,16 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     // Duplicate → merge (§7.3)
     const dup = current.find((m) => m.kind === it.kind && normText(m.text) === normText(it.text) &&
       JSON.stringify(m.about) === JSON.stringify(about) && JSON.stringify([...m.scope].sort()) === JSON.stringify([...scope].sort()));
+    // A person saving a rule that already waits as a proposal, or replacing another with it, confirms the one that's there.
+    if (dup && person && !proposed && (dup.state === "proposed" || (it.supersedes && it.supersedes !== dup.id))) {
+      const old = it.supersedes ? replaced(it.supersedes, it.kind, space) : undefined;
+      if (dup.state === "proposed") store.put("memory", { ...dup, state: "confirmed", updated_at: now,
+        provenance: { ...dup.provenance, confirmed_by: { kind: "human", via: "review_ui", at: now, user: ctx.conn.user } } });
+      if (old && !old.held && old.memory.id !== dup.id && isCurrent(old.memory)) end(old.memory, "superseded");
+      if (it.handle) handles.set(it.handle, dup.id);
+      report.merged.push({ path, id: dup.id, reason: "duplicate_memory" });
+      return;
+    }
     if (dup) {
       if (src && !dup.provenance.sources.some((s) => JSON.stringify(s) === JSON.stringify(src)))
         store.put("memory", { ...dup, provenance: { ...dup.provenance, sources: [...dup.provenance.sources, src] }, updated_at: now });
@@ -350,21 +425,11 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     }
     let keepOld = false;
     if (it.supersedes) {
-      const old = store.get(it.supersedes) as Memory | undefined;
-      if (!old || !it.supersedes.startsWith("mem_") || !access.readable.has(old.space)) throw new Skip("not_found", `supersedes "${it.supersedes}" matches no memory`);
-      if (!access.writable.has(old.space)) throw new Skip("forbidden_space", "The superseded memory's space is not writable");
-      // A confirmed rule is the person's decision: an AI tool can propose its replacement, which takes over only when
-      // the person confirms it (spec §8.1). Something other than a rule can't replace it from an AI tool at all.
-      // A trusted connection counts as the person only for rules in their own personal spaces (old and new).
-      const personHere = person
-        || (ctx.conn.trusted_for_rules && space.kind === "personal" && access.byId.get(old.space)?.kind === "personal");
-      if (isConfirmedRule(old) && !personHere) {
-        if (it.kind !== "rule") throw new Skip("conflict", "Only a rule can replace a confirmed rule, and only the person can confirm that.");
-        keepOld = true;
-      }
+      const { memory: old, held } = replaced(it.supersedes, it.kind, space);
+      keepOld = held;
       if (proposed && !keepOld && isCurrent(old)) report.warnings.push({ path, message: `${old.id} stays current until a person confirms this memory; then it ends.` });
       if (isCurrent(old) && !keepOld && !proposed) end(old, "superseded");
-      if (keepOld) report.warnings.push({ path, message: `The confirmed rule ${old.id} stays in force until the person confirms this replacement; then it ends.` });
+      if (keepOld) report.warnings.push({ path, message: `The confirmed rule ${old.id} stays in force until ${access.byId.get(old.space)?.kind === "shared" ? `an owner of ${access.path(old.space)}` : "the person"} confirms this replacement; then it ends.` });
       saving(store.db, "supersedes");
       supersedes = old.id;
     }
@@ -379,7 +444,7 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
     saving(store.db, `saved_${it.kind}`);
     const confirmed = !proposed;
     const prov = provenance(src);
-    if (confirmed && it.kind === "rule") prov.confirmed_by = { kind: "human", via: "trusted_connection", at: now, user: ctx.conn.user };
+    if (confirmed && it.kind === "rule") prov.confirmed_by = { kind: "human", via: space.kind === "shared" ? "review_ui" : "trusted_connection", at: now, user: ctx.conn.user };
     const m: Memory = {
       id: newId("mem"), kind: it.kind, text: it.text.trim(), detail: it.detail ?? null, key, about, scope, space: space.id,
       state: confirmed ? "confirmed" : "proposed", valid_from: it.valid_from ?? null, valid_to: it.valid_to ?? null, supersedes,
@@ -409,6 +474,9 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
   // moves (§4.7.4)
   (input.moves ?? []).forEach((it, i) => run(`/moves/${i}`, undefined, () => {
     const path = `/moves/${i}`;
+    if (typeof it.ref !== "string") throw new Skip("invalid_input", "ref is required");
+    if (it.ref.startsWith("skl_")) throw new Skip("unsupported", "Skills can't be moved yet. Save the skill in the other space with save_skill; an owner there confirms it.");
+    if (it.ref.startsWith("spc_")) throw new Skip("unsupported", "Spaces can't be moved.");
     const rec = isId(it.ref) ? store.get(it.ref) : ref(it.ref, ctx.user.root_space, "Move");
     if (!rec || !access.readable.has(rec.space)) throw new Skip("not_found", `"${it.ref}" matches no record`);
     if (!access.writable.has(rec.space)) throw new Skip("forbidden_space", `Space "${access.path(rec.space)}" is not writable`);
@@ -441,6 +509,8 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
                     skipped: { count: 0, by_code: skipped }, review_group: undefined as string | undefined,
                     sample_ids: records.slice(0, 50).map((r) => r.id), truncated: false };
     const group = newId("rvg");
+    let taking = 0;
+    refused.clear();
     let listed = 0;
     const list = (arr: Record<string, unknown>[], x: Record<string, unknown>) => { if (listed < 50) { arr.push(x); listed++; } else entry.truncated = true; };
     for (const rec0 of records) {
@@ -462,22 +532,29 @@ export function remember(ctx: Ctx, input: RememberIn, preSpaces: Map<string, str
         }
       }
       if (to && rec.space !== to.id) {
-        const state = moveRecord(rec, to, group);
+        let state: "done" | "proposed";
+        // One record that may not move doesn't stop the others; its reason is given once below.
+        try { state = moveRecord(rec, to, group); }
+        catch (e) { if (!(e instanceof Skip)) throw e; skip(e.code); refused.add(e.message); continue; }
+        if (state === "proposed" && !policy.widens(rec, to)) taking++;
         entry.moved[state]++;
         list(report.moved, { path, id: rec.id, from: access.path(rec.space), to: access.path(to.id), state });
       }
     }
     entry.skipped.count = Object.values(skipped).reduce((a, b) => a + b, 0);
     if (entry.moved.proposed && !input.dry_run) entry.review_group = group;
-    if (entry.skipped.count) report.warnings.push({ path, message: `${entry.skipped.count} selected record${entry.skipped.count === 1 ? " was" : "s were"} left unchanged: ${Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(", ")}.` });
-    if (entry.moved.proposed) report.warnings.push({ path, message: `${entry.moved.proposed} move${entry.moved.proposed === 1 ? "" : "s"} would let more people see ${entry.moved.proposed === 1 ? "a record, so it waits" : "records, so they wait"} for the person to confirm${input.dry_run ? "" : ` (review group ${group})`}.` });
+    if (entry.skipped.count) report.warnings.push({ path, message: `${entry.skipped.count} selected record${entry.skipped.count === 1 ? " was" : "s were"} left unchanged: ${Object.entries(skipped).map(([k, v]) => `${v} ${k}`).join(", ")}.${[...refused].slice(0, 3).map((x) => ` ${x}`).join("")}` });
+    for (const [n, what] of [[entry.moved.proposed - taking, "let more people see"], [taking, "take away from others"]] as const)
+      if (n) report.warnings.push({ path, message: `${n} move${n === 1 ? "" : "s"} would ${what} ${n === 1 ? "a record, so it waits" : "records, so they wait"} for the person to confirm${input.dry_run ? "" : ` (review group ${group})`}.` });
     report.bulk.push(Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined)));
   }));
 
   // helpful (§7.6)
   (input.helpful ?? []).forEach((id, i) => run(`/helpful/${i}`, undefined, () => {
+    if (input.helpful!.indexOf(id) !== i) return;
     const m = store.get(id) as Memory | undefined;
     if (!m || !id.startsWith("mem_") || !access.readable.has(m.space)) throw new Skip("not_found", `"${id}" matches no memory`);
+    if (!firstHelpfulToday(store, ctx.conn, id)) return;
     store.put("memory", { ...m, usage: { helpful_count: m.usage.helpful_count + 1, last_helpful_at: now } });
   }));
 
@@ -514,11 +591,10 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
   if (!rec || !access.readable.has(rec.space)) throw new CFError("not_found", `"${args.ref}" matches no record`);
   if (!access.writable.has(rec.space)) throw new CFError("forbidden_space", `Space "${access.path(rec.space)}" is not writable`);
   const now = nowIso();
-  const typeOf = (id: string) => (id.startsWith("ent_") ? "entity" : id.startsWith("mem_") ? "memory" : "link") as "entity" | "memory" | "link";
-  const affected: { id: string; kind: "entity" | "memory" | "link" }[] = [{ id: rec.id, kind: typeOf(rec.id) }];
-  const person = PERSON_CLIENTS.has(ctx.conn.client);
-  const needsPerson = "A confirmed rule can only be ended by the person, in the app (or with `ctxfed end <id>` in local mode). To change it, save the new rule with supersedes: it waits for their confirmation and replaces this one then.";
-  if (isConfirmedRule(rec) && !person) throw new CFError("conflict", needsPerson);
+  const affected: { id: string; kind: RecordType }[] = [{ id: rec.id, kind: recordType(rec.id) }];
+  const policy = new Policy(store, access, whoOf(ctx.conn));
+  const no = policy.retireRecordRefusal(rec);
+  if (no) throw new CFError("conflict", no);
   // Others' records that point at this entity (in spaces this connection can't write, e.g. someone's personal space)
   // are never ended or deleted: on delete, they only lose the reference, so nothing dangles.
   const foreign: { mems: Memory[]; links: Link[] } = { mems: [], links: [] };
@@ -534,18 +610,33 @@ export function forget(ctx: Ctx, args: { ref: string; mode?: "end" | "delete"; c
         would_affect: { memories: mems.length, links: links.length,
                         sample: [...mems, ...links].filter((r) => access.readable.has(r.space)).slice(0, 5).map((r) => r.id) },
       });
-    if (!person && mems.some(isConfirmedRule)) throw new CFError("conflict", `This entity has confirmed rules about it. ${needsPerson}`);
-    for (const r of [...mems, ...links]) affected.push({ id: r.id, kind: typeOf(r.id) });
+    // Without the entity its rules apply nowhere, so ending it ends them: the same people decide, also for rules in shared
+    // spaces this caller can't change.
+    for (const m of [...mems, ...policy.guards(rec.id)]) {
+      const why = policy.retireRecordRefusal(m);
+      if (why) throw new CFError("conflict", `Confirmed rules apply to this. ${why}`);
+    }
+    for (const r of [...mems, ...links]) affected.push({ id: r.id, kind: recordType(r.id) });
   }
   for (const a of affected) {
     if (mode === "delete") store.delete(a.id);
     else { const r = store.get(a.id)!; if (isCurrent(r as Memory)) store.put(a.kind, { ...r, valid_to: now, updated_at: now } as never); }
   }
   if (mode === "delete") {
-    for (const m of foreign.mems) store.put("memory", { ...m, scope: m.scope.filter((x) => x !== rec.id), about: m.about.filter((x) => x !== rec.id) } as never);
+    for (const m of foreign.mems) store.put("memory", withoutScope(m, (x) => x === rec.id, now));
     for (const l of foreign.links) store.delete(l.id);
   }
   return { mode, affected, summary: `${mode === "end" ? "ended" : "deleted"} ${affected.length} record${affected.length === 1 ? "" : "s"}` };
+}
+
+/**
+ * A memory without references to entities that are being deleted. A rule whose whole scope goes ends instead of losing
+ * it: with an empty scope it would apply everywhere (§4.6), which nobody asked for.
+ */
+export function withoutScope(m: Memory, gone: (id: string) => boolean, now = nowIso()): Memory {
+  const scope = m.scope.filter((x) => !gone(x)), about = m.about.filter((x) => !gone(x));
+  const everywhere = m.kind === "rule" && m.scope.length > 0 && !scope.length && isCurrent(m);
+  return { ...m, scope, about, ...(everywhere ? { valid_to: now, updated_at: now, extensions: { ...m.extensions, "dev.contextfederation/ended_reason": "scope_deleted" } } : {}) };
 }
 
 /**

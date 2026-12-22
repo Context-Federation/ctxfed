@@ -62,8 +62,7 @@ export function sourceChanged(cf: CF, access: Access, opts: { limit?: number } =
         }
       }
       if (!item) continue;
-      const about = m.about[0] ? cf.store.get(m.about[0]) as { label?: string } | undefined : undefined;
-      out.push({ id: m.id, kind: m.kind, text: m.text, space: access.path(m.space), about: about?.label ?? null, writable: access.writable.has(m.space), citation: item });
+      out.push({ id: m.id, kind: m.kind, text: m.text, space: access.path(m.space), about: access.label(m.about[0]), writable: access.writable.has(m.space), citation: item });
       break;                                                         // one entry per memory
     }
     if (opts.limit && out.length >= opts.limit) break;

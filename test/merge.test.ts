@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { CF } from "../src/cf.js";
 import { addUser, createSharedSpace } from "../src/hosted/accounts.js";
-import { dismissDuplicate, duplicateSuggestions, mergeEntities } from "../src/hosted/merge.js";
+import { dismissDuplicate, duplicateSuggestions, memoryDuplicates, mergeEntities } from "../src/hosted/merge.js";
+import { tokens } from "../src/text.js";
 import type { Entity, Link, Memory } from "../src/types.js";
+import { NEAR_DUPLICATE } from "../src/write.js";
 
 const conn = (user: string, granted = ["~"]) => ({ user, granted, default_write_space: granted[0], elicitation: false, trusted_for_rules: false, client: "t" });
 const all = (cf: CF) => cf.store.spaces().map((s) => s.id);
@@ -78,4 +80,36 @@ describe("deleting a shared space", () => {
     expect(c).toMatchObject({ granted: ["~"], default_write_space: "ask" });      // no other place is chosen for him
     expect(listHookKeys(cf, "bob")[0].spaces).toEqual(["~"]);
   });
+
+  /** Many memories about one project, and as many names, written straight into the store. */
+  async function crowd(n: number, text: (i: number) => string) {
+    const cf = new CF(); addUser(cf, "lena", "Lena");
+    await cf.callTool(conn("lena"), "remember", { entities: [{ handle: "a", type: "project", label: "Seed" }], memories: [{ kind: "fact", text: "Seed one thing.", about: ["a"] }] });
+    const ent = cf.store.entities(all(cf)).find((e) => e.label === "Seed")!, mem = cf.store.memories(all(cf))[0], id = (i: number) => String(i).padStart(26, "0");
+    cf.store.tx(() => { for (let i = 0; i < n; i++) {
+      cf.store.put("memory", { ...mem, id: `mem_${id(i)}`, text: text(i), updated_at: new Date(1.7e12 + i * 1000).toISOString() });
+      cf.store.put("entity", { ...ent, id: `ent_${id(i)}`, label: text(i) }); } });
+    return cf;
+  }
+
+  it("finds every pair of memories that comparing all of them would find", async () => {
+    const words = "apollo invoice migration launch march kitchen cabinet dad gift reel fishing deploy".split(" ");
+    let x = 7; const rnd = (n: number) => (x = (x * 1103515245 + 12345) % 2147483648) % n;
+    for (let round = 0; round < 8; round++) {
+      const cf = await crowd(24, () => Array.from({ length: 2 + rnd(6) }, () => words[rnd(words.length)]).join(" "));
+      const ms = cf.store.memories(all(cf)), want: string[] = [];
+      ms.forEach((a, i) => ms.slice(i + 1).forEach((b) => { const s = new Set(tokens(a.text)), t = new Set(tokens(b.text)), both = [...s].filter((w) => t.has(w)).length;
+        if (both / (s.size + t.size - both) >= NEAR_DUPLICATE) want.push([a.id, b.id].sort().join()); }));
+      const got = memoryDuplicates(cf, "lena").map((d) => d.items.map((m) => m.id).sort().join());
+      if (want.length <= 50) expect(got.sort()).toEqual(want.sort()); else expect(got).toHaveLength(50);
+    }
+  });
+
+  it("stays quick with 10,000 of each, alike or not: it runs each time the app opens", async () => {
+    for (const text of [(i: number) => `Note ${i} about invoice ${i * 7} with ${i * 13}`, (i: number) => `Apollo invoice migration launch march ${i}`]) {
+      const cf = await crowd(10_000, text), t = performance.now();
+      memoryDuplicates(cf, "lena"); duplicateSuggestions(cf, "lena");
+      expect(performance.now() - t).toBeLessThan(5000);
+    }
+  }, 60_000);
 });

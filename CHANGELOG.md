@@ -115,6 +115,7 @@ All notable changes to this project are listed here. The format follows
   shown before the button, and a seat and a space are two choices. `/app/team` leads there.
 - `POST /api/v1/data/paste` answers with a list to choose from, and `GET /api/v1/data/prompts` no longer has `connected`.
 - Importing pasted text or chats never ends a current status.
+- Looking for possible duplicates, which happens each time the app opens, no longer slows down with thousands of memories or names.
 - The web app has five entries, the same on a phone and a computer: Home, Context, AI tools, Spaces (once you share one)
   and Settings. The phone's Menu is gone. Map, History, Skills and selecting are under More in Context; Documents and
   Chats are tabs there; Team, Billing, Admin and signing out are in Settings. Every old address keeps working.

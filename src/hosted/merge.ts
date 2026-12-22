@@ -38,6 +38,30 @@ function conn(cf: CF, user: string): Connection {
   return { user, granted: spacesForUser(cf, user).map((s) => s.path), default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" };
 }
 
+/** These run each time the app opens, so they compare only what can be alike, and at most this many pairs. */
+const MOST_PAIRS = 200_000;
+
+/** For each entity, the later ones `why` can say something about: found by name instead of by trying every pair. */
+function* alikeNames(ents: Entity[]): Generator<[Entity, Entity]> {
+  const at = new Map<string, number[]>();
+  const add = (k: string, i: number) => { const xs = at.get(k); if (!xs) at.set(k, [i]); else if (xs.at(-1) !== i) xs.push(i); };
+  const keys = ents.map((e) => {
+    const n = names(e), c = n.map((x) => x.replace(/ /g, "")).filter((x) => x.length >= 2), w = words(e.label), label = w.join(" ");
+    const starts = w.slice(1).map((_, k) => w.slice(0, k + 1).join(" ")).filter((x) => x.length >= 4);
+    const t = (kind: string) => (x: string) => `${e.type}|${kind}|${x}`;
+    // What it is found by, and what it looks for: a name finds the same name, short letters find initials, a name its longer form.
+    return { is: [...n.map(t("n")), ...c.map(t("c")), ...initials(e.label).map(t("i")), ...(label ? [t("l")(label)] : []), ...starts.map(t("s"))],
+             finds: [...n.map(t("n")), ...c.map(t("i")), ...initials(e.label).map(t("c")), ...(label ? [t("s")(label)] : []), ...starts.map(t("l"))] };
+  });
+  keys.forEach((k, i) => { for (const x of k.is) add(x, i); });
+  let left = MOST_PAIRS;
+  for (let i = 0; i < ents.length; i++) {
+    const later = new Set<number>();
+    for (const x of new Set(keys[i].finds)) for (const j of at.get(x) ?? []) { if (j > i) later.add(j); if (left-- <= 0) return; }
+    for (const j of [...later].sort((a, b) => a - b)) yield [ents[i], ents[j]];
+  }
+}
+
 export interface DuplicateSuggestion {
   reason: string;
   /** The first item is seen by more people than the second: keeping it shows them the second one's names only when the
@@ -57,14 +81,16 @@ export function duplicateSuggestions(cf: CF, user: string): DuplicateSuggestion[
   const links = cf.store.links(access.readable).filter((l: Link) => isCurrent(l));
   const describe = (e: Entity) => ({ id: e.id, label: e.label, type: e.type, space: access.path(e.space), aliases: e.aliases,
     memories: mems.filter((m) => m.about.includes(e.id) || m.scope.includes(e.id)).length, links: links.filter((l) => l.from === e.id || l.to === e.id).length });
+  const audiences = new Map<string, Set<string>>();
+  const audience = (space: string) => { let a = audiences.get(space); if (!a) audiences.set(space, a = access.audience(space, users)); return a; };
   const out: DuplicateSuggestion[] = [];
-  for (let i = 0; i < ents.length && out.length < 50; i++) for (let j = i + 1; j < ents.length; j++) {
-    const a = ents[i], b = ents[j];
-    if (a.type !== b.type || dismissed.has(pair(a.id, b.id).join("|"))) continue;
+  for (const [a, b] of alikeNames(ents)) {
+    if (out.length >= 50) break;
+    if (dismissed.has(pair(a.id, b.id).join("|"))) continue;
     const reason = why(a, b);
     if (!reason) continue;
     // Only one that everyone who sees the other can see too may be kept, or those people would lose it.
-    const [aa, ab] = [access.audience(a.space, users), access.audience(b.space, users)];
+    const [aa, ab] = [audience(a.space), audience(b.space)];
     const canA = [...ab].every((u) => aa.has(u)), canB = [...aa].every((u) => ab.has(u));
     if (!canA && !canB) continue;
     // Then suggest keeping the one with more attached, then the longer (fuller) name.
@@ -137,25 +163,39 @@ export function memoryDuplicates(cf: CF, user: string): MemoryDuplicate[] {
   const access = new Access(cf.store, conn(cf, user));
   const dismissed = new Set((cf.store.db.prepare("SELECT a, b FROM merge_dismissed WHERE user = ?").all(user) as { a: string; b: string }[]).map((r) => `${r.a}|${r.b}`));
   const groups = new Map<string, Memory[]>();
-  for (const m of cf.store.memories(access.writable).filter((x: Memory) => isCurrent(x))) {
-    const k = `${m.space}|${m.kind}|${m.about[0] ?? ""}`;
-    groups.set(k, [...(groups.get(k) ?? []), m]);
+  for (const m of cf.store.memories(access.writable)) {
+    if (!isCurrent(m)) continue;
+    const k = `${m.space}|${m.kind}|${m.about[0] ?? ""}`, g = groups.get(k);
+    if (g) g.push(m); else groups.set(k, [m]);
   }
-  const out: MemoryDuplicate[] = [];
+  const out: { sim: number; x: Memory; y: Memory }[] = [];
+  let left = MOST_PAIRS;
   for (const ms of groups.values()) {
+    if (ms.length < 2) continue;
     const toks = ms.map((m) => new Set(tokens(m.text)));
-    for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
-      const a = toks[i], b = toks[j];
-      if (!a.size || !b.size || dismissed.has(pair(ms[i].id, ms[j].id).join("|"))) continue;
-      let both = 0; for (const t of a) if (b.has(t)) both++;
-      const sim = both / (a.size + b.size - both);
-      if (sim < NEAR_DUPLICATE) continue;
-      const [x, y] = ms[i].updated_at >= ms[j].updated_at ? [ms[i], ms[j]] : [ms[j], ms[i]];
-      const d = (m: Memory) => ({ id: m.id, kind: m.kind, text: m.text, space: access.path(m.space), about: access.label(m.about[0]) ?? "", updated_at: m.updated_at });
-      out.push({ similarity: Math.round(sim * 100) / 100, items: [d(x), d(y)] });
+    // Two texts with this much in common share at least one of their rarest words, so only those are looked up.
+    const often = new Map<string, number>();
+    for (const t of toks) for (const w of t) often.set(w, (often.get(w) ?? 0) + 1);
+    const seen = new Map<string, number[]>();
+    for (let j = 0; j < ms.length && left > 0; j++) {
+      const b = toks[j];
+      const rare = [...b].sort((x, y) => often.get(x)! - often.get(y)! || (x < y ? -1 : 1)).slice(0, b.size - Math.ceil(NEAR_DUPLICATE * b.size - 1e-9) + 1);
+      const maybe = new Set<number>();
+      for (const w of rare) for (const i of seen.get(w) ?? []) { if (left-- <= 0) break; maybe.add(i); }
+      for (const w of rare) { const xs = seen.get(w); if (xs) xs.push(j); else seen.set(w, [j]); }
+      for (const i of maybe) {
+        const a = toks[i];
+        if (dismissed.has(pair(ms[i].id, ms[j].id).join("|"))) continue;
+        let both = 0; for (const t of a) if (b.has(t)) both++;
+        const sim = both / (a.size + b.size - both);
+        if (sim < NEAR_DUPLICATE) continue;
+        const [x, y] = ms[i].updated_at >= ms[j].updated_at ? [ms[i], ms[j]] : [ms[j], ms[i]];
+        out.push({ sim, x, y });
+      }
     }
   }
-  return out.sort((p, q) => q.similarity - p.similarity).slice(0, 50);
+  const d = (m: Memory) => ({ id: m.id, kind: m.kind, text: m.text, space: access.path(m.space), about: access.label(m.about[0]) ?? "", updated_at: m.updated_at });
+  return out.sort((p, q) => q.sim - p.sim).slice(0, 50).map(({ sim, x, y }) => ({ similarity: Math.round(sim * 100) / 100, items: [d(x), d(y)] }));
 }
 
 /** Keeps one of two near-duplicate memories: the other is ended (kept in history), marked as replaced by the first. */

@@ -6,6 +6,10 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+The simpler web app, a knowledge library with sources, shared skills, and what two security reviews found.
+
 ### Security
 - An invitation counts only while the person who sent it owns the space: removing an owner, or making them less, cancels
   what they sent and says so. Before, somebody they had invited could still become an owner. A waiting invitation shows its
@@ -201,7 +205,7 @@ All notable changes to this project are listed here. The format follows
   `ctxfed export me.json` printed the whole store instead of writing the file.
 - `ctxfed doctor` told people connected to a server to run a command that would have moved them to a local store.
 
-## [0.1.1] - 2026-12-17
+## [0.1.1] - 2026-12-17 (never published on its own; part of 0.2.0)
 
 ### Added
 - Set up your company (`/app/setup/company`, from Spaces and offered to anyone without a shared space): the company's

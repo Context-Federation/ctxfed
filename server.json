@@ -3,7 +3,7 @@
   "name": "io.github.Context-Federation/ctxfed",
   "title": "Context Federation",
   "description": "Curated context in spaces (rules, people, projects, decisions) that all your AI tools share.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "websiteUrl": "https://contextfederation.dev",
   "repository": {
     "url": "https://github.com/Context-Federation/ctxfed",
@@ -25,7 +25,7 @@
     {
       "registryType": "npm",
       "identifier": "ctxfed",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [

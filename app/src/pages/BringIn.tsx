@@ -4,6 +4,7 @@ import { api, ApiError, KINDS, type Me } from "../api";
 import { CopyButton, Value } from "../components/AddTool";
 import { focusPage } from "../components/focus";
 import { sharing } from "../components/Layout";
+import { NotOurs, readBundle, TooBig } from "../components/bundle";
 import { announceChange, DockBar, useMessages } from "../components/Messages";
 import { Back } from "../components/Nav";
 import { More } from "../components/SpacePicker";
@@ -214,7 +215,7 @@ function OldChats({ onSaved }: { onSaved: (r: Saved) => void }) {
 
 type Report = { id: string | null; refusal: string | null; into: { path: string; name: string; count: number; others: number }[]; cant: { count: number; why: string[] };
   report: { created: Record<string, number>; merged: Record<string, number>; proposed_rules: number } };
-const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download your memories in Settings.";
+const NOT_OURS = "That isn't a Context Federation file. It is the ZIP from Download everything in Settings, or the .cfcontext.json in it.";
 
 function OurFile({ plans, shares, onSaved }: { plans: boolean; /** They are in a shared space: only then is there anything to say about others. */ shares: boolean; onSaved: (r: Saved) => void }) {
   const [r, setR] = useState<Report | null>(null);
@@ -225,9 +226,8 @@ function OurFile({ plans, shares, onSaved }: { plans: boolean; /** They are in a
     try { await look(f); } finally { setReading(false); }
   };
   const look = async (f: File) => {
-    if (f.size > 5 * 1024 * 1024) { setError("That file is over 5 MB, which is more than this page can take."); return; }
-    try { const bundle: unknown = JSON.parse(await f.text()); setR(await api.post<Report>("/data/import", { bundle })); }
-    catch (e) { setError(e instanceof SyntaxError ? NOT_OURS : (e as Error).message); }
+    try { setR(await api.post<Report>("/data/import", { bundle: await readBundle(f) })); }
+    catch (e) { setError(e instanceof NotOurs ? NOT_OURS : e instanceof TooBig ? "The memories in that file are over 5 MB, which is more than this page can take." : (e as Error).message); }
   };
   const save = async () => {
     if (busy) return;
@@ -241,14 +241,14 @@ function OurFile({ plans, shares, onSaved }: { plans: boolean; /** They are in a
     here ? `${n(here)} ${here === 1 ? "is" : "are"} here already.` : "", rules ? `${plural(rules, "rule waits", "rules wait")} until you accept ${them(rules)}.` : ""].filter(Boolean).join(" ")
     : here ? "Everything in this file is here already." : "There is nothing in this file that can be saved here.") + (r.cant.count ? ` ${n(r.cant.count)} can't be saved here: ${r.cant.why.join("; ")}.` : "");
   return (
-    <Way id="files" title="A Context Federation file" about={`From Download your memories, here or on another server. ${shares ? "It can hold things for your shared spaces. You see what goes where, and who sees it, before it is saved." : "You see what goes where before it is saved."}`}>
+    <Way id="files" title="A Context Federation file" about={`From Download everything, here or on another server. It brings back memories, people and projects, not documents, skills or chats. ${shares ? "It can hold things for your shared spaces. You see what goes where, and who sees it, before it is saved." : "You see what goes where before it is saved."}`}>
       <div role="status" className={r || reading ? "space-y-3 text-sm" : "sr-only"}>{reading ? "Reading…" : r ? <>
         {said.trim() ? <p>{said.trim()}</p> : null}
         {into.filter((x) => x.others).map((x) => <div key={x.path} className="rounded-md bg-iris-soft px-4 py-3">{go(x)}. {plural(x.others, "other person sees", "other people see")} {them(x.count)} there.</div>)}
       </> : null}</div>
       {r?.refusal ? <Notice tone="error">{r.refusal}{plans ? <> <SeePlans>See plans</SeePlans></> : null}</Notice> : null}
       {r ? <div className="flex flex-wrap gap-2">{can ? <Button autoFocus variant="primary" aria-busy={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save them"}</Button> : null}<Button autoFocus={!can} onClick={() => { setR(null); pickAgain("bundle-file"); }}>{can ? "Cancel" : "Close"}</Button></div>
-        : reading ? null : <PickFile id="bundle-file" accept=".json,application/json" onFile={(f) => void read(f)}>Choose the file</PickFile>}
+        : reading ? null : <PickFile id="bundle-file" accept=".zip,.json,application/zip,application/json" onFile={(f) => void read(f)}>Choose the file</PickFile>}
       {error ? <Notice tone="error">{error}</Notice> : null}
     </Way>
   );

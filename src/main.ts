@@ -220,6 +220,17 @@ async function main() {
     case "export": {
       const { exportBundle } = await import("./bundle.js");
       const user = typeof flags.as === "string" ? flags.as : (openLocal(db), "local");
+      if (typeof flags.out === "string" && /\.zip$/i.test(flags.out)) {
+        const { download } = await import("./download.js"), { Library } = await import("./library/store.js");
+        const { createWriteStream, renameSync, rmSync } = await import("node:fs"), { pipeline } = await import("node:stream/promises");
+        const cf = new CF(new Store(db)), n = { memories: 0, people: 0, documents: 0, skills: 0, chats: 0, left_out: [] as string[] }, part = `${flags.out}.part`;
+        if (!cf.store.user(user)) throw new Error(`No user "${user}"`);
+        try { await pipeline(download(cf, user, new Library(cf), n), createWriteStream(part, { mode: 0o600 })); renameSync(part, flags.out); }
+        catch (e) { rmSync(part, { force: true }); throw e; }
+        console.error(`✓ Exported ${n.memories} memories, ${n.people} people and projects, ${n.documents} documents, ${n.skills} skills and ${n.chats} chats to ${flags.out}`);
+        for (const x of n.left_out) console.error(`  Not in it: ${x}`);
+        return;
+      }
       const bundle = exportBundle(new CF(new Store(db)), user);
       const json = JSON.stringify(bundle, null, 2);
       if (typeof flags.out === "string") {
@@ -229,10 +240,17 @@ async function main() {
       return;
     }
     case "import": {
-      if (!rest[0]) throw new Error("Usage: ctxfed import <file.cfcontext.json> [--dry-run]");
+      if (!rest[0]) throw new Error("Usage: ctxfed import <file.cfcontext.json or .zip> [--dry-run]");
       const { importBundle } = await import("./bundle.js");
       const user = typeof flags.as === "string" ? flags.as : (openLocal(db), "local");
-      const bundle = JSON.parse((await import("node:fs")).readFileSync(rest[0], "utf8"));
+      let file = (await import("node:fs")).readFileSync(rest[0]);
+      if (file.subarray(0, 4).toString("latin1") === "PK\x03\x04") {
+        const { unzipSync } = await import("fflate");
+        const [found] = Object.values(unzipSync(file, { filter: (f) => /(^|\/)context\.cfcontext\.json$/.test(f.name) && !f.name.startsWith("__MACOSX/") }));
+        if (!found) throw new Error(`${rest[0]} has no context.cfcontext.json in it`);
+        file = Buffer.from(found);
+      }
+      const bundle = JSON.parse(file.toString("utf8"));
       const r = importBundle(new CF(new Store(db)), user, bundle, { dryRun: !!flags["dry-run"], client: "cli-import" });
       console.log(`${r.dry_run ? "Would import" : "Imported"}: ${r.created.entities} entities, ${r.created.memories} memories, ${r.created.links} links` +
                   `; ${r.merged.entities + r.merged.memories + r.merged.links} already here` +

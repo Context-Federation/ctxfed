@@ -2,7 +2,7 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { Check, Copy, X } from "lucide-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type Ref, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { giveBack, useGivesBack } from "./focus";
 
@@ -33,7 +33,7 @@ export function Still({ sig, busy = false, children }: { sig: string; busy?: boo
 export function TextButton({ className = "", ...p }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" aria-disabled={useResting()} {...p} className={`min-h-11 text-iris underline lg:min-h-9 ${className}`} />;
 }
-export function Button({ variant = "quiet", className = "", ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+export function Button({ variant = "quiet", className = "", ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; ref?: Ref<HTMLButtonElement> }) {
   return <button aria-disabled={useResting()} {...p} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium sm:min-h-9 disabled:opacity-50 ${variants[variant]} ${className}`} />;
 }
 

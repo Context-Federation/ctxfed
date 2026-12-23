@@ -381,7 +381,7 @@ function goingWith(cf: CF, user: string): Set<string> {
   const personal = spaces.filter((s) => s.kind === "personal" && !s.parent && s.owner_user === user).map((s) => s.id);
   return new Set([...personal, ...soleOwnerships(cf, user).filter((s) => !s.others).map((s) => s.id)].flatMap((id) => [id, ...children(id)]));
 }
-/** What is in them, for the page that asks: the download has only the first. Chats are the library's to count. */
+/** What is in them, for the page that asks. Chats are the library's to count. */
 export function goesWith(cf: CF, user: string): { memories: number; documents: number; skills: number } {
   const ids = goingWith(cf, user);
   return { memories: cf.store.memories(ids).filter((m) => isCurrent(m)).length, documents: cf.knowledge.usage(ids).documents, skills: skillRecords(cf.store, ids).filter((s) => isCurrent(s)).length };

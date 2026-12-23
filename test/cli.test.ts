@@ -283,3 +283,11 @@ describe("the docs", () => {
     expect(n).toBeGreaterThan(30);
   });
 });
+
+it("export to a ZIP has everything, and import takes it", () => {
+  const a = machine(), out = join(mkdtempSync(join(tmpdir(), "cf-zip-")), "me.zip"), r = a.run(["export", "--out", out]);
+  expect(r.err).toMatch(/✓ Exported 0 memories/);
+  expect(existsSync(`${out}.part`)).toBe(false);
+  const b = machine().run(["import", out, "--dry-run"]);
+  expect(b.out + b.err).toMatch(/Would import: 0 entities/);
+});

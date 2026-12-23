@@ -21,8 +21,8 @@ Code, Codex and friends.
 - 📚 **A knowledge library.** Runbooks, READMEs, PDFs, and documents from GitHub, Linear or Twenty CRM, per space:
   searched and cited when needed, never stuffed into the brief.
 - 📦 **No lock-in.** It's an [open spec](https://github.com/Context-Federation/specs) and an open file format.
-  Export your memories, people, projects and links (not documents, skills or chats) and import them anywhere, including
-  into a server you run in a cupboard.
+  Download everything you can read, with documents, skills and chats, as one ZIP of plain files. Import your memories,
+  people, projects and links anywhere, including into a server you run in a cupboard.
 
 ## Try it (30 seconds, Claude Code)
 

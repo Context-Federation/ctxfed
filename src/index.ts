@@ -20,6 +20,7 @@ export { safeReturn, Sessions, type WebSession } from "./hosted/sessions.js";
 export { pendingFor } from "./hosted/review.js";
 export { type BulkIn, type BulkSelect, selectBulk } from "./write.js";
 export { type Bundle, exportBundle, type ImportReport, importBundle } from "./bundle.js";
+export { download } from "./download.js";
 export { Library, type LibraryLimits } from "./library/store.js";
 export { diskUse, type StorageLimits, type StorageWrite } from "./storage.js";
 export { SKILL_LIMITS } from "./skills/format.js";

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { api, type Me } from "../api";
-import { Button, inputCls, Notice } from "../components/ui";
+import { Button, inputCls, list, Notice } from "../components/ui";
+import { DownloadFirst, DownloadRow } from "../components/DownloadAll";
 import { goes } from "../components/plan";
 import { sharing } from "../components/Layout";
 import { Back, Row, Rows } from "../components/Nav";
@@ -27,7 +28,7 @@ export function Settings({ me }: { me: Me }) {
           {sharing(me) ? null : <Row to="/share" title="Share with other people">Create a space for a family, a team or a company</Row>}
           {me.features.includes("plan") ? <Row to="/billing" title="Plan and people">{me.plan}</Row> : null}
           <Row to="/settings/import" title="Bring things in">From ChatGPT, Claude, Gemini or a file</Row>
-          <Row href="/api/v1/data/export" download title="Download your memories">Memories, people and projects. Documents, skills and chats are not in it.</Row>
+          <DownloadRow>{downloads(me)}</DownloadRow>
           {me.admin ? <Row to="/admin" title="Admin">The people on this server, and how it is doing</Row> : null}
         </Rows>
         {me.links.length ? <Rows>{me.links.map((l) => <Row key={l.href} href={l.href} title={l.label} />)}</Rows> : null}
@@ -36,6 +37,9 @@ export function Settings({ me }: { me: Me }) {
     </div>
   );
 }
+
+/** What the ZIP has, by what this person uses. */
+const downloads = (me: Me) => `Your ${list(["memories", ...(me.counts.documents ? ["documents"] : []), ...(me.counts.skills ? ["skills"] : []), ...(me.counts.chats ? ["chats"] : [])])}, in one ZIP file`;
 
 interface Deletion { confirmWord: string; blockers: string[]; lost: { memories: number; documents: number; skills: number } }
 /** Its own page: what goes, what stays, and the word to type. */
@@ -57,7 +61,8 @@ export function DeleteAccount({ me }: { me: Me }) {
       <h1 className={h1}>Delete account</h1>
       <div className="mt-4 max-w-[60ch] space-y-4 text-[15px]">
         <p>{sharing(me) ? "This deletes Personal and everything in it, and every space where you are the only person. It disconnects your AI tools. What you saved in a space with other people stays there." : "This deletes everything you saved here and disconnects your AI tools."}</p>
-        <p>It can't be undone. {info ? `${goes(info.lost, me.counts.chats ? ["your chats"] : [])} ` : ""}<a href="/api/v1/data/export" className="text-iris underline" download>Download your memories</a> first{info && (info.lost.documents || info.lost.skills || me.counts.chats) ? ", and keep your own copy of the rest" : ""}.</p>
+        <p>It can't be undone. {info ? `${goes(info.lost, me.counts.chats ? ["your chats"] : [])}` : ""}</p>
+        <DownloadFirst />
         {info?.blockers.map((b) => <Notice key={b} tone="error">You are the only owner of {b}, and others use it. <Link to={`/spaces/${b}`} className="font-medium underline">Make someone else an owner</Link> first.</Notice>)}
         {info ? <form noValidate onSubmit={(e) => { e.preventDefault(); void del(); }} className="space-y-3 pt-2">
           <label htmlFor="del-word" className="block font-medium">Type <span className="font-mono">{info.confirmWord}</span> to confirm</label>

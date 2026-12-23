@@ -72,11 +72,12 @@ test("whoever suggested a rule reads what became of it, and can suggest it again
   await other.close();
 });
 
-test("before an account or a space goes, the page says what goes with it and isn't in the download", async ({ app, world }) => {
+test("before an account or a space goes, the page says what goes with it and how to keep it", async ({ app, world }) => {
   await app.goto(`${world.base}/app/spaces/novapay`);
   await app.getByRole("button", { name: "More", exact: true }).click();
   await app.getByRole("button", { name: /^Delete/ }).click();
-  await expect(app.getByRole("alertdialog")).toContainText("This deletes 1 memory and 1 document. The download has only the memories.");
+  await expect(app.getByRole("alertdialog")).toContainText("This deletes 1 memory and 1 document.");
+  await expect(app.getByRole("alertdialog")).toContainText("To keep what is in it, use Download everything in Settings first, and check that the file opens.");
 });
 
 test("each page has its own title", async ({ app, world }) => {

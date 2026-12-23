@@ -1,5 +1,7 @@
 // Bringing in what an AI knows, old chats and a file: from a phone too, the person sees what goes where before it is
 // saved, leaves out what they don't want, and can take it all back.
+import { readFileSync } from "node:fs";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { fileURLToPath } from "node:url";
 import { exportBundle } from "../src/bundle.js";
 import type { Page } from "@playwright/test";
@@ -115,6 +117,63 @@ test("our own file: says where each part goes and who sees it there", async ({ a
   const all = exportBundle(world.cf, "sarah"), mine = all.memories.find((m) => m.space === world.cf.store.user("sarah")!.root_space && m.kind === "fact") ?? all.memories[0], id = (n: string) => `mem_01MAFTT9XNAK1GGWV5RXF13${n}`;
   await pick("more.cfcontext.json", JSON.stringify({ ...all, memories: [...all.memories, { ...mine, id: id("AA1"), space: world.cf.store.user("sarah")!.root_space, text: "Waters the fern on Sundays." }, { ...mine, id: id("AA2"), text: "AKIAIOSFODNN7EXAMPLE wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }] }));
   await expect(app.getByText(/^1 goes to Personal, where only you see it\. [\d,]+ are here already\..* 1 can't be saved here: it looks like a password or key\.$/)).toBeVisible();
+  await expectUsable(app, info.project.name === "phone");
+});
+
+test("everything comes down as one ZIP, and goes back in as it is", async ({ app, world }, info) => {
+  await app.goto(`${world.base}/app/settings`);
+  const row = app.getByRole("button", { name: /^Download everything/ });
+  await expect(row).toContainText("in one ZIP file");
+  await expectUsable(app, info.project.name === "phone");
+  const [file] = await Promise.all([app.waitForEvent("download"), row.click()]);
+  expect(file.suggestedFilename()).toMatch(/^context-federation-\d{4}-\d\d-\d\d\.zip$/);
+  await expect(app.getByText("Your download has started.")).toBeVisible();
+  await expectUsable(app, info.project.name === "phone");
+  const zip = readFileSync((await file.path())!), names = Object.keys(unzipSync(zip));
+  for (const n of ["context.cfcontext.json", "memories.md", "READ ME.txt"]) expect(names).toContain(n);
+  const gone = world.cf.store.memories([world.cf.store.user("sarah")!.root_space]).find((m) => m.kind === "fact" && !m.valid_to)!;
+  world.cf.store.delete(gone.id);
+  await app.goto(`${world.base}/app/settings/import#files`);
+  const pick = (name: string, buffer: Buffer) => app.locator("#bundle-file").setInputFiles({ name, mimeType: "application/zip", buffer });
+  // Another ZIP, half a ZIP and one packed again in a folder.
+  await pick("other.zip", Buffer.from(zipSync({ "conversations.json": strToU8("[]") })));
+  await expect(app.getByRole("alert")).toContainText("That isn't a Context Federation file.");
+  await pick("half.zip", zip.subarray(0, zip.length >> 1));
+  await expect(app.getByRole("alert")).toContainText("That isn't a Context Federation file.");
+  await pick("big.zip", Buffer.from(zipSync({ "context.cfcontext.json": strToU8(`"${"a".repeat(6 * 1024 * 1024)}"`) })));
+  await expect(app.getByRole("alert")).toContainText("over 5 MB");
+  await pick("again.zip", Buffer.from(zipSync({ "my files": { "context.cfcontext.json": unzipSync(zip)["context.cfcontext.json"] } })));
+  await expect(app.getByText(/^1 goes to Personal/)).toBeVisible();
+  await app.getByRole("button", { name: "Cancel" }).click();
+  await pick(file.suggestedFilename(), zip);
+  await expect(app.getByText(/^1 goes to Personal/)).toBeVisible();
+  await app.getByRole("button", { name: "Save them" }).click();
+  await expect(bar(app)).toContainText("Saved 1 memory.");
+});
+
+test("a file with a shared space that isn't here says which one to make", async ({ app, world }) => {
+  const b = exportBundle(world.cf, "sarah");
+  for (const s of b.spaces) if (s.path === "novapay") { s.path = s.slug = "family"; s.id = "spc_01MAFTT9XNAK1GGWV5RXF13AA9"; }
+  const old = world.cf.store.spaces().find((s) => s.slug === "novapay")!.id;
+  b.memories = b.memories.map((m, i) => (m.space === old ? { ...m, id: `mem_01MAFTT9XNAK1GGWV5RXF${String(i).padStart(5, "0")}`, space: "spc_01MAFTT9XNAK1GGWV5RXF13AA9" } : m));
+  await app.goto(`${world.base}/app/settings/import#files`);
+  await app.locator("#bundle-file").setInputFiles({ name: "x.cfcontext.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(b)) });
+  await expect(app.getByText(/can't be saved here: .*Make it first, with the same short name: family/)).toBeVisible();
+});
+
+test("a download that runs, is refused, or would lose what is deleted meanwhile says so", async ({ app, world }, info) => {
+  let ready: { status: number; json: unknown } = { status: 200, json: { running: true } };
+  await app.route("**/api/v1/data/download/ready", (r) => r.fulfill(ready));
+  await app.goto(`${world.base}/app/settings`);
+  await app.getByRole("button", { name: /^Download everything/ }).click();
+  await expect(app.getByText("Your download is still running.")).toBeVisible();
+  const [file] = await Promise.all([app.waitForEvent("download"), app.getByRole("button", { name: "Start again" }).click()]);
+  await file.path();
+  await expect(app.getByRole("button", { name: /^Download everything/ })).toBeFocused();
+  ready = { status: 429, json: { error: "rate_limited", message: "Too many downloads in a short time. Wait a few minutes." } };
+  await app.goto(`${world.base}/app/settings/delete`);
+  await app.getByRole("button", { name: "Download everything" }).click();
+  await expect(app.getByRole("status").filter({ hasText: "Too many downloads" })).toBeVisible();
   await expectUsable(app, info.project.name === "phone");
 });
 

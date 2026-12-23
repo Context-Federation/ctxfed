@@ -1,10 +1,12 @@
 // Settings for the web app: connected tools, spaces and members, Claude Code keys, import, export and account
 // deletion. The same functions as the server-rendered pages; JSON in and out.
 import express, { type NextFunction, type Request, type Response, type Router } from "express";
+import { once } from "node:events";
 import { rateLimit } from "express-rate-limit";
 import { exportBundle, type ImportReport, importBundle } from "../bundle.js";
 import { Access } from "../access.js";
 import type { CF } from "../cf.js";
+import { download } from "../download.js";
 import { spaceWords } from "../names.js";
 import { isDiskFull } from "../storage.js";
 import { CFError, type Role } from "../types.js";
@@ -27,6 +29,10 @@ export type Refusal = string | { message: string; links?: { href: string; label:
 export type BeforeConnect = (user: string, clientId?: string) => Refusal | undefined | Promise<Refusal | undefined>;
 export const asRefusal = (r: Refusal | undefined) => (typeof r === "string" ? { message: r, links: undefined } : r);
 
+/** How many downloads of everything run at once, how long one may stand still or last, how often its session is looked at, and
+ *  how slow one may be (bytes in a millisecond) while others wait. */
+export const DOWNLOAD = { atOnce: 6, idleMs: 60_000, longestMs: 60 * 60_000, checkMs: 2000, slowest: 100 };
+
 export interface SettingsApiOptions {
   provider: CFOAuthProvider;
   /** The session library, when on: deleting an account deletes its sessions and archives too. */
@@ -46,9 +52,9 @@ const ROLES: Role[] = ["reader", "editor", "owner"];
 /** The line that makes chat apps use Context Federation instead of their own memory (OQ-1). */
 export const USE_LINE = "I use Context Federation as my memory across AI tools. At the start of a conversation, call its get_context_brief tool. When I ask you to remember something, or tell you a preference, rule or fact, save it with Context Federation's remember tool, not your built-in memory.";
 
-const NOT_OURS = "That isn't a Context Federation file. It ends in .cfcontext.json and comes from Download your memories in Settings.";
+const NOT_OURS = "That isn't a Context Federation file. It is the ZIP from Download everything in Settings, or the .cfcontext.json in it.";
 /** Why part of a file can't be saved here, for a person. */
-const whyNot = (reason: string, one: boolean) => /^(no space|space not|you can't write)/.test(reason) ? `${one ? "it belongs" : "they belong"} to a space you can't add to here` : /secret/.test(reason) ? one ? "it looks like a password or key" : "they look like passwords or keys"
+const whyNot = (reason: string, one: boolean, short: string[]) => /^(no space|space not|you can't write)/.test(reason) ? `${one ? "it belongs" : "they belong"} to a shared space that isn't here, or that you can't add to. Make it first, with the same short name${short.length ? `: ${short.slice(0, 5).join(", ")}${short.length > 5 ? ` and ${short.length - 5} more` : ""}` : ""}` : /secret/.test(reason) ? one ? "it looks like a password or key" : "they look like passwords or keys"
   : /wasn't imported|not imported/.test(reason) ? `what ${one ? "it is" : "they are"} about can't be saved here either` : "the file has a mistake there";
 
 export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opts: SettingsApiOptions) {
@@ -68,6 +74,9 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     return s ? new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }).called(s.id) : path;
   };
   const mcpUrl = new URL("/mcp", opts.baseUrl).href;
+  /** Who downloads everything right now. What they delete meanwhile would be missing in it. */
+  const downloading = new Map<string, AbortController>();
+  const STILL = "Your download is still running, and this would be missing in it. Wait until your browser has saved it, or cancel it there. Then delete.";
   const importLimit = rateLimit({ windowMs: 10 * 60_000, limit: 12, standardHeaders: "draft-7", legacyHeaders: false,
     keyGenerator: (req) => sessions.get(req)?.user ?? "anonymous",
     handler: (_req, res) => { res.status(429).json({ error: "rate_limited", message: "Too many imports in a short time. Wait a few minutes." }); } });
@@ -156,6 +165,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
   router.delete("/spaces/:path", (req, res) => {
     const path = String(req.params.path);
     if (String(req.query.confirm ?? "") !== path) return fail(res, 400, `Type ${path} to confirm.`);
+    if (downloading.has(me(res))) return fail(res, 409, STILL);
     try {
       const name = words(me(res), path), inside = deleteSharedSpace(cf, me(res), path).spaces.length - 1;
       ok(res, `Deleted ${name}${inside > 0 ? ` and the ${inside === 1 ? "space" : `${inside} spaces`} inside it` : ""}.`);
@@ -256,7 +266,71 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     res.set("Content-Disposition", `attachment; filename="context-${user}-${bundle.exported_at.slice(0, 10)}.cfcontext.json"`);
     res.type("application/json").send(JSON.stringify(bundle, null, 2));
   });
-  router.get("/data/prompts", (_req, res) => { res.json({ paste: PASTE_PROMPT, exportUrl: "/api/v1/data/export" }); });
+  // Everything, as one ZIP that is written while it is read. One for each person: starting again ends the one before. Only a
+  // few at a time; the others wait with their download begun. It ends when nobody takes it, or when they are signed out.
+  const TOO_MANY = "Too many downloads in a short time. Wait a few minutes.", MOST_TRIES = 10;
+  const downloadLimit = rateLimit({ windowMs: 10 * 60_000, limit: MOST_TRIES, standardHeaders: "draft-7", legacyHeaders: false, keyGenerator: (_req, res) => me(res), validate: { keyGeneratorIpFallback: false },
+    handler: (_req, res) => { res.status(429).json({ error: "rate_limited", message: TOO_MANY }); } });
+  const waiting: (() => void)[] = [];
+  let running = 0;
+  // The page asks before it starts one, so that it can say what is going on.
+  router.get("/data/download/ready", async (_req, res) => {
+    const user = me(res), tries = (await downloadLimit.getKey(user))?.totalHits ?? 0;
+    if (tries >= MOST_TRIES) return fail(res, 429, TOO_MANY);
+    res.json({ running: downloading.has(user) });
+  });
+  // Only from our own pages or typed in: a link elsewhere would end the download that is running.
+  const ours = (req: Request, res: Response, next: NextFunction) => {
+    const from = req.headers["sec-fetch-site"];
+    if (from !== undefined && from !== "same-origin" && from !== "none") return fail(res, 403, "Start the download from Settings.");
+    if (req.method === "HEAD") { res.type("application/zip").end(); return; }
+    next();
+  };
+  router.get("/data/download", ours, downloadLimit, async (req, res) => {
+    const user = me(res), stop = new AbortController();
+    downloading.get(user)?.abort();
+    downloading.set(user, stop);
+    res.on("close", () => stop.abort());
+    const timers: Record<string, NodeJS.Timeout> = {}, after = (name: string, ms: number) => { clearTimeout(timers[name]); timers[name] = setTimeout(() => stop.abort(), ms); };
+    let mine = false;
+    try {
+      res.set({ "Content-Type": "application/zip", "X-Accel-Buffering": "no", "Content-Disposition": `attachment; filename="context-federation-${nowIso().slice(0, 10)}.zip"` });
+      res.flushHeaders();
+      after("longest", DOWNLOAD.longestMs);
+      if (running < DOWNLOAD.atOnce) running++;
+      else await new Promise<void>((go, no) => {
+        waiting.push(go);
+        stop.signal.addEventListener("abort", () => { const i = waiting.indexOf(go); if (i >= 0) { waiting.splice(i, 1); no(new Error("left")); } }, { once: true });
+      });
+      mine = true;
+      after("longest", DOWNLOAD.longestMs); after("idle", DOWNLOAD.idleMs);
+      let checked = 0, since = Date.now(), sent = 0, stood = 0;
+      for await (const piece of download(cf, user, opts.library)) {
+        const now = Date.now();
+        // Checked at the first piece too: they can have been signed out while they waited.
+        if (now - checked >= DOWNLOAD.checkMs) { checked = now; if (sessions.get(req)?.user !== user) stop.abort(); }
+        // Somebody waits, and this one mostly stood still for its reader in the last minute: the place goes to who waits.
+        if (now - since > DOWNLOAD.idleMs) {
+          if (waiting.length && stood > (now - since) / 2 && sent / (now - since) < DOWNLOAD.slowest) stop.abort();
+          since = now; sent = stood = 0;
+        }
+        if (stop.signal.aborted) break;
+        sent += piece.length;
+        if (!res.write(piece)) { const from = Date.now(); await once(res, "drain", { signal: stop.signal }); stood += Date.now() - from; }
+        after("idle", DOWNLOAD.idleMs);
+      }
+      if (stop.signal.aborted) res.destroy(); else res.end();
+    } catch (e) {
+      // Cut off, so that what arrived doesn't pass for the whole.
+      if (!stop.signal.aborted) console.error(JSON.stringify({ severity: "ERROR", event: "download_failed", message: `A download broke off: ${(e as Error).message}` }));
+      res.destroy();
+    } finally {
+      for (const t of Object.values(timers)) clearTimeout(t);
+      if (downloading.get(user) === stop) downloading.delete(user);
+      if (mine) { const next = waiting.shift(); if (next) next(); else running--; }
+    }
+  });
+  router.get("/data/prompts", (_req, res) => { res.json({ paste: PASTE_PROMPT, exportUrl: "/api/v1/data/export", downloadUrl: "/api/v1/data/download" }); });
   // Asked before the body is read, and before a preview is used up.
   const room = (req: Request, res: Response, next: NextFunction) => {
     try { cf.beforeStore({ kind: "import", user: me(res), bytes: Number(req.headers["content-length"]) || 0 }); }
@@ -278,11 +352,15 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     if (!version.startsWith("0.2")) return fail(res, 422, "This file comes from a different version of Context Federation, and this server can't read it.");
     try { report = importBundle(cf, user, req.body?.bundle, { dryRun: true, client: "web-import" }); } catch (e) { return fail(res, 422, `Couldn't read that file: ${(e as Error).message}`); }
     const refusal = await opts.beforeImport?.(user, report);
-    // Where it goes, in words, and who else sees it there: a file made with "Download your memories" can hold shared things.
+    // Where it goes, in words, and who else sees it there: a file made with "Download everything" can hold shared things.
     const access = new Access(cf.store, { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "web" }), users = cf.store.userIds();
     const into = Object.entries(report.into).map(([path, count]) => { const s = access.byPath(path); return { path, name: path === "~" ? "Personal" : path.startsWith("~/") ? `Personal, ${path.slice(2)}` : s ? access.called(s.id) : path, count, others: s ? [...access.audience(s.id, users)].filter((u) => u !== user).length : 0 }; });
     const cant = report.skipped.filter((x) => !x.id.startsWith("spc_"));
-    res.json({ id: refusal ? null : keep(cf, user, { kind: "bundle", bundle: req.body.bundle }), report: { ...report, made: undefined }, into, refusal: refusal ?? null, cant: { count: cant.length, why: [...new Set(cant.map((x) => whyNot(x.reason, cant.length === 1)))] } });
+    // The shared spaces those are in, by the short names the app shows (the last part of an address says which is inside which).
+    const left = new Set(cant.map((x) => x.id)), b = req.body.bundle as Record<"memories" | "entities" | "links", { id?: unknown; space?: unknown }[]>;
+    const from = new Set([b.memories, b.entities, b.links].flatMap((l) => (Array.isArray(l) ? l : [])).filter((x) => left.has(String(x?.id))).map((x) => String(x.space)));
+    const short = [...new Set(report.skipped.flatMap((x) => (from.has(x.id) ? /^(?:no space|you can't write to) "([^"]{1,200})"/.exec(x.reason)?.[1] ?? [] : [])))].sort();
+    res.json({ id: refusal ? null : keep(cf, user, { kind: "bundle", bundle: req.body.bundle }), report: { ...report, made: undefined }, into, refusal: refusal ?? null, cant: { count: cant.length, why: [...new Set(cant.map((x) => whyNot(x.reason, cant.length === 1, short)))] } });
   });
   const counted = ({ created: c }: { created: { entities: number; memories: number; links: number } }) => [c.memories ? `${c.memories.toLocaleString("en")} ${c.memories === 1 ? "memory" : "memories"}` : "",
     c.entities ? `${c.entities.toLocaleString("en")} ${c.entities === 1 ? "person or project" : "people or projects"}` : "",
@@ -337,6 +415,7 @@ export function mountSettingsApi(router: Router, cf: CF, sessions: Sessions, opt
     const user = me(res);
     const word = primaryEmail(cf, user) ?? user;
     if (String(req.body?.confirm ?? "").trim().toLowerCase() !== word.toLowerCase()) return fail(res, 400, `Type ${word} exactly to delete your account.`);
+    if (downloading.has(user)) return fail(res, 409, STILL);
     const refusal = await opts.beforeDeleteUser?.(user);
     if (refusal) return fail(res, 403, refusal);
     try { deleteUser(cf, user); } catch (e) { return fail(res, 400, (e as Error).message); }

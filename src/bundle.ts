@@ -116,17 +116,18 @@ export interface ImportReport {
   skipped: { id: string; reason: string }[];
 }
 
-function probe(cf: CF, user: string) {
+/** Everything this person may read, whatever their connections are granted. */
+export function probe(cf: CF, user: string) {
   const conn: Connection = { user, granted: [], default_write_space: "~", elicitation: false, trusted_for_rules: false, client: "export" };
   return new Access(cf.store, conn);
 }
 
-export function exportBundle(cf: CF, user: string): Bundle {
+/** What a bundle says before its records. */
+export function bundleHead(cf: CF, user: string): Pick<Bundle, "spec_version" | "exported_at" | "user" | "spaces"> {
   const u = cf.store.user(user);
   if (!u) throw new Error(`No user "${user}"`);
   const access = probe(cf, user);
   const readable = [...access.byId.values()].filter((s) => access.role(user, s.id));
-  const ids = readable.map((s) => s.id);
   const members = cf.store.members();
   return {
     spec_version: SPEC_VERSION,
@@ -136,11 +137,11 @@ export function exportBundle(cf: CF, user: string): Bundle {
       const owns = s.kind === "personal" || access.role(user, s.id) === "owner";
       return { ...s, path: access.path(s.id), ...(owns && s.kind === "shared" ? { members: members.filter((m) => m.space === s.id).map(({ user, role }) => ({ user, role })) } : {}) };
     }),
-    entities: cf.store.entities(ids),
-    memories: cf.store.memories(ids),
-    links: cf.store.links(ids),
-    extensions: {},
   };
+}
+export function exportBundle(cf: CF, user: string): Bundle {
+  const head = bundleHead(cf, user), ids = head.spaces.map((s) => s.id);
+  return { ...head, entities: cf.store.entities(ids), memories: cf.store.memories(ids), links: cf.store.links(ids), extensions: {} };
 }
 
 /** Paths for the bundle's spaces, from the `path` field or rebuilt from parent + slug. */

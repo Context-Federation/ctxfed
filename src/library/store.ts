@@ -24,6 +24,17 @@ export const MAX_TRANSCRIPT_BYTES = 20 * 1024 * 1024;
 /** Largest original file accepted in one upload. */
 export const MAX_ARCHIVE_BYTES = 60 * 1024 * 1024;
 
+/** The entry a conversation ends with, when its tool says so. */
+export const headOf = (s: IndexEntry) => s.extensions?.["dev.contextfederation/head"] as string | undefined;
+/** Entries along the active branch (head to root), oldest first. */
+export function shownOf<T extends { id: string; parent?: string | null }>(all: T[], head: string | undefined): T[] {
+  if (!head || !all.some((e) => e.id === head)) return all;
+  const byId = new Map(all.map((e) => [e.id, e])), path: T[] = [], seen = new Set<string>();
+  for (let e = byId.get(head); e && !seen.has(e.id); e = e.parent ? byId.get(e.parent) : undefined) { seen.add(e.id); path.push(e); }
+  // Entries without a parent link (linear sources) stay in order if the chain is incomplete.
+  return path.length > 1 ? path.reverse() : all;
+}
+
 export class LibraryError extends Error { constructor(message: string, readonly status = 400) { super(message); } }
 
 export interface Device { id: string; user: string; label: string; os: string | null; spaces: string[]; created_at: string; last_seen: string | null;
@@ -89,6 +100,7 @@ export class Library {
     for (const s of body.sessions) {
       const tool = String(s.index?.source?.tool ?? ""), native = String(s.index?.source?.native_id ?? "");
       if (!tool || !native || !s.index.created_at || !s.index.updated_at) { out.push({ tool, native_id: native, accepted: 0, skipped_reason: "index.source.tool, source.native_id, created_at and updated_at are required" }); continue; }
+      if (!DATE.test(String(s.index.created_at)) || !DATE.test(String(s.index.updated_at))) { out.push({ tool, native_id: native, accepted: 0, skipped_reason: "created_at and updated_at must be dates (RFC 3339)" }); continue; }
       // These end up in resume commands other people may run: plain identifiers only.
       if (!SAFE_TOOL.test(tool) || !SAFE_NATIVE_ID.test(native)) { out.push({ tool: tool.slice(0, 40), native_id: native.slice(0, 200), accepted: 0, skipped_reason: "tool and native_id may only contain letters, digits, '.', '_', ':' and '-'" }); continue; }
       try { out.push(this.cf.store.tx(() => this.upsert(device.user, s, { id: device.id, label: device.label }, writable, access, access.writable))); }
@@ -130,7 +142,9 @@ export class Library {
     if (row && !may.has(row.space)) throw new LibraryError(LOST_SPACE);
     const now = nowIso();
     const { value: index, count: idxRedactions } = redactValue({ ...s.index });
-    const { entries, count } = redactEntries(Array.isArray(s.entries) ? s.entries : []);
+    if (index.title != null && typeof index.title !== "string") index.title = String(index.title);
+    // Whatever a tool sends, everybody who reads the chat finds a list of parts.
+    const { entries, count } = redactEntries((Array.isArray(s.entries) ? s.entries : []).filter((e) => e && typeof e === "object").map((e) => ({ ...e, parts: (Array.isArray(e.parts) ? e.parts : []).filter((p) => p && typeof p === "object") })));
     const prev = row ? (JSON.parse(row.json) as IndexEntry) : undefined;
     // Readers name related sessions as "tool:native_id"; point them at our ids when we have those sessions.
     const ref = (r: { session: string } | null | undefined) => {
@@ -206,16 +220,21 @@ export class Library {
 
   /** Entries along the active branch (head → root), oldest first. */
   entries(id: string): Entry[] {
-    const all = (this.db.prepare("SELECT json, data FROM lib_entries WHERE session = ? ORDER BY seq").all(id) as { json: string; data: Uint8Array | null }[])
-      .map((r) => JSON.parse(r.data ? inflateRawSync(r.data).toString("utf8") : r.json) as Entry);
-    const head = ((JSON.parse((this.db.prepare("SELECT json FROM lib_sessions WHERE id = ?").get(id) as { json: string }).json) as IndexEntry).extensions?.["dev.contextfederation/head"]) as string | undefined;
-    if (!head || !all.some((e) => e.id === head)) return all;
-    const byId = new Map(all.map((e) => [e.id, e]));
-    const path: Entry[] = [];
-    const seen = new Set<string>();
-    for (let e = byId.get(head); e && !seen.has(e.id); e = e.parent ? byId.get(e.parent) : undefined) { seen.add(e.id); path.push(e); }
-    // Entries without a parent link (linear sources) stay in order if the chain is incomplete.
-    return path.length > 1 ? path.reverse() : all;
+    const all = [...this.stream(id, Infinity)], row = this.db.prepare("SELECT json FROM lib_sessions WHERE id = ?").get(id) as { json: string } | undefined;
+    return row ? shownOf(all, headOf(JSON.parse(row.json) as IndexEntry)) : [];
+  }
+
+  has(id: string): boolean { return !!this.db.prepare("SELECT 1 FROM lib_sessions WHERE id = ?").get(id); }
+
+  /** Every entry of a session, in the order they came, read a few at a time. For somebody who may read it: asked before. */
+  *stream(id: string, atOnce = 200): Generator<Entry> {
+    const next = this.db.prepare("SELECT seq, json, data FROM lib_entries WHERE session = ? AND seq > ? ORDER BY seq LIMIT ?");
+    for (let after = -1; ;) {
+      const rows = next.all(id, after, atOnce === Infinity ? -1 : atOnce) as { seq: number; json: string; data: Uint8Array | null }[];
+      for (const r of rows) yield JSON.parse(r.data ? inflateRawSync(r.data).toString("utf8") : r.json) as Entry;
+      if (rows.length < atOnce) return;
+      after = rows[rows.length - 1].seq;
+    }
   }
 
   delete(user: string, id: string): boolean {
@@ -340,6 +359,7 @@ export class Library {
   }
 }
 
+const DATE = /^\d{4}-\d\d-\d\d([Tt ][\d:.]+([Zz]|[+-]\d\d:?\d\d)?)?$/;
 const SAFE_TOOL = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SAFE_NATIVE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 

@@ -36,7 +36,7 @@ const ENTRIES: Entry[] = [
   { path: "tag", topic: "context", usage: "tag <id>... --with <entity> [--remove] [--dry-run]", flags: "with= remove dry-run", about: "File memories under another person or project too (or no longer)" },
   { path: "rules-file", topic: "context", usage: "rules-file [--for claude|codex | --file <path>] [--check]", flags: "for= file= check",
     about: "Experimental. On its own: show your confirmed rules as a block, write nothing.\n--for claude|codex, or --file: write that block into the instructions file.\n--check: only say whether the file is up to date." },
-  { path: "export", topic: "context", usage: "export [--out <file>]", flags: "out= as=", about: "Write everything you can read as a .cfcontext.json bundle (to the terminal without --out)" },
+  { path: "export", topic: "context", usage: "export [--out <file>]", flags: "out= as=", about: "Write your context as a .cfcontext.json bundle (to the terminal without --out), or everything you can read, with documents, skills and chats, when the file ends in .zip" },
   { path: "import", topic: "context", usage: "import <file> [--dry-run]", flags: "dry-run as=", about: "Import a bundle (safe to repeat; rules arrive as proposed)" },
   { path: "serve", topic: "context", usage: "serve [--http]", flags: "http", about: "Run the MCP server for this computer (stdio, or HTTP on 127.0.0.1)" },
   { path: "hook", topic: "context", usage: "hook session-start|prompt", flags: "remote", about: "Claude Code hook handlers (read JSON on stdin); connect sets them up" },

@@ -6,6 +6,16 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Download everything** (Settings, `GET /api/v1/data/download`, `ctxfed export --out me.zip`): one ZIP with the context
+  bundle, the memories as Markdown, documents as text, skills with their files, and chats to read and as JSON (spec §11.2).
+  It is written while it is read, and who may read what is checked all the way. Bring things in takes the ZIP as it is.
+  Deleting a space or the account waits until the person's own download is done.
+
+### Changed
+- Syncing a chat refuses `created_at` and `updated_at` that aren't dates, and drops parts that aren't objects.
+- `ctxfed import` takes the ZIP as well as the `.cfcontext.json`.
+
 ## [0.2.0] - 2026-12-23
 
 The simpler web app, a knowledge library with sources, shared skills, and what two security reviews found.

@@ -96,7 +96,7 @@ const at = (rest: string) => (_: string, w: Where) => `/spaces/${enc(PATH[w])}${
 const ROWS: Row[] = [
   // Only your own view, whoever you are.
   ...["/me", "/brief", "/context", "/graph", "/review", "/timeline", "/duplicates", "/spaces", "/connections", "/claude-code/keys", "/knowledge", "/skills",
-    "/sessions", "/devices", "/data/export", "/data/prompts", "/account/deletion"].map((route): Row => ({ method: "GET", route, min: "any" })),
+    "/sessions", "/devices", "/data/export", "/data/download", "/data/download/ready", "/data/prompts", "/account/deletion"].map((route): Row => ({ method: "GET", route, min: "any" })),
   { method: "GET", route: "/dossier", min: "any", url: () => "/dossier?topic=CANARYtopic" },
   { method: "GET", route: "/knowledge/sources", min: "any" },
   // Things in a space.

@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Download } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Me } from "../api";
@@ -23,10 +23,9 @@ export function ContextTabs({ me, on }: { me: Me; on: "memories" | "documents" |
 
 /** Rows that lead somewhere: one name, one short line, an arrow. */
 export const Rows = ({ children }: { children: ReactNode }) => <ul className="divide-y divide-rule rounded-lg border border-rule bg-sheet">{children}</ul>;
-export function Row({ to, href, download, title, children, danger = false }: { to?: string; href?: string; download?: boolean; title: string; children?: ReactNode; danger?: boolean }) {
+export function Row({ to, href, title, children, danger = false }: { to?: string; href?: string; title: string; children?: ReactNode; danger?: boolean }) {
   const cls = "group flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 hover:bg-paper/60";
-  const Icon = download ? Download : ChevronRight;
   const inside = <><span className="min-w-0"><span className={`block text-[15px] font-medium ${danger ? "text-danger" : ""}`}>{title}</span>{children ? <span className="block text-[13px] text-graphite">{children}</span> : null}</span>
-    <Icon size={18} aria-hidden className="shrink-0 text-graphite group-hover:text-iris" /></>;
-  return <li>{to ? <Link to={to} className={cls}>{inside}</Link> : <a href={href} download={download} className={cls}>{inside}</a>}</li>;
+    <ChevronRight size={18} aria-hidden className="shrink-0 text-graphite group-hover:text-iris" /></>;
+  return <li>{to ? <Link to={to} className={cls}>{inside}</Link> : <a href={href} className={cls}>{inside}</a>}</li>;
 }

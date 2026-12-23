@@ -89,8 +89,9 @@ docker compose exec cf node -e "new (require('node:sqlite').DatabaseSync)('/data
 docker compose cp cf:/data/backup.db ./cf-$(date +%F).db
 ```
 
-Each person can also download their own memories, people, projects and links from the app (Settings, Download your
-memories), and bring them in on any server. Documents, skills and chats are only in the backup.
+Each person can also download everything they can read as one ZIP from the app (Settings, Download everything). Any server
+can take the memories, people, projects and links in it back in; documents, skills and chats are there to keep and read. It
+is no replacement for the backup.
 
 Update: `docker compose pull && docker compose up -d`. Database migrations run on start; take a backup first.
 Pin a version instead of `latest` with `image: ghcr.io/context-federation/ctxfed:<version>`.

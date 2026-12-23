@@ -41,8 +41,10 @@ often the hooks fired.
 writes nothing.
 
 **Your data is portable.** `ctxfed export --out me.cfcontext.json` writes your memories, people, projects and links (spec
-§11.1), not documents, skills or chats;
-`ctxfed import` brings it into any server. Imports are idempotent and rules arrive unconfirmed.
+§11.1). `ctxfed export --out me.zip` writes everything you can read: that file, your memories as Markdown, documents, skills
+with their files, and chats (§11.2). The web app has the same ZIP (Settings, Download everything).
+`ctxfed import` takes either and brings the memories, people, projects and links into any server; those of a shared space
+only where a space with the same short name is and you can add to it. Imports are idempotent and rules arrive unconfirmed.
 
 ## Hosted mode: claude.ai, ChatGPT, several devices, shared spaces
 
@@ -78,10 +80,10 @@ one) and Settings.
   you open that memory again. **End them** ends all you ticked, with Undo. Documents and Chats are tabs there once you have any. Documents opens in the first space that has some, with
   the list and the search first; **Add documents** opens a panel, and **Sources** its own page, for the people who can use them.
 - **AI tools** connects tools and says when each last read your context.
-- **Settings** holds the rest: sharing with other people, bringing things in, downloading your memories, deleting the
+- **Settings** holds the rest: sharing with other people, bringing things in, downloading everything, deleting the
   account and, for admins (`CF_ADMIN_EMAILS`), Admin (people, invites, health). A product with plans adds "Plan and people".
 - **Bring things in** (`/app/settings/import`) takes three things: what another AI knows about you (copy the question, paste
-  its answer), your old chats (a ChatGPT or Claude export, where chats are kept) and a Context Federation file. You see what
+  its answer), your old chats (a ChatGPT or Claude export, where chats are kept) and a Context Federation file (the ZIP from Download everything, or the `.cfcontext.json` in it). You see what
   would be saved and where, and untick what you don't want; nothing is saved before that. Answers and chats go to Personal.
   An answer in another form than asked for becomes separate notes, always information and never rules; rules in a sorted
   answer wait for you to accept them. Who has to do with whom stands under their name; other names for somebody in an answer

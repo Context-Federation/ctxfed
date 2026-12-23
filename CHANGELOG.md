@@ -6,16 +6,6 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
-### Added
-- **Download everything** (Settings, `GET /api/v1/data/download`, `ctxfed export --out me.zip`): one ZIP with the context
-  bundle, the memories as Markdown, documents as text, skills with their files, and chats to read and as JSON (spec §11.2).
-  It is written while it is read, and who may read what is checked all the way. Bring things in takes the ZIP as it is.
-  Deleting a space or the account waits until the person's own download is done.
-
-### Changed
-- Syncing a chat refuses `created_at` and `updated_at` that aren't dates, and drops parts that aren't objects.
-- `ctxfed import` takes the ZIP as well as the `.cfcontext.json`.
-
 ## [0.2.0] - 2026-12-23
 
 The simpler web app, a knowledge library with sources, shared skills, and what two security reviews found.
@@ -88,6 +78,10 @@ The simpler web app, a knowledge library with sources, shared skills, and what t
   an upload to arrive (408), and a place is free as soon as its person has left.
 
 ### Added
+- **Download everything** (Settings, `GET /api/v1/data/download`, `ctxfed export --out me.zip`): one ZIP with the context
+  bundle, the memories as Markdown, documents as text, skills with their files, and chats to read and as JSON (spec §11.2).
+  It is written while it is read, and who may read what is checked all the way. Bring things in takes the ZIP as it is.
+  Deleting a space or the account waits until the person's own download is done.
 - A space can be renamed by its owners (More on its page). Its short name, and so links and AI tools, stay as they are.
 - Whoever suggested a rule to a shared space reads on Home who accepted or dismissed it, and can edit a dismissed one and
   suggest it again (`answers` and `suggested` in `GET /me`, `DELETE /review/answers/:id`; spec §8.1).
@@ -145,6 +139,8 @@ The simpler web app, a knowledge library with sources, shared skills, and what t
   `GET /plan/quote`: the part of the amount that is for changes made before and never charged.
 
 ### Changed
+- Syncing a chat refuses `created_at` and `updated_at` that aren't dates, and drops parts that aren't objects.
+- `ctxfed import` takes the ZIP as well as the `.cfcontext.json`.
 - **Documents** starts with the list and the search. The space picker is there only with more than one space, adding files is
   in a panel with one line about formats, and sources have their own page (`/app/knowledge/sources`). One that failed is named
   above the list. How to turn sources on is told to the server's admins and nobody else. A search result opens at its passage.

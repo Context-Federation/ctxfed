@@ -5,7 +5,7 @@ const nowhere = () => !document.activeElement || document.activeElement === docu
 const dialog = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]')].at(-1);
 
 /** Runs `done` now and whenever the page changes, until it answers true; gives up after five seconds. */
-function whenReady(done: () => boolean): () => void {
+export function whenReady(done: () => boolean): () => void {
   if (done()) return () => undefined;
   const seen = new MutationObserver(() => { if (done()) stop(); });
   const timer = setTimeout(() => stop(), 5000);

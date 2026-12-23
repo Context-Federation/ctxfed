@@ -25,7 +25,10 @@ jobs:
       # Installs what npm would publish and runs every command the web app tells people to type.
       - run: npm run app-commands
 
-  web-app:
+  browser:
+    strategy:
+      fail-fast: false
+      matrix: { part: [1, 2, 3, 4] }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,12 +43,19 @@ jobs:
       # Browser tests: functional flows, accessibility, phone layout rules and visual snapshots on desktop, iPhone,
       # Android and iPad (Chromium), plus the functional and layout checks again in WebKit (Safari's engine).
       - run: npx playwright install --with-deps chromium webkit
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.part }}/4
         env: { PW_WEBKIT: "1" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.part }}
           path: |
             playwright-report/
             test-results/
+  # One answer for all four parts, under the name the branch rules know.
+  web-app:
+    needs: browser
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.browser.result }}" = success

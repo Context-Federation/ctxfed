@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { whenReady } from "./focus";
 import { Link } from "react-router-dom";
 import { api, type SpaceMember, type SpaceOverview, type SpaceRole } from "../api";
 import { checkEmails, readEmails } from "./emails";
@@ -36,8 +37,8 @@ export function PeopleSheet({ d, open, onClose, onChange }: { d: SpaceOverview; 
     if (no) { setBad(no); document.getElementById("invite-email")?.focus(); return; }
     if (!await act("", () => api.post(`/spaces/${enc(path)}/invites`, { email: to[0], role }), to[0])) { document.getElementById("invite-email")?.focus(); return; }
     setEmail("");
-    // The next thing to do is in their row: nothing was sent.
-    setTimeout(() => document.querySelector<HTMLElement>(`[data-invited="${CSS.escape(to[0])}"] button`)?.focus());
+    // The next thing to do is in their row, as soon as that is there: nothing was sent.
+    whenReady(() => { const copy = document.querySelector<HTMLElement>(`[data-invited="${CSS.escape(to[0])}"] button`); copy?.focus(); return !!copy; });
   };
   const around = d.space.outer ? d.space.restricted ? `Only the people here see it, not everyone in ${d.space.outer}.` : `Everyone in ${d.space.outer} is in it too.` : undefined;
   return (
